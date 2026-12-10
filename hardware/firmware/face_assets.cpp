@@ -113,6 +113,14 @@ static bool load_entry(const char* id, const FaceEntry* table, size_t table_coun
   return true;
 }
 
+bool face_assets_load_boot_wake(pb_anim_frame*& frames, size_t& count, const char*& error) {
+  // Discovery may still be replacing the downloaded pack. The ROM sequence
+  // is immutable and its last frame is the built-in idle pose.
+  uint32_t duration = 0;
+  return load_entry("wake", kFaceEntries, sizeof(kFaceEntries) / sizeof(*kFaceEntries),
+                    false, 0, frames, count, duration, error);
+}
+
 bool face_assets_load(const char* id, pb_anim_frame*& frames, size_t& count,
                       uint32_t& duration_ms, const char*& error) {
 #ifdef ARDUINO_ARCH_ESP32
@@ -120,6 +128,16 @@ bool face_assets_load(const char* id, pb_anim_frame*& frames, size_t& count,
 #endif
   return load_entry(id, kFaceEntries, sizeof(kFaceEntries)/sizeof(*kFaceEntries),
                     false, 0, frames, count, duration_ms, error);
+}
+
+bool face_assets_load_idle_clip(const char* id, pb_anim_frame*& frames, size_t& count,
+                                uint32_t& duration_ms, const char*& error) {
+  // This stock pack has the original thin lips in both idle and curious.
+  // Its timing and servo program match the ROM clips. Custom packs own theirs.
+  if (strcmp(face_assets_version(), "f28d677b234bc5b6") == 0 &&
+      load_entry(id, kFaceEntries, sizeof(kFaceEntries)/sizeof(*kFaceEntries),
+                 false, 0, frames, count, duration_ms, error)) return true;
+  return face_assets_load(id, frames, count, duration_ms, error);
 }
 
 bool face_assets_load_phoneme(const char* id, uint32_t duration_ms,

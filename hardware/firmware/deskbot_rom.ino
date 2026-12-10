@@ -1,7 +1,6 @@
 // Deskbot — XIAO ESP32S3 Sense：摄像头 + pb + 音频 + 显示屏 + 舵机
 #include <WiFi.h>
 #include "usb_bench.h"
-#include "display_panel.h"
 #include "camera.h"
 #include "camera_ws_transport.h"
 #include "deskbot_config.h"
@@ -44,6 +43,10 @@ void setup() {
   // USB debug logging must never pace playback when no host drains the CDC
   // buffer. HWCDC otherwise retries 20 * 100ms per write under backpressure.
   Serial.setTxTimeoutMs(0);
+  // 首先向双轴写入配置中位；机械归中与亮屏、USB 枚举并行。
+  setup_head();
+  setup_display();
+  boot_guide_show_eyes();
   Serial.flush();
   /* USB CDC 在 ESP32-S3 上 !Serial 永远为 false，用固定 delay 等待监视器连接。
    * 3s 足够 Linux/macOS 完成 USB CDC 枚举并让 flash_rom.sh 启动监视器。
@@ -53,9 +56,6 @@ void setup() {
   if (!setup_usb_bench()) { log_error("[USB] allocation failed"); return; }
   log_info("Initializing Deskbot...");
   log_info("[BOOT] device_id=%s", get_device_id());
-
-  /* 上电立即归中：MCPWM 独立于 LEDC，不需要等 camera init。 */
-  setup_head();
 
   /* ---- 阶段 A：先验证相机（RGB565），再释放 GDMA，避免 I2S/WiFi 期间卡死 ----
    * 本机 JPEG 硬件编码不可用；setup_camera 内用 RGB565 + frame2jpg。
@@ -69,8 +69,6 @@ void setup() {
     log_warn("[BOOT] Camera absent or failed — continuing without camera");
   }
 
-  setup_display();
-  display_backlight_on();
   setup_FFat();
   setup_led();
   setup_mic();
@@ -93,15 +91,7 @@ void setup() {
 
   log_info("[BOOT] device_id=%s version=%s", get_device_id(), VERSION);
 
-  (void)wifi_provision_ap_offer(nvs_get_ap_offer_timeout_ms());
-  if (!wifi_provision_connect_sta()) {
-    wifi_provision_config_portal();
-    if (!wifi_provision_connect_sta()) {
-      log_error("WiFi connect failed");
-      boot_guide_wifi_result(false, nullptr, "请重启或配网");
-      return;
-    }
-  }
+  wifi_provision_wait_for_connection();
   wifi_provision_set_link_handlers(on_wifi_link_down, on_wifi_link_up);
   if (!setup_device_bootstrap() || !task_setup_device_bootstrap()) {
     log_error("[BOOT] HTTP bootstrap task unavailable");
@@ -128,7 +118,7 @@ void setup() {
     (void)boot_guide_wait_ws_ready(DESKBOT_WS_CONNECT_TIMEOUT_MS);
   }
 
-  /* WiFi 后再 init；舵机 MCPWM attach 须在相机之后。 */
+  /* WiFi 后重新初始化相机。 */
   if (camera_probed) {
     s_camera_ok = setup_camera();
     if (!s_camera_ok) {
@@ -142,7 +132,6 @@ void setup() {
   task_setup_mic();
 
   /* ---- 阶段 C：执行器就绪后再启动 pb 泵 / camera 上行 ---- */
-  /* 渲染任务停用在 task_setup_display 内部（TEMP-DISABLE），队列创建保留 */
   task_setup_display();
   task_setup_head();
   if (!task_setup_pb_runtime()) {
@@ -165,7 +154,6 @@ void setup() {
   log_info("[BOOT] device_id=%s ws=%s version=%s", get_device_id(), ws_url, VERSION);
   log_info("PSRAM size=%u free=%u", (unsigned)ESP.getPsramSize(), (unsigned)ESP.getFreePsram());
 
-  boot_guide_show_ready();
   log_info("%s is Ready. http://%s", PRODUCT_NAME, WiFi.localIP().toString().c_str());
   log_warn("[BOOT] ready device=%s ws=%s wifi_ip=%s",
            get_device_id(), ws_url, WiFi.localIP().toString().c_str());

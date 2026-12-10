@@ -1,4 +1,5 @@
 {% extends "base_2c.html" %}
+{% block global_setup_suppress_device %}1{% endblock %}
 {% block page_title %}固件烧录 · 小歪{% endblock %}
 {% block extra_head %}
 <script src="{{ url_for('static', filename='vendor/vue.global.prod.min.js') }}"></script>
@@ -6,7 +7,7 @@
 .flash-grid{display:grid;grid-template-columns:minmax(280px,360px) 1fr;gap:16px;align-items:start}
 @media(max-width:960px){.flash-grid{grid-template-columns:1fr}}
 .flash-card{background:#12141a;border:1px solid #2a2d36;border-radius:12px;padding:14px 16px}
-.flash-card h3{margin:0 0 10px;font-size:14px;letter-spacing:.06em;color:#9a9a90}
+.flash-card{color:#f6f5ef}.flash-card h3{margin:0 0 10px;font-size:14px;letter-spacing:.06em;color:#9a9a90}
 .flash-row{display:flex;gap:8px;align-items:center;margin-bottom:10px;flex-wrap:wrap}
 .flash-row label{font-size:12px;color:#9a9a90;min-width:52px}
 .flash-select,.flash-input{flex:1;min-width:180px;background:#0d0f14;border:1px solid #333641;color:#f6f5ef;border-radius:8px;padding:8px 10px;font-family:inherit}
@@ -26,8 +27,8 @@
 <div id="flashApp">
   <div class="pagehd">
     <div>
-      <div class="eyebrow">FIRMWARE · LOCAL FLASH</div>
-      <h1>固件烧录</h1>
+
+      <a href="/my/devices">我的设备</a><h1>固件烧录</h1>
       <p>在运行本服务的电脑上，通过 USB 串口烧录小歪 ROM，并查看/发送串口指令。</p>
     </div>
     <div class="btngroup">
@@ -43,7 +44,7 @@
   <div class="flash-grid">
     <div class="flash-side">
       <div class="flash-card">
-        <h3>串口</h3>
+        <h3>选择 USB 串口</h3>
         <div class="flash-row">
           <label>设备</label>
           <select class="flash-select" v-model="port">
@@ -56,7 +57,7 @@
       </div>
 
       <div class="flash-card" style="margin-top:12px">
-        <h3>ROM 列表</h3>
+        <h3>选择固件</h3>
         <div class="flash-roms">
           <div v-for="r in roms" :key="r.id" class="flash-rom" :class="{on: selectedRomId===r.id}" @click="selectedRomId=r.id">
             <b>[[ r.label ]]<span class="flash-badge">[[ r.kind ]]</span></b>
@@ -69,15 +70,11 @@
       </div>
 
       <div class="flash-card" style="margin-top:12px">
-        <h3>操作</h3>
+        <h3>烧录到设备</h3>
         <div class="flash-row">
-          <button type="button" class="btn ghost" @click="doBuild" :disabled="busy">仅编译</button>
+
           <button type="button" class="btn primary" @click="doUpload" :disabled="busy || !port">烧录</button>
           <button type="button" class="btn ghost" @click="doCancel" :disabled="!jobRunning">取消</button>
-        </div>
-        <div class="flash-row">
-          <button type="button" class="btn ghost" @click="startMonitor" :disabled="!port">打开串口日志</button>
-          <button type="button" class="btn ghost" @click="stopMonitor" :disabled="!monitorOn">关闭串口</button>
         </div>
         <p class="flash-meta" v-if="status.job">任务 [[ status.job.action ]] · [[ status.job.status ]]</p>
       </div>
@@ -87,10 +84,17 @@
       <div class="flash-card">
         <h3>输出日志</h3>
         <div class="flash-log" ref="logBox">[[ logText ]]</div>
+        <details class="console-details"><summary>高级工具</summary>
+          <button type="button" class="btn ghost" @click="doBuild" :disabled="busy">仅编译</button>
+        <div class="flash-row">
+          <button type="button" class="btn ghost" @click="startMonitor" :disabled="!port">打开串口日志</button>
+          <button type="button" class="btn ghost" @click="stopMonitor" :disabled="!monitorOn">关闭串口</button>
+        </div>
         <div class="flash-row" style="margin-top:10px">
           <input class="flash-input" v-model="cmdText" placeholder="发送串口指令，例如 help 或 pb status" @keyup.enter="sendCmd">
           <button type="button" class="btn primary" @click="sendCmd" :disabled="!monitorOn && !status.serial_port">发送</button>
         </div>
+        </details>
         <p class="flash-err" v-if="err">[[ err ]]</p>
       </div>
     </div>

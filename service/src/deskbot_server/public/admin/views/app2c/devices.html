@@ -4,13 +4,19 @@
 {% block extra_head %}<script src="{{ url_for('static', filename='vendor/vue.global.prod.min.js') }}"></script>{% endblock %}
 {% block content %}
 <div id="app">
-  <div class="pagehd"><div><div class="eyebrow">DEVICES · [[ devices.length ]] BOUND</div><h1>我的设备</h1><p>绑定与切换你的 Brufik 机器人。</p></div></div>
+  <div class="pagehd"><div><h1>我的设备</h1><p>查看连接状态，切换或维护已绑定的小歪。</p></div></div>
   <div class="dev" v-for="d in devices" :key="d.device_id">
     <div class="di"><svg viewBox="0 0 24 24"><rect x="6" y="3" width="12" height="18" rx="2"/><path d="M11 18h2"/></svg></div>
-    <div style="flex:1"><b>[[ d.display_name ]]</b><small><span class="led" :class="{off: d.device_id!==current}"></span>[[ d.device_id===current?'当前':'已绑定' ]] · [[ d.device_id ]]</small></div>
+    <div class="device-detail">
+      <b>[[ d.display_name || d.device_id ]]</b>
+      <small>[[ d.online ? '在线' : '离线' ]] · [[ d.device_id ]]</small>
+      <small>最近联系　[[ d.last_seen || '—' ]]</small>
+      <small>最近同步　[[ d.last_sync || '—' ]]</small>
+    </div>
     <div class="btngroup">
       <button :disabled="!!busyAction" class="btn" :class="d.device_id===current?'primary':'ghost'" @click="select(d)">[[ d.device_id===current?'当前':'切换' ]]</button>
       <button :disabled="!!busyAction" class="btn ghost" @click="unbind(d)">解绑</button>
+      <button class="btn ghost" :disabled="!!busyAction" @click="openWipe(d)">清除数据</button>
     </div>
   </div>
   <div style="display:flex;gap:8px;margin-top:16px;max-width:560px;flex-wrap:wrap">
@@ -18,6 +24,19 @@
     <button :disabled="!!busyAction" class="btn primary" @click="bind">＋ 绑定新设备</button>
   </div>
   <p class="device-id-hint">设备开机联网后，屏幕上会显示它的 <code>device_id</code>；设备须在线才能绑定。</p>
+  <section class="adv-panel">
+    <h2>固件维护</h2>
+    <p>将小歪通过 USB 接到运行后台的电脑，即可选择固件并烧录。</p>
+    <a class="btn ghost" href="{{ url_for('flash.flash_page') }}">烧录固件</a>
+  </section>
+  <dialog class="wipe-dialog" ref="wipeDialog" aria-labelledby="wipeTitle" @cancel="cancelWipe">
+    <h2 id="wipeTitle">清除设备数据</h2>
+    <p>将永久清除 [[ wipeDevice?.display_name ]]（[[ wipeDevice?.device_id ]]）的以下云端数据，此操作不可恢复。</p>
+    <ul><li>长期记忆与对话记录</li><li>人脸档案与人声纹档案</li><li>定时提醒任务</li><li>剧本任务进度</li><li>米家绑定与授权</li><li>设备配置文件（舵机/场景等）</li></ul>
+    <p v-if="wipeError" role="alert">[[ wipeError ]]</p>
+    <div class="btngroup"><button type="button" ref="wipeCancel" class="btn ghost" :disabled="!!busyAction" @click="$refs.wipeDialog.close()">取消</button>
+      <button type="button" class="btn danger" :disabled="!!busyAction" @click="clearDeviceData">确认清除</button></div>
+  </dialog>
   <p v-if="busyAction" role="status">正在处理，请稍候…</p>
   <p class="lead" v-if="msg">[[ msg ]]</p>
 </div>
@@ -25,9 +44,28 @@
 {% block scripts %}
 <script>
 const { createApp } = Vue;
-createApp({ delimiters:['[[',']]'], data(){return{devices:[],current:'',newId:'',msg:'',msgOk:true};},
+createApp({ delimiters:['[[',']]'], data(){return{devices:[],current:'',newId:'',msg:'',msgOk:true,wipeDevice:null,wipeError:''};},
   methods:{
     async load(){ const r=await (await fetch('/app/api/devices')).json(); if(r.ok){ this.devices=r.devices||[]; this.current=r.current_device_id||''; } else { this.msgOk=false; this.msg=r.error||'加载失败'; } },
+    receiveDevices(event){ this.devices = event.detail.devices; this.current = event.detail.current_device_id; },
+    openWipe(device){
+      this.wipeDevice = device;
+      this.wipeError = '';
+      this.$refs.wipeDialog.showModal();
+      this.$refs.wipeCancel.focus();
+    },
+    cancelWipe(event){ if(this.busyAction) event.preventDefault(); },
+    async clearDeviceData(){
+      const id = this.wipeDevice.device_id;
+      try {
+        const r = await fetch('/app/api/devices/'+encodeURIComponent(id)+'/data',{method:'DELETE'});
+        const data = await r.json();
+        if(!data.ok) throw new Error(data.error || '清除失败');
+        this.$refs.wipeDialog.close();
+        const x = data.deleted || {};
+        this.msg = '已清除 '+id+' 的云端数据（记忆 '+(x.memory||0)+' / 人脸 '+(x.face_profiles||0)+' / 声纹 '+(x.voice_profiles||0)+' / 对话 '+(x.sessions||0)+' 段 '+(x.session_messages||0)+' 条 / 提醒 '+(x.scheduled_tasks||0)+' / 剧本 '+(x.quest_instances||0)+'）';
+      } catch(error){ this.wipeError = error.message; }
+    },
     async select(d){ await DeskbotUI.switchDevice(d.device_id); },
     async bind(){
       const id=this.newId.trim();
@@ -37,6 +75,7 @@ createApp({ delimiters:['[[',']]'], data(){return{devices:[],current:'',newId:''
       else { this.msgOk=false; this.msg=r.error||'绑定失败'; }
     },
     async unbind(d){ if(!confirm('确定解绑这台设备？')) return; const r=await (await fetch('/app/api/devices/'+encodeURIComponent(d.device_id),{method:'DELETE'})).json(); if(r.ok){ this.msgOk=true; this.msg='已解绑 '+d.device_id; if(d.device_id===DeskbotUI.device)await DeskbotUI.reloadDevice('');else this.load(); } else { this.msgOk=false; this.msg=r.error||'解绑失败'; } } },
-  mounted(){ this.load(); } }).mount('#app');
+  mounted(){ window.addEventListener('deskbot:devices-loaded', this.receiveDevices); this.load(); },
+  beforeUnmount(){ window.removeEventListener('deskbot:devices-loaded', this.receiveDevices); } }).mount('#app');
 </script>
 {% endblock %}

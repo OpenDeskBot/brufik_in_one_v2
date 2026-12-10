@@ -76,7 +76,7 @@
         if (!res.ok || !data.ok) {
           throw new Error(data.error || `HTTP ${res.status}`);
         }
-        location.reload();
+        DeskbotUI.navigate(location.href, {replace:true});
       } catch (err) {
         msg.textContent = String(err.message || err);
         btn.disabled = false;

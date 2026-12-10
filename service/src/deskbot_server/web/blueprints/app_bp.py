@@ -12,17 +12,14 @@ from deskbot_server.service.face_profile_service import (
     update_face_profile_name,
 )
 from deskbot_server.service.memory_service import (
-    add_memory,
-    delete_memory,
-    ensure_person,
-    forget_memory,
+    browse_memory_document,
     get_memory,
+    link_profile_memories,
     list_memory_for_device,
     list_people,
     read_chat,
     read_person,
     search_chat,
-    update_memory,
 )
 from deskbot_server.service.miot_service import (
     authorize_and_sync,
@@ -54,49 +51,6 @@ from deskbot_server.web.urls import flash, url_for
 from deskbot_server.web.view_helpers import ViewAPIRoute, form_get, get_json, jsonify, redirect
 
 router = APIRouter(route_class=ViewAPIRoute, prefix="/app", tags=["app"])
-
-
-def _fmt_bytes(n: int) -> str:
-    n = int(n or 0)
-    if n >= 1_073_741_824:
-        return f"{n / 1_073_741_824:.2f} GB"
-    if n >= 1_048_576:
-        return f"{n / 1_048_576:.1f} MB"
-    if n >= 1024:
-        return f"{n / 1024:.1f} KB"
-    return f"{n} B"
-
-
-def fmt_bytes_filter(n):
-    return _fmt_bytes(n)
-
-
-def _flatten_usage_daily_rows(
-    stats: list[dict], *, label_key: str, sub_id_key: str, sub_label_key: str | None = None
-) -> list[dict]:
-    rows: list[dict] = []
-    for item in stats:
-        label = str(item.get(label_key) or item.get(sub_id_key) or "")
-        sub_id = str(item.get(sub_id_key) or "")
-        sub_label = str(item.get(sub_label_key) or "") if sub_label_key else sub_id
-        for day in item.get("days") or []:
-            if not isinstance(day, dict):
-                continue
-            rows.append(
-                {
-                    "label": label,
-                    "sub_id": sub_id,
-                    "sub_label": sub_label,
-                    "date": str(day.get("date") or ""),
-                    "asr_bytes": int(day.get("asr_bytes") or 0),
-                    "face_bytes": int(day.get("face_bytes") or 0),
-                    "llm_bytes": int(day.get("llm_bytes") or 0),
-                    "tts_bytes": int(day.get("tts_bytes") or 0),
-                    "total_bytes": int(day.get("total_bytes") or 0),
-                }
-            )
-    rows.sort(key=lambda r: (r["date"], r["sub_id"]), reverse=True)
-    return rows
 
 
 @router.post("/settings/profile")
@@ -310,7 +264,7 @@ def api_list_face_profiles(request: Request, user: RequireUser):
         return jsonify({"ok": False, "error": "请先选择设备"}), 400
     if not UserService().user_owns_device(user.id, device_id):
         return jsonify({"ok": False, "error": "设备不属于当前账号"}), 403
-    profiles = list_face_profiles_summary(device_id=device_id)
+    profiles = link_profile_memories(device_id, "face", list_face_profiles_summary(device_id=device_id))
     return jsonify({"ok": True, "device_id": device_id, "profiles": profiles})
 
 
@@ -357,7 +311,7 @@ def api_list_voice_profiles(request: Request, user: RequireUser):
         return jsonify({"ok": False, "error": "请先选择设备"}), 400
     if not UserService().user_owns_device(user.id, device_id):
         return jsonify({"ok": False, "error": "设备不属于当前账号"}), 403
-    profiles = list_voice_profiles_summary(device_id=device_id)
+    profiles = link_profile_memories(device_id, "voice", list_voice_profiles_summary(device_id=device_id))
     return jsonify({"ok": True, "device_id": device_id, "profiles": profiles})
 
 
@@ -405,6 +359,18 @@ def _require_owned_device_id(request: Request, user) -> tuple[str | None, tuple 
     return device_id, None
 
 
+@router.get("/api/memory/documents/{kind}")
+@access('user')
+def api_memory_document(request: Request, user: RequireUser, kind: str, key: str | None = None):
+    device_id, err = _require_owned_device_id(request, user)
+    if err:
+        return err
+    try:
+        return jsonify({"ok": True, **browse_memory_document(device_id, kind, key)})
+    except FileNotFoundError:
+        return jsonify({"ok": False, "error": "这份记忆已不存在"}), 404
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
 
 
 @router.get("/api/memories")
@@ -427,28 +393,6 @@ def api_list_memories(request: Request, user: RequireUser):
                     "has_more": offset + limit < len(entries), "people": list_people(device_id), "sections": list(SECTIONS)})
 
 
-@router.post("/api/memories")
-@access('user')
-def api_create_memory(request: Request, user: RequireUser):
-    device_id, err = _require_owned_device_id(request, user)
-    if err:
-        return err
-    assert device_id is not None
-    payload = get_json(request, silent=True) or {}
-    if not isinstance(payload, dict):
-        return jsonify({"ok": False, "error": "请求需要 JSON 对象"}), 400
-    text = str(payload.get("text") or form_get(request, "text") or "").strip()
-    if not text:
-        return jsonify({"ok": False, "error": "text 不能为空"}), 400
-    try:
-        entry = add_memory(text, device_id=device_id, request_key=request.headers.get("idempotency-key"),
-                           person_id=payload.get("person_id"), person_name=payload.get("person_name"),
-                           section=payload.get("section", "基本信息"))
-    except ValueError as exc:
-        return jsonify({"ok": False, "error": str(exc)}), 400
-    return jsonify({"ok": True, "memory": entry})
-
-
 @router.get("/api/memories/{entry_id}")
 @access('user')
 def api_get_memory(request: Request, user: RequireUser, entry_id: str):
@@ -460,41 +404,6 @@ def api_get_memory(request: Request, user: RequireUser, entry_id: str):
     if entry is None:
         return jsonify({"ok": False, "error": "记忆不存在"}), 404
     return jsonify({"ok": True, "memory": entry})
-
-
-@router.put("/api/memories/{entry_id}")
-@router.patch("/api/memories/{entry_id}")
-@access('user')
-def api_update_memory(request: Request, user: RequireUser, entry_id: str):
-    device_id, err = _require_owned_device_id(request, user)
-    if err:
-        return err
-    assert device_id is not None
-    payload = get_json(request, silent=True) or {}
-    if not isinstance(payload, dict):
-        return jsonify({"ok": False, "error": "请求需要 JSON 对象"}), 400
-    text = str(payload.get("text") or "").strip()
-    if not text:
-        return jsonify({"ok": False, "error": "text 不能为空"}), 400
-    try:
-        entry = update_memory(entry_id, text, device_id=device_id, expected_version=payload.get("expected_version"))
-    except ValueError as exc:
-        return jsonify({"ok": False, "error": str(exc)}), 400
-    if entry is None:
-        return jsonify({"ok": False, "error": "记忆不存在"}), 404
-    return jsonify({"ok": True, "memory": entry})
-
-
-@router.delete("/api/memories/{entry_id}")
-@access('user')
-def api_delete_memory(request: Request, user: RequireUser, entry_id: str):
-    device_id, err = _require_owned_device_id(request, user)
-    if err:
-        return err
-    assert device_id is not None
-    if not delete_memory(entry_id, device_id=device_id):
-        return jsonify({"ok": False, "error": "记忆不存在"}), 404
-    return jsonify({"ok": True})
 
 
 @router.get("/api/memory/chat")
@@ -525,21 +434,6 @@ def api_memory_chat_read(request: Request, user: RequireUser, event_id: str):
         return jsonify({"ok": False, "error": str(exc)}), 400
 
 
-@router.post("/api/memory/people")
-@access('user')
-def api_memory_person_create(request: Request, user: RequireUser):
-    device_id, err = _require_owned_device_id(request, user)
-    if err:
-        return err
-    body = get_json(request, silent=True) or {}
-    if not isinstance(body, dict):
-        return jsonify({"ok": False, "error": "请求需要 JSON 对象"}), 400
-    try:
-        return jsonify({"ok": True, "person": ensure_person(device_id, body.get("name"))})
-    except ValueError as exc:
-        return jsonify({"ok": False, "error": str(exc)}), 400
-
-
 @router.get("/api/memory/people/{person_id}")
 @access('user')
 def api_memory_person_read(request: Request, user: RequireUser, person_id: str):
@@ -550,25 +444,6 @@ def api_memory_person_read(request: Request, user: RequireUser, person_id: str):
         return jsonify({"ok": True, "person": read_person(device_id, person_id, include_history=True)})
     except ValueError as exc:
         return jsonify({"ok": False, "error": str(exc)}), 400
-
-
-@router.post("/api/memory/forget")
-@access('user')
-def api_memory_forget(request: Request, user: RequireUser):
-    device_id, err = _require_owned_device_id(request, user)
-    if err:
-        return err
-    body = get_json(request, silent=True) or {}
-    if not isinstance(body, dict):
-        return jsonify({"ok": False, "error": "请求需要 JSON 对象"}), 400
-    if set(body) - {"entry_ids", "event_ids", "person_id"}:
-        return jsonify({"ok": False, "error": "遗忘参数无效"}), 400
-    try:
-        return jsonify({"ok": True, **forget_memory(device_id, **body)})
-    except ValueError as exc:
-        return jsonify({"ok": False, "error": str(exc)}), 400
-
-
 
 
 @router.delete("/api/scheduled-tasks/{task_id}")
@@ -735,10 +610,7 @@ ENDPOINTS = {
     "app.api_delete_voice_profile": "/app/api/voice-profiles/{profile_id}",
     "app.api_update_voice_profile": "/app/api/voice-profiles/{profile_id}",
     "app.api_list_memories": "/app/api/memories",
-    "app.api_create_memory": "/app/api/memories",
     "app.api_get_memory": "/app/api/memories/{entry_id}",
-    "app.api_update_memory": "/app/api/memories/{entry_id}",
-    "app.api_delete_memory": "/app/api/memories/{entry_id}",
     "app.api_delete_scheduled_task": "/app/api/scheduled-tasks/{task_id}",
     "app.api_miot_status": "/app/api/miot/status",
     "app.api_miot_bind_url": "/app/api/miot/bind-url",

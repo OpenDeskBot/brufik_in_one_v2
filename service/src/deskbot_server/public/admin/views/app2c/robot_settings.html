@@ -1,9 +1,9 @@
 {% extends "app2c/model_settings.html" %}
-{% block page_title %}机器人配置 · 小歪{% endblock %}
+{% block page_title %}机器人设置 · 小歪{% endblock %}
 {% block content %}
 <div id="robotApp">
   <div class="pagehd">
-    <div><div class="eyebrow">ROBOT SETTINGS</div><h1>机器人配置</h1><p>选择模型，调整声音、人设和机器人行为。</p></div>
+    <div><h1>机器人设置</h1><p>选择模型，调整声音、人设和机器人行为。</p></div>
     <div class="btngroup"><button type="button" class="btn ghost" @click="load">刷新</button></div>
   </div>
   <!-- ===== 控制面板：自动回复 / 人脸跟随（设备级） ===== -->
@@ -28,29 +28,78 @@
 
   <div v-if="err" class="cap-warn err" role="alert">[[ err ]]</div>
   <div v-if="msg" class="cap-warn" role="status">[[ msg ]]</div>
-  <section class="cap-card" aria-label="模型选择" style="margin:16px 0">
-    <div class="cap-head"><div><b>模型选择</b><small>选择后展开对应设置 · 当前设备</small></div></div>
-    <div class="rts-field">
-      <select v-model="conversationDraft.provider" @change="changeConversationProvider" :disabled="noDevice || conversationBusy" aria-label="模型选择">
-        <option value="moss-live">MOSS Live 实时语音</option><option value="flecket">外部 Agent（flecket / Realtime）</option>
-      </select>
+
+  <section class="cap-card" aria-labelledby="speaker-label">
+    <div class="cap-head"><b><label id="speaker-label" for="speaker-volume">扬声器音量</label></b></div>
+    <div class="ctl-btns">
+      <input id="speaker-volume" type="range" min="0" max="100" v-model.number="volume" :disabled="!speakerReady || volumeBusy">
+      <output for="speaker-volume">[[ volume == null ? '—' : volume + '%' ]]</output>
     </div>
-    <div v-if="noDevice" class="cap-warn">请先在顶栏选择设备。</div>
-    <div>
-      <div v-if="!conversationProfile.configured" class="cap-warn">此模型尚未完成连接配置，请联系开发者在「模型配置」中设置。</div>
-      <div class="rts-field"><label for="realtime-voice">声音</label>
-        <input v-if="conversationDraft.provider==='flecket'" id="realtime-voice" v-model="conversationDraft.voice" maxlength="128" placeholder="留空使用 Agent 默认音色" :disabled="noDevice || conversationBusy">
-        <select v-else id="realtime-voice" v-model="conversationDraft.voice" :disabled="noDevice || conversationBusy"><option v-for="(name,id) in conversationProfile.voices" :key="id" :value="id">[[ name ]]</option></select>
-      </div>
-      <div class="rts-field"><label for="realtime-prompt">人设</label><textarea id="realtime-prompt" rows="3" maxlength="4000" v-model="conversationDraft.prompt" :disabled="noDevice || conversationBusy" :placeholder="conversationDraft.provider==='flecket' ? '留空使用 Agent 已保存的人设和工具' : '填写人设'"></textarea></div>
-      <label v-if="conversationDraft.provider==='flecket'"><input type="checkbox" v-model="conversationDraft.allow_barge_in" :disabled="noDevice || conversationBusy"> 允许播放时插话</label>
-      <label><input type="checkbox" v-model="conversationDraft.camera" :disabled="noDevice || conversationBusy"> 将摄像头画面发送给所选服务</label>
-      <div class="cap-hint">声音、人设留空时使用 Agent 的配置。</div>
+    <div class="ctl-btns">
+      <button type="button" class="btn" :disabled="!speakerReady || volumeBusy" @click="controlVolume('set')">应用音量</button>
+      <button type="button" class="btn ghost" :disabled="!speakerReady || volumeBusy" @click="controlVolume('get')">读取设备音量</button>
     </div>
-    <div class="cap-foot"><span class="cap-cur">当前：[[ conversation.provider==='flecket' ? '外部 Agent' : 'MOSS Live' ]]</span>
-      <button type="button" class="btn" :disabled="noDevice || conversationBusy" @click="saveConversation">[[ conversationBusy ? '保存中…' : '保存模型选择' ]]</button>
-    </div>
+    <small v-if="speakerHint" class="cap-hint">[[ speakerHint ]]</small>
   </section>
 
+  <section class="cap-card" aria-labelledby="agent-settings" style="margin:16px 0">
+    <div class="cap-head"><b id="agent-settings">Agent设置</b></div>
+    <div v-if="noDevice" class="cap-warn">请先在顶栏选择设备。</div>
+    <div class="agent-provider-row">
+      <div class="rts-field">
+        <label for="agent-provider">Provider</label>
+        <select id="agent-provider" v-model="conversationDraft.provider" @change="changeConversationProvider"
+                :disabled="!status || conversationBusy || keyBusy">
+          <option value="moss-live">MOSS Live</option><option value="flecket">Flecket Realtime</option>
+        </select>
+      </div>
+      <div class="rts-field">
+        <label for="provider-key">API Key</label>
+        <div class="ctl-btns">
+          <input id="provider-key" type="password" autocomplete="new-password" v-model="conversationDraft.api_key"
+                 :placeholder="providerConfigured ? '••••••••' : '输入 API Key'"
+                 :disabled="noDevice || keyBusy || conversationBusy" @keydown.enter.prevent="applyProviderKey">
+          <button type="button" class="btn" @click="applyProviderKey"
+                  :disabled="noDevice || keyBusy || conversationBusy || !conversationDraft.api_key.trim()">[[ keyBusy ? '保存中…' : '应用' ]]</button>
+        </div>
+      </div>
+    </div>
+    <div v-if="isFlecket && catalogError" class="cap-warn" role="status">[[ catalogError ]]
+      <button type="button" class="btn ghost" @click="refreshCatalog">重试</button>
+    </div>
+    <div class="rts-field">
+      <label for="robot-agent">Agent</label>
+      <select id="robot-agent" :value="robotModel" @change="chooseRobotAgent($event.target.value)"
+              :disabled="conversationBusy || keyBusy || (isFlecket && !agentOptions.length)">
+        <option v-if="!isFlecket" value="moss-live-1.1">MOSS-Live-1.1</option>
+        <template v-else>
+          <option v-if="!selectedAgent" :value="robotModel">[[ robotModel ? robotModel + '（当前配置）' : '选择 Agent' ]]</option>
+          <option v-for="agent in agentOptions" :key="agent.id" :value="agent.id">[[ agent.name ]]</option>
+        </template>
+      </select>
+      <small v-if="isFlecket && catalogLoading" role="status">正在读取 Flecket 目录…</small>
+      <small v-if="isFlecket && models && !agentOptions.length">Flecket 暂未提供可用模型。</small>
+    </div>
+    <div v-if="isFlecket" class="cap-hint">
+      <div v-if="selectedAgent">模型 ID　[[ selectedAgent.id ]]</div>
+      <div v-if="selectedAgent?.description">[[ selectedAgent.description ]]</div>
+    </div>
+    <div v-else class="cap-hint">MOSS-Live-1.1 支持实时语音和视频。</div>
+    <div class="rts-field"><label for="realtime-voice">音色</label>
+      <select id="realtime-voice" v-model="conversationDraft.voice" :disabled="!status || conversationBusy || (isFlecket && !agentVoices.length)">
+        <template v-if="isFlecket">
+          <option value="">使用默认音色[[ defaultVoiceLabel ? '（' + defaultVoiceLabel + '）' : '' ]]</option>
+          <option v-if="conversationDraft.voice && !agentVoices.some(v=>v.id===conversationDraft.voice)" :value="conversationDraft.voice">[[ conversationDraft.voice ]]（当前配置）</option>
+          <option v-for="voice in agentVoices" :key="voice.id" :value="voice.id">[[ voice.label ]]</option>
+        </template>
+        <option v-else v-for="(name,id) in conversationProfile.voices" :key="id" :value="id">[[ name ]]</option>
+      </select>
+    </div>
+    <div class="rts-field"><label for="realtime-prompt">人设</label><textarea id="realtime-prompt" rows="3" maxlength="4000" v-model="conversationDraft.prompt" :disabled="noDevice || conversationBusy" :placeholder="isFlecket ? '留空使用 Agent 已保存的人设和工具' : '填写人设'"></textarea></div>
+    <label v-if="isFlecket"><input type="checkbox" v-model="conversationDraft.allow_barge_in" :disabled="noDevice || conversationBusy"> 允许播放时插话</label>
+    <label><input type="checkbox" v-model="conversationDraft.camera" :disabled="noDevice || conversationBusy"> 将摄像头画面发送给所选服务</label>
+    <p v-if="conversation.active_role">当前运行角色「[[ conversation.active_role.name ]]」。停用角色后，设备将使用这里选择的 Agent。</p>
+    <div class="cap-foot"><button type="button" class="btn" :disabled="noDevice || conversationBusy || keyBusy || !providerConfigured || (isFlecket && !selectedAgent)" @click="saveConversation">[[ conversationBusy ? '保存中…' : '保存 Agent 设置' ]]</button></div>
+  </section>
 </div>
 {% endblock %}

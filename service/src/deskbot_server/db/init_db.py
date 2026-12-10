@@ -62,6 +62,8 @@ def _migrate_devices_schema(engine) -> None:
             conn.execute(text("ALTER TABLE devices ADD COLUMN conversation_provider VARCHAR(32) NOT NULL DEFAULT 'flecket'"))
         if "conversation_param" not in cols:
             conn.execute(text("ALTER TABLE devices ADD COLUMN conversation_param TEXT"))
+        if "agent_roles" not in cols:
+            conn.execute(text("ALTER TABLE devices ADD COLUMN agent_roles TEXT"))
         # Retire the in-process ASR/LLM/TTS route without touching saved secrets.
         conn.execute(text(
             "UPDATE devices SET conversation_provider='flecket' "
@@ -395,8 +397,26 @@ def _migrate_quest_instance_schema(engine) -> None:
         conn.execute(text("CREATE INDEX IF NOT EXISTS ix_quest_instance_status ON quest_instance (status)"))
 
 
+def _remove_usage_schema(engine) -> None:
+    from sqlalchemy import inspect
+
+    with engine.begin() as conn:
+        conn.exec_driver_sql("BEGIN IMMEDIATE")
+        inspector = inspect(conn)
+        tables = set(inspector.get_table_names())
+        for table in ("device_token_entry", "device_usage", "usage_daily_device", "usage_daily", "settings_test_daily"):
+            if table in tables:
+                conn.exec_driver_sql(f"DROP TABLE {table}")
+        if "api_keys" in tables:
+            columns = {column["name"] for column in inspector.get_columns("api_keys")}
+            for name in ("daily_quota_bytes", "is_free"):
+                if name in columns:
+                    conn.exec_driver_sql(f"ALTER TABLE api_keys DROP COLUMN {name}")
+
+
 def init_database() -> None:
     engine = init_engine()
+    _remove_usage_schema(engine)
     _migrate_legacy_schema(engine)
     Base.metadata.create_all(bind=engine)
     _migrate_devices_schema(engine)

@@ -98,7 +98,7 @@ main>*{max-width:1180px;width:100%;margin-inline:auto}
 /* ===== sidebar ===== */
 .side{width:250px;flex:none;padding:20px 16px;background:var(--panel);
   border-right:var(--bw) solid var(--line);display:flex;flex-direction:column;
-  position:sticky;top:var(--topbar-h);height:calc(100vh - var(--topbar-h));min-height:620px}
+  position:sticky;top:var(--topbar-h);height:calc(100vh - var(--topbar-h));min-height:0;overflow-y:auto}
 .brand{display:flex;align-items:center;gap:11px;padding:2px 4px 18px}
 .brand .logo{width:42px;height:42px;border-radius:var(--rs);background:var(--accent);
   border:var(--bw) solid var(--line);display:flex;align-items:center;justify-content:center;
@@ -192,8 +192,8 @@ a.btn{text-decoration:none;display:inline-flex;align-items:center;justify-conten
 .stage .unit{font-family:var(--mono);font-size:10px;letter-spacing:.14em;color:#b8b8ae;font-weight:700}
 .stage .uid{font-family:var(--mono);font-size:10px;letter-spacing:.1em;color:var(--accent);font-weight:700}
 .stage .stage-mid{flex:1;display:flex;align-items:center;justify-content:center;position:relative}
-/* 主控台：表情 / 3D / 摄像头 三块等大 */
-.home-media{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin:16px 0 0;position:relative;z-index:2}
+/* 主控台：表情预览与摄像头 */
+.home-media{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin:16px 0 0;position:relative;z-index:2}
 .media-tile{display:flex;flex-direction:column;min-width:0;border:1.5px solid rgba(255,255,255,.14);
   border-radius:var(--r);overflow:hidden;background:#0c0d10}
 .media-hd{display:flex;align-items:center;justify-content:space-between;gap:8px;height:42px;padding:0 12px;
@@ -204,7 +204,6 @@ a.btn{text-decoration:none;display:inline-flex;align-items:center;justify-conten
 .media-stage>*{grid-area:1/1;max-width:100%}
 .media-stage .face{width:100%;height:100%;max-width:230px;border:none;background:transparent;box-shadow:none}
 .media-stage .face svg{width:100%;height:100%}
-.media-stage .home-robot-host{width:100%;height:100%}
 .media-stage img{width:100%;height:100%;object-fit:contain;background:#0b0c0f;display:block}
 .media-stage .home-camera-empty{padding:18px}
 /* 摄像头 · 老电视：待机屏 + 旋钮开机 */
@@ -228,9 +227,6 @@ a.btn{text-decoration:none;display:inline-flex;align-items:center;justify-conten
 .tv-power.on .p-ring{stroke:#ffb928}
 .tv-power.on .p-bar{stroke:#ffcf6b}
 .tv-power.on{box-shadow:0 1px 10px rgba(255,185,40,.35),inset 0 1px 2px rgba(255,255,255,.3)}
-.home-robot-host{position:relative;min-height:0;display:grid;place-items:center;background:transparent;overflow:hidden}
-.home-robot-host canvas{display:block;width:100%!important;height:100%!important}
-.home-robot-fallback{position:relative;z-index:2;color:#f7f3e8;font-weight:800;text-align:center;margin:0}
 /* 底部：快捷入口（一行 5 块）+ 快捷下发面板 */
 .home-quicknav{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:12px;margin-top:16px}
 .quicknav-tile{display:flex;flex-direction:column;gap:6px;min-width:0;background:var(--panel);
@@ -244,12 +240,11 @@ a.btn{text-decoration:none;display:inline-flex;align-items:center;justify-conten
 .quicknav-tile b{font-size:14px;font-weight:700}
 .quicknav-tile small{font-family:var(--mono);font-size:10px;color:var(--dim);line-height:1.4}
 
-.home-quick{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:14px;margin-top:16px}
+.home-quick{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:14px;margin-top:16px}
 .home-quick-panel{border:var(--bw) solid var(--line);border-radius:var(--r);background:var(--panel);
   padding:14px;box-shadow:var(--shadow);display:flex;flex-direction:column;gap:10px;min-width:0}
 .home-quick-hd b{display:block;font-size:15px}
 .home-quick-hd small{display:block;margin-top:2px;font-family:var(--mono);font-size:11px;color:var(--dim)}
-.home-quick-panel textarea{width:100%;min-height:84px;resize:vertical;box-sizing:border-box}
 .quick-presets{display:flex;flex-wrap:wrap;gap:8px}
 .quick-presets .btn{flex:1 1 auto;justify-content:center;padding:8px 10px;font-size:12px}
 .home-quick-note{font-family:var(--mono);font-size:10px;color:var(--faint);line-height:1.45}
@@ -785,3 +780,32 @@ details.voice-advanced-fields:not([open]) .voice-advanced-grid{display:none}
   .topbar .tb-mark{width:24px;height:24px}
   .topbar .btn{padding:6px 9px!important}
 }
+
+.menu-toggle.btn{display:none}
+.account-link,.device-manage-link{font-size:14px;font-weight:650;color:var(--ink);text-decoration:none}
+.account-link{display:inline-flex;align-items:center;gap:7px;white-space:nowrap}
+.account-link svg{width:18px;height:18px;fill:none;stroke:currentColor;stroke-width:1.8}
+.device-manage-link{display:block;padding:12px;border-top:1px solid var(--line)}
+.device-manage-link:hover,.account-link:hover{text-decoration:underline}
+button.tb-devrow{width:100%;text-align:left;color:var(--ink);background:var(--panel);border:0;font:inherit}
+button.tb-devrow[aria-current=true]{background:var(--accent-soft);font-weight:700}
+#tbDevLabel{overflow:hidden;text-overflow:ellipsis;max-width:38vw}
+.tb-devsel{max-width:100%;font-family:inherit}
+.device-detail{overflow-wrap:anywhere;flex:1;min-width:0}
+.device-detail small{display:block}
+.dev{flex-wrap:wrap}
+details.console-details{margin:12px 0}
+.console-details>summary{width:fit-content;cursor:pointer;font-weight:650;padding:6px 0}
+@media(max-width:900px){
+  .menu-toggle.btn{display:inline-flex}
+  .side.menu-open{display:block;position:fixed;z-index:59;top:var(--topbar-h);left:0;width:min(340px,100%);height:auto;max-height:calc(100dvh - var(--topbar-h));min-height:0;overflow:auto;border:0;border-bottom:var(--bw) solid var(--line)}
+  .side.menu-open .brand{display:none}
+  .side.menu-open .navi{margin:0}
+}
+@media(max-width:600px){
+  .topbar .tb-brand,.topbar .tb-div{display:none}
+  .topbar{align-items:center}
+  .tb-devpanel{position:fixed;left:12px;right:12px;top:var(--topbar-h);width:auto;min-width:0;max-width:none}
+}
+.wipe-dialog{width:min(420px,92vw);border:var(--bw) solid var(--line);border-radius:var(--r);color:var(--ink);background:var(--panel);padding:20px;overflow-wrap:anywhere}
+.wipe-dialog::backdrop{background:rgba(0,0,0,.5)}

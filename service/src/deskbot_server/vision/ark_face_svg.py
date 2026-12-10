@@ -701,6 +701,5 @@ def generate_face_svg_from_image(
         "scene": scene,
         "raw": response,
         "model": resolved_model,
-        "usage": response.get("usage") if isinstance(response.get("usage"), dict) else None,
         "image_preprocess": preprocess_meta,
     }

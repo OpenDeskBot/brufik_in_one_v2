@@ -14,8 +14,7 @@ class LlmTurnResult:
     tool_results: list[Any] = field(default_factory=list)
     answer: str = ""
     system_prompt: str | None = None
-    # 逐次 LLM 调用明细：{n, model, ms, text, truncated, raw}（工具轮会多次；
-    # raw 为该次调用引擎原始返回 JSON 文本，实验台默认折叠展示）
+    # 每次模型调用的耗时、输出摘要和截断标记。
     llm_calls: list[dict[str, Any]] = field(default_factory=list)
     reply_streamed: bool = False
 

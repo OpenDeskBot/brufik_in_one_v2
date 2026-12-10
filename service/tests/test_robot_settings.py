@@ -526,15 +526,44 @@ def test_robot_settings_page_renders(temp_db):
     resp = client.get("/robot-settings")
     assert resp.status_code == 200
     html = resp.get_data(as_text=True)
-    assert "机器人配置" in html
+    assert "机器人设置" in html
     assert 'value="flecket"' in html
     assert 'value="moss-live"' in html
     assert 'id="realtime-prompt"' in html
+    assert 'id="speaker-volume"' in html
+    media = client.get("/my/media").get_data(as_text=True)
+    assert "应用音量" not in media and "读取设备音量" not in media
+    assert "停止播放" in media
     assert "/api/robot-settings/conversation" in html
     assert 'value="local"' not in html
     assert 'id="selected-asr"' not in html
     assert 'id="llm-model"' not in html
     assert 'id="tts-voice"' not in html
+
+
+def test_robot_speaker_status_tracks_selected_device(temp_db, monkeypatch):
+    from deskbot_server.dao.device_mapper import update_volume
+    from deskbot_server.service.device_ws_service import DeviceWsService
+    from deskbot_server.service.user_service import UserService
+    from deskbot_server.web.app import create_app
+    from tests.device_bind_helpers import bind_device_online
+
+    user = UserService().register("speaker@example.com", "password1234")
+    did = "deskbot_speaker"
+    bind_device_online(user.id, did)
+    update_volume(did, 0)
+    client = create_app().test_client()
+    client.post("/login", data={"email": "speaker@example.com", "password": "password1234"})
+    path = "/api/robot-settings/speaker"
+    assert client.get(path, headers={"X-Deskbot-Device": "__none__"}).get_json()["volume"] is None
+    assert client.get(path, headers={"X-Deskbot-Device": "another-device"}).status_code == 403
+    headers = {"X-Deskbot-Device": did}
+    assert client.get(path, headers=headers).get_json() == {"online": False, "ready": False, "volume": 0}
+    entry = DeviceWsService.instance()._devices[did]
+    monkeypatch.setattr(entry, "ws", object())
+    assert client.get(path, headers=headers).get_json() == {"online": True, "ready": False, "volume": 0}
+    monkeypatch.setattr(entry, "capabilities", {"rom_tools_v1"})
+    assert client.get(path, headers=headers).get_json() == {"online": True, "ready": True, "volume": 0}
 
 
 def test_robot_settings_behavior_writes_device(temp_db):

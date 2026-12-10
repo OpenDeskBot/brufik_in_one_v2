@@ -11,7 +11,7 @@ from deskbot_server.dao.face_expr_scenes_store import load_face_expr_scenes_file
 from deskbot_server.dao.face_mouth_config_store import load_face_mouth_cfg_file, save_face_mouth_cfg_file
 from deskbot_server.service.user_service import UserService
 from deskbot_server.web.deps import RequireUser
-from deskbot_server.web.helpers import camera_view_ws_base, device_pipeline_ws_base
+from deskbot_server.web.helpers import camera_view_ws_base
 from deskbot_server.web.pages import page
 from deskbot_server.web.session_device import get_current_device_id
 from deskbot_server.web.view_helpers import (
@@ -28,26 +28,6 @@ from deskbot_server.web.view_helpers import (
 router = APIRouter(route_class=ViewAPIRoute, tags=["app2c"])
 
 
-def _default_robot_face_payload() -> dict:
-    from deskbot_server.pb.display import FACE_LCD_HEIGHT, FACE_LCD_WIDTH
-    from deskbot_server.pb.shapes import _default_mouth_fallback_shape, default_face_circles
-
-    face = default_face_circles()
-    return {
-        "face_lcd_w": FACE_LCD_WIDTH,
-        "face_lcd_h": FACE_LCD_HEIGHT,
-        "expr_default_anim": {
-            "elements": {
-                "nose": face.get("nose") or [],
-                "eye_l": face.get("eye_l") or [],
-                "eye_r": face.get("eye_r") or [],
-                "mouth": (_default_mouth_fallback_shape().get("elements") or []),
-                "extra": [],
-            }
-        },
-    }
-
-
 @router.get("/home")
 @access('user')
 @page('app2c/home.html')
@@ -57,7 +37,6 @@ def home(request: Request, user: RequireUser):
         "app2c/home.html",
         active_nav="home",
         camera_view_ws_base=camera_view_ws_base(request),
-        **_default_robot_face_payload(),
     )
 
 
@@ -69,23 +48,11 @@ def expr(request: Request, user: RequireDeveloper):
     return render_template(request, "app2c/expr.html", active_nav="expr")
 
 
-@router.get("/lab")
-@access('user')
-@page('app2c/lab.html')
-def lab(request: Request, user: RequireUser):
-    return render_template(
-        request,
-        "app2c/lab.html",
-        active_nav="lab",
-        device_pipeline_ws_base=device_pipeline_ws_base(request),
-    )
-
-
 @router.get("/my/memories")
 @access('user')
 @page('app2c/memories.html')
 def memories(request: Request, user: RequireUser):
-    return render_template(request, "app2c/memories.html", active_nav="memory")
+    return render_template(request, "app2c/memories.html", active_nav="memory", memory_person=request.query_params.get("person"))
 
 
 @router.get("/my/reminders")
@@ -374,7 +341,6 @@ def face_design_generate_from_image_post(request: Request, user: RequireDevelope
 ENDPOINTS = {
     "app2c.home": "/home",
     "app2c.expr": "/expr",
-    "app2c.lab": "/lab",
     "app2c.memories": "/my/memories",
     "app2c.reminders": "/my/reminders",
     "app2c.people": "/my/people",

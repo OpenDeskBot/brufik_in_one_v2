@@ -25,6 +25,7 @@ from deskbot_server.service.application.memory_session import MemorySession
 from deskbot_server.service.application.uplink_preview import split_uplink_preview
 from deskbot_server.service.conversation_service import moss_config
 from deskbot_server.service.pipeline.opus_downlink import decode_opus_batch_to_pcm_s16le
+from deskbot_server.utils.audio_resample import upsample_pcm16_mono
 from deskbot_server.utils.streaming_pcm import Pcm48To16
 
 logger = logging.getLogger("deskbot-server")
@@ -172,7 +173,7 @@ class MossLiveBridge:
         count = data.get("opus_frames") or data.get("frames") or data.get("n_frames") or 1
         if not isinstance(count, int) or isinstance(count, bool) or not 1 <= count <= 50 or len(media) > 65536:
             raise ValueError("invalid ROM audio batch")
-        compressed, _ = split_uplink_preview(data, media)
+        compressed, preview = split_uplink_preview(data, media)
         # Decode every packet even when the network is slow: dropping compressed
         # packets would corrupt the state of the shared Opus decoder.
         pcm = (
@@ -182,6 +183,17 @@ class MossLiveBridge:
         )
         if len(pcm) % 2:
             raise ValueError("unaligned uplink PCM")
+        if preview and self.provider == "flecket" and self.client.config.allow_barge_in:
+            if len(preview) * 2 != len(pcm):
+                raise ValueError("raw preview duration differs from decoded audio")
+            # The ROM sends the 8 kHz microphone trailer only during playback
+            # and its tail. Its processed Opus may be silent in this interval.
+            # Flecket compares the direct microphone with its outgoing PCM.
+            pcm = upsample_pcm16_mono(preview, 8000, 16000)
+            entry = self.hub._devices[self.device_id]
+            if not entry.raw_preview_seen:
+                entry.raw_preview_seen = True
+                logger.info("[flecket] playback microphone preview active device_id=%s", self.device_id)
         self.uplink_pending.extend(pcm)
         while len(self.uplink_pending) >= 640:
             frame = bytes(self.uplink_pending[:640])
@@ -914,7 +926,12 @@ async def handle_moss_connection(hub, websocket, device_id, *, provider="moss-li
     bridge = None
     last_enable_check = 0.0
     try:
-        await WsUtils.safe_send(websocket, json.dumps({"type": "ready", "capabilities": MEDIA_CAPABILITIES}))
+        capabilities = MEDIA_CAPABILITIES
+        if provider == "flecket":
+            from deskbot_server.service.conversation_service import flecket_config
+            if (await asyncio.to_thread(flecket_config, device_id)).allow_barge_in:
+                capabilities = [*capabilities, "raw_preview_pcm_v1"]
+        await WsUtils.safe_send(websocket, json.dumps({"type": "ready", "capabilities": capabilities}))
         async for message in websocket:
             if entry.ws is not websocket or entry.generation != generation:
                 break
@@ -928,7 +945,7 @@ async def handle_moss_connection(hub, websocket, device_id, *, provider="moss-li
             if kind == "device_hello":
                 caps = data.get("capabilities") or []
                 entry.capabilities = {c for c in caps if isinstance(c, str)} if isinstance(caps, list) else set()
-                entry.media_wire.capabilities = entry.capabilities.intersection(MEDIA_CAPABILITIES)
+                entry.media_wire.capabilities = entry.capabilities.intersection(capabilities)
                 entry.anim_version = str(data.get("anim_version") or "")
                 if "pb_stream_v1" not in entry.capabilities or "pb_playback_progress_v1" not in entry.capabilities:
                     raise ValueError(f"{provider} requires stream/progress capable ROM")

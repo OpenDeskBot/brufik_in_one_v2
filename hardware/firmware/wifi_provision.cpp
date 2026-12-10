@@ -34,11 +34,16 @@ void wifi_build_ap_ssid(void) {
 
 bool wifi_provision_connect() {
   (void)wifi_provision_ap_offer(nvs_get_ap_offer_timeout_ms());
-  if (wifi_provision_connect_sta()) {
-    return true;
-  }
+  if (wifi_provision_connect_sta()) return true;
   wifi_provision_config_portal();
   return wifi_provision_connect_sta();
+}
+
+void wifi_provision_wait_for_connection() {
+  if (wifi_provision_connect()) return;
+  do {
+    wifi_provision_config_portal();
+  } while (!wifi_provision_connect_sta());
 }
 
 bool wifi_provision_is_connected() {

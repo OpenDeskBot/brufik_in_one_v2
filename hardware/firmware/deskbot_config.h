@@ -11,9 +11,9 @@
 #define WIFI_DEFAULT_SSID "deskbot_wifi"
 #define WIFI_DEFAULT_PASSWORD "hello2026"
 
-/** 开机 AP 配网窗口（ms）编译期兜底；运行时以 NVS 为准（默认 20s，5–60s 可配）。 */
+/** 开机 AP 配网窗口（ms）编译期兜底；运行时以 NVS 为准（默认 10s，5–60s 可配）。 */
 #ifndef DESKBOT_AP_OFFER_TIMEOUT_MS
-#define DESKBOT_AP_OFFER_TIMEOUT_MS 20000
+#define DESKBOT_AP_OFFER_TIMEOUT_MS 10000
 #endif
 
 /** 音频统一采样率（mic/speaker/AEC 共用）。 */

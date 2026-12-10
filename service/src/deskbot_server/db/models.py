@@ -1,13 +1,11 @@
 from __future__ import annotations
 
 import uuid
-from datetime import UTC, date, datetime
+from datetime import UTC, datetime
 
 from sqlalchemy import (
-    BigInteger,
     Boolean,
     CheckConstraint,
-    Date,
     DateTime,
     ForeignKey,
     ForeignKeyConstraint,
@@ -73,6 +71,7 @@ class Device(Base):
     live_mode: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     conversation_provider: Mapped[str] = mapped_column(String(32), default="flecket", server_default="flecket", nullable=False)
     conversation_param: Mapped[str | None] = mapped_column(Text, nullable=True)
+    agent_roles: Mapped[str | None] = mapped_column(Text, nullable=True)
     # 设备级 ASR provider：funasr（默认）/ doubao；空/NULL 按 funasr 处理
     asr_provider: Mapped[str] = mapped_column(String(32), default="funasr", server_default="funasr", nullable=False)
     # 设备级 ASR 参数（JSON：{"funasr": {"url"}, "doubao": {"api_key", ...}}），NULL=未配置
@@ -126,26 +125,6 @@ class ScheduledTask(Base):
     result_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
     executed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-
-
-class DeviceUsage(Base):
-    """设备每日用量统计。"""
-
-    __tablename__ = "device_usage"
-    __table_args__ = (UniqueConstraint("date", "device_id", name="uq_device_usage_date_device"),)
-
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_id)
-    date: Mapped[date] = mapped_column(Date, nullable=False)
-    device_id: Mapped[str] = mapped_column(
-        String(128), ForeignKey("devices.device_id", onupdate="CASCADE", ondelete="RESTRICT"), nullable=False, index=True
-    )
-    asr: Mapped[int] = mapped_column(BigInteger, default=0, nullable=False)
-    llm: Mapped[int] = mapped_column(BigInteger, default=0, nullable=False)
-    cv: Mapped[int] = mapped_column(BigInteger, default=0, nullable=False)
-    tts: Mapped[int] = mapped_column(BigInteger, default=0, nullable=False)
-    total: Mapped[int] = mapped_column(BigInteger, default=0, nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow)
 
 
 class DeviceProfileFace(Base):

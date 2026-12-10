@@ -91,10 +91,7 @@ def test_complete_llm_with_tool_loop_two_rounds(temp_db):
     for call in turn.llm_calls:
         assert call["ms"] >= 0
         assert call["truncated"] is False
-        assert set(call.keys()) == {"n", "model", "ms", "text", "truncated", "raw", "raw_truncated"}
-        assert call["raw_truncated"] is False
-    assert json.loads(turn.llm_calls[0]["raw"]) == round1_raw
-    assert json.loads(turn.llm_calls[1]["raw"]) == round2_raw
+        assert set(call.keys()) == {"n", "model", "ms", "text", "truncated"}
 
 
 def test_loop_pins_user_message_override_across_rounds(temp_db):
@@ -145,8 +142,8 @@ def test_loop_no_override_keeps_plain_kwargs(temp_db):
 
 
 def test_complete_llm_with_tool_loop_single_round(monkeypatch):
-    from deskbot_server.service.llm_service import LlmToolRoundResult
     from deskbot_server.service.application.chat_flow import complete_llm_with_tool_loop
+    from deskbot_server.service.llm_service import LlmToolRoundResult
 
     answer = _env("你好")
 
@@ -180,14 +177,11 @@ def test_complete_llm_with_tool_loop_single_round(monkeypatch):
     assert turn.tools == []
     assert turn.tool_results == []
     assert turn.system_prompt == "system"
-    # on_raw_response 语义现由 llm_tool_round 的 meta.raw_response 承担：序列化进该轮 llm_calls.raw
     assert len(turn.llm_calls) == 1
-    assert json.loads(turn.llm_calls[0]["raw"])["choices"][0]["message"]["content"] == answer
-    assert turn.llm_calls[0]["raw_truncated"] is False
 
 
-def test_round_raw_response_in_llm_calls(temp_db):
-    """每轮引擎原始返回体应序列化进 llm_calls.raw（工具轮/收尾轮同语义）。"""
+def test_round_summary_omits_raw_engine_response(temp_db):
+    """流水只保留调用摘要。"""
     from deskbot_server.service.application.chat_flow import complete_llm_with_tool_loop
 
     answer = _env("已记住")
@@ -208,5 +202,4 @@ def test_round_raw_response_in_llm_calls(temp_db):
     assert len(turn.llm_calls) == 1
     call = turn.llm_calls[0]
     assert call["text"] == answer
-    assert json.loads(call["raw"]) == raw_response
-    assert call["raw_truncated"] is False
+    assert "raw" not in call

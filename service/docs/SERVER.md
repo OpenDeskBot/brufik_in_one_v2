@@ -27,13 +27,13 @@ cp .env.example .env   # 配置 FLECKET_API_KEY 或 MOSS_API_KEY
 | 路径 | 说明 |
 |------|------|
 | `/robot-settings` | 机器人配置：模型选择后展开模型、音色、人设等使用设置；不显示服务地址和密钥 |
-| `/model-settings` | 开发者选项 → 模型配置：当前设备的 Agent 预设、服务器地址、API Key 及实时会话连接参数，仅开发者可进入 |
-| `/app` | 工作台：用量概览 |
+| `/model-settings` | 开发者选项 → agent角色，管理当前设备的角色、system prompt 与外部模型 |
+| `/agent-roles/connections` | 开发者配置外部服务地址、密钥与默认会话参数 |
+| `/app` | 工作台 |
 | `/app/devices` | 我的设备：绑定、切换 `device_id` |
 | `/app/scheduled-tasks` | 定时任务：cron 任务列表（东八区），可删除 |
-| `/app/memories` | 记忆：按设备增删改查长期记忆 |
+| `/my/memories` | 记忆，按人物或日期查看原文 |
 | `/app/face-profiles` | 人脸识别：按设备查看档案 |
-| `/app/usage` | 用量看板：按设备统计 |
 | `/app/settings` | 账号设置：资料、密码、LLM 模型配置 |
 | `/debug/devices` | 调试：在线设备、流水线 |
 | `/debug/llm` | 调试：LLM 试聊 |
@@ -132,7 +132,7 @@ MOSS Live 继续提供直接语音桥接，以上 Agent 工具和主动提醒目
 | `memory/.pending.json` | 事务中断恢复文件；正常提交后删除 |
 | `tmp/` | LLM `read` / `write` 沙箱目录 |
 
-全局 SQLite：`data/opendesk.db`（用户、设备绑定、`scheduled_tasks`、用量等表）。
+全局 SQLite：`data/opendesk.db`（用户、设备绑定、`scheduled_tasks`等表）。
 
 ## 文件记忆
 
@@ -152,7 +152,7 @@ MOSS Live 继续提供直接语音桥接，以上 Agent 工具和主动提醒目
 
 启动执行一次性旧数据迁移：SQLite `device_memory` 和旧 `user_memory.json` 导入“未归属”的人物文件，文件提交成功后删除旧来源，不双写，也不猜人物归属。迁移中断可重复；`device_memory` 表仅保留旧结构兼容用途。升级前备份数据库和设备目录，回退旧服务时应使用同一批备份，不能仅回退代码。
 
-管理页 `/my/memories` 提供人物分块、来源追溯、完整分页、日期和关键词搜索、纠正和遗忘。沿用 `/app/api/memories` CRUD，新增 `/app/api/memory/chat`、`/chat/{event_id}`、`/people`、`/people/{person_id}` 和 `/forget`，均检查登录及设备归属。Agent 工具只接受对象 ID，不接受任意文件路径。
+管理页 `/my/memories` 提供人物和每日记录两个只读标签。选择姓名、人物 ID 或日期后，页面通过 `/app/api/memory/documents/{kind}` 读取当前绑定设备的文件原文。
 
 本地验证：`pytest -q tests/test_file_memory.py`；浏览器验证运行 `python tools/run_file_memory_browser.py`，需要 Node、Playwright 和 Chrome，可通过 `PLAYWRIGHT_MODULE` / `CHROME_PATH` 指定安装路径。测试使用临时数据和本机端口，不连接真实设备。验证记录见 [file-memory-2026-11-18.json](file-memory-2026-11-18.json)。
 
@@ -195,4 +195,4 @@ pytest tests/ -q
 
 两个独立进程由应用启动时的限定管理器拉起并监控，自动启动选择保存在 `data/services/state.json`，应用退出时先关闭实时会话再停止感知进程。声纹首次安装需在页面安装；已有独立环境可经部署检查后复用。健康检查要求 model_ready，且人脸 embedding_ready 为真；进程启动或端口可访问不代表模型就绪。
 
-Realtime 摄像头分支同时启动限频人脸分析，保留即时网页预览；Flecket/MOSS 上传 PCM 同时交给有界声纹采样器。识别快照供实验台和人物注册使用；Flecket 每轮通过有时效的系统事件获得识别结果，也可用识别工具查询，注册工具负责登记新人物。识别姓名不写入永久人设，不替换上游 VAD、ASR、LLM 或 TTS。
+Realtime 摄像头分支同时启动限频人脸分析，保留即时网页预览；Flecket/MOSS 上传 PCM 同时交给有界声纹采样器。识别快照供人物注册使用；Flecket 每轮通过有时效的系统事件获得识别结果，也可用识别工具查询，注册工具负责登记新人物。识别姓名不写入永久人设，不替换上游 VAD、ASR、LLM 或 TTS。

@@ -23,6 +23,13 @@ def create_app():
             if source.is_file() and source.suffix in {".json", ".txt"} and not (target / source.name).exists():
                 shutil.copy2(source, target / source.name)
     device_data_paths.DATA_DIR = data
+    # Keep browser acceptance independent of the public API.
+    from deskbot_server.client import flecket_catalog
+    flecket_catalog.load_models = AsyncMock(return_value=[
+        {"id": "agent_" + label, "name": "Agent " + label, "description": "实时语音",
+         "default_voice": "v1", "voices": [{"id": "v1", "label": "暖声"}, {"id": "v2", "label": "清声"}]}
+        for label in ("A", "B")
+    ])
     settings = AppSettings.from_config(load_config())
     runtime = SimpleNamespace(
         ws_path="/asr_chat", settings=settings, scheduler=None,

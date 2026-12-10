@@ -40,7 +40,7 @@ class BusService(metaclass=SingletonMeta):
     - WS 订阅广播：web 调试页面通过 ``subscribe_ws()`` 接收实时事件。
     - 回调 pub/sub：应用层通过 ``sub()``/``pub()`` 注册回调（与 WS 广播独立）。
 
-    采集门控：滚动窗口仅在目标设备存在 WS 订阅者时写入（``pub()`` 内判断）——实验台
+    采集门控：滚动窗口仅在目标设备存在 WS 订阅者时写入（``pub()`` 内判断）——调试页
     「实时对话」按需采集，无人查看不落事件数据；最后一位订阅者离开时由
     ``unsubscribe_ws()`` 清空该设备窗口与媒体留存。
 
@@ -95,7 +95,7 @@ class BusService(metaclass=SingletonMeta):
     async def pub(self, device_id: str, event: dict[str, Any]) -> dict:
         """发布事件：写入滚动窗口 + WS 广播 + 回调通知。返回带 seq 的事件副本。
 
-        采集门控：滚动窗口只在有 WS 订阅者（实验台「实时对话」/调试页）监听该设备时写入；
+        采集门控：滚动窗口只在有 WS 订阅者（调试页）监听该设备时写入；
         无人查看不落任何事件数据（seq 照常分配，供上行生产者 ack）。
         """
         async with self._lock:
@@ -177,8 +177,7 @@ class BusService(metaclass=SingletonMeta):
     async def unsubscribe_ws(self, ws) -> None:
         """取消 WS 订阅，清理 fanout 资源。
 
-        采集清场：若某设备因此失去最后一位订阅者，立即清空该设备的滚动窗口与媒体
-        留存——实时对话数据仅在有人查看时存在（无人查看不持久化、不后台滞留）。
+        采集清场：若某设备因此失去最后一位订阅者，立即清空该设备的滚动窗口——实时对话数据仅在有人查看时存在（无人查看不持久化、不后台滞留）。
         """
         flt: str | None = None
         remaining = False
@@ -191,16 +190,10 @@ class BusService(metaclass=SingletonMeta):
             self._prune_device(flt)
 
     def _prune_device(self, device_id: str) -> None:
-        """清空某设备的滚动窗口事件 + 音频/图像媒体留存（最后一位订阅者离开）。"""
+        """清空某设备的滚动窗口事件（最后一位订阅者离开）。"""
         self._events = deque(
             (e for e in self._events if e.get("device_id") != device_id), maxlen=self._max_events
         )
-        try:
-            from deskbot_server.service.application.convo_audio_store import ConvoAudioStore
-
-            ConvoAudioStore().clear(device_id)
-        except Exception:
-            logger.warning("[bus] 清理设备媒体失败 device_id=%s", device_id, exc_info=True)
 
     async def has_subscribers(self, device_id: str | None = None) -> bool:
         """是否有 WS 订阅者在监听该设备（或全部设备）。"""

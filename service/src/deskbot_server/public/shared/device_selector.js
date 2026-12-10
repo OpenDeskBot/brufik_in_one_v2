@@ -237,9 +237,10 @@
       bindInput?.focus();
     });
 
+    const signal = window.DeskbotUI.shellSignal;
     document.addEventListener("click", (e) => {
       if (!root.contains(e.target)) setOpen(false);
-    });
+    }, {signal});
 
     document.addEventListener("keydown", (e) => {
       if (e.key === "Escape") {
@@ -247,7 +248,7 @@
         closeModal(modal);
         closeModal(bindModal);
       }
-    });
+    }, {signal});
 
     modal?.addEventListener("click", (e) => {
       if (e.target === modal) closeModal(modal);
@@ -286,16 +287,15 @@
       }
     });
 
-    void refresh();
-    setInterval(() => {
+    void refresh().catch(() => {});
+    const poll = setInterval(() => {
       void refresh().catch(() => {});
     }, 30000);
+    signal.addEventListener("abort", () => clearInterval(poll), {once:true});
   }
 
-  function initialize() {
+  window.DeskbotDeviceSelector = function initialize() {
     const root = document.getElementById("appDeviceBar");
     if (root) initDeviceSelector(root);
-  }
-  if (document.readyState === "loading") document.addEventListener("DOMContentLoaded", initialize, { once: true });
-  else initialize();
+  };
 })();

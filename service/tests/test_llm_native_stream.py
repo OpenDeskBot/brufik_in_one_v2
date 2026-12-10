@@ -166,7 +166,8 @@ def test_ark_stream_uses_completed_response_for_function_arguments():
                 on_delta=delta,
             )
         assert calls == [{"id": "c1", "name": "calculate", "arguments": '{"n":2}'}]
-        assert meta["usage"]["total_tokens"] == 13
+        assert "usage" not in meta
+        assert "usage" not in meta["raw_response"]
 
     asyncio.run(run())
 

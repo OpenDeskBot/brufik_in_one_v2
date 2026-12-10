@@ -90,6 +90,7 @@ inline void heap_caps_free(void* p){free(p);}
             (p / "updated.json").write_text(json.dumps(updated, ensure_ascii=False))
             (p / "test.cpp").write_text(r"""
 #include "face_package.h"
+#include "face_assets.h"
 #include "face_package_data.h"
 #include "local_idle_policy.h"
 #include <cassert>
@@ -125,6 +126,24 @@ int main(int argc,char** argv){
  assert(version==face_package_version());
  auto updated=read(argv[2]);assert(face_package_validate((const uint8_t*)updated.data(),updated.size(),"0123456789abcdef"));
  assert(version==face_package_version()); // validation must not activate before durable commit
+ // A stock pack cached before the lip redesign uses the ROM idle clip.
+ // A custom pack with the same geometry must keep its authored mouth.
+ auto check_idle_height = [&](const char* pack_version, int expected_height) {
+   lib["version"] = pack_version;
+   auto idle = face_package_data::find(lib["assets"],"idle");
+   int start = lib["frames"][idle["frame_offset"].as<int>()][0];
+   auto lip = lib["primitives"][start+1];
+   assert(lip[0]=="mouth" && lip[1]=="round_rect");
+   lip[6]=16;
+   std::string bytes;serializeJson(root,bytes);
+   assert(face_package_install((const uint8_t*)bytes.data(),bytes.size()));
+   pb_anim_frame* f=nullptr;size_t n=0;uint32_t ms=0;const char* error=nullptr;
+   assert(face_assets_load_idle_clip("idle",f,n,ms,error));
+   assert(f[0].elements[1].h==expected_height);
+   pb_anim_frames_free(f,n);
+ };
+ check_idle_height("f28d677b234bc5b6",28);
+ check_idle_height("fedcba9876543210",16);
  assert(face_package_install((const uint8_t*)updated.data(),updated.size()));assert(!strcmp(face_package_mouth(true),"i"));
  pb_anim_frame* f=nullptr;size_t n=0;uint32_t ms=0;const char* error=nullptr;
  assert(face_package_load("happy",false,87,0,f,n,ms,error));assert(n==1 && ms==87);pb_anim_frames_free(f,n);
@@ -151,6 +170,7 @@ int main(int argc,char** argv){
                     "-Wall",
                     "-Wextra",
                     "-Werror",
+                    "-DARDUINO_ARCH_ESP32",
                     "-DARDUINOJSON_ENABLE_ARDUINO_STRING=0",
                     "-DARDUINOJSON_ENABLE_ARDUINO_STREAM=0",
                     "-I" + tmp,
@@ -158,6 +178,7 @@ int main(int argc,char** argv){
                     "-I" + str(FW),
                     str(p / "test.cpp"),
                     str(FW / "face_package.cpp"),
+                    str(FW / "face_assets.cpp"),
                     "-o",
                     str(p / "test"),
                 ],

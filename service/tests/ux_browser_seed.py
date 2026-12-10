@@ -23,7 +23,7 @@ def seed():
         device_mapper.insert("pk-" + label, device, user.id, "Agent " + label)
         set_conversation(device, "flecket", json.dumps({"flecket": {
             "prompt": "Device " + label + " prompt", "api_key": "isolated-test-key",
-            "url": "ws://localhost:9110/v1/realtime?model=agent_" + label,
+            "url": "wss://flecket.cn/v1/realtime?model=agent_" + label,
         }}))
 
 

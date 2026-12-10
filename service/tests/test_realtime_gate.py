@@ -1,8 +1,8 @@
 """实时对话「按需采集」门控：仅当后台页面订阅者在场才采集/推送，无人查看不落数据。
 
 - ``bus.pub`` 仅在目标设备存在 WS 订阅者时写入滚动窗口（seq 照常分配供上行 ack）；
-- 最后一位订阅者离开时清空该设备的滚动窗口与音频/图像媒体留存；
-- ``has_subscribers_sync`` 供媒体留存侧同步判活（device_ws / chat_flow）。
+- 最后一位订阅者离开时清空该设备的滚动窗口；
+- ``has_subscribers_sync`` 提供同步订阅状态查询。
 """
 
 from __future__ import annotations
@@ -11,10 +11,8 @@ import asyncio
 
 import pytest
 
-from deskbot_server.service.application.convo_audio_store import ConvoAudioStore
 from deskbot_server.service.bus_service import BusService
 
-SILENCE_16K = b"\x00\x00" * 1600  # 0.1s @16k mono
 
 
 class _FakeWs:
@@ -37,10 +35,8 @@ class _NoopFanout:
 @pytest.fixture(autouse=True)
 def _fresh_singletons():
     BusService.reset_instance()
-    ConvoAudioStore.reset_instance()
     yield
     BusService.reset_instance()
-    ConvoAudioStore.reset_instance()
 
 
 def _bus() -> BusService:
@@ -109,28 +105,6 @@ class TestPubCollectionGate:
             assert bus.snapshot("dev_a") == []
 
         asyncio.run(run())
-
-    def test_last_viewer_leave_purges_media_too(self):
-        bus = _bus()
-        store = ConvoAudioStore()
-        ws = _FakeWs()
-
-        async def run():
-            # 先有订阅者：媒体与事件正常留存
-            await bus.subscribe_ws(ws, "dev_a")
-            store.put("dev_a", "r1", "asr", SILENCE_16K, 16000)
-            store.put("dev_b", "r1", "asr", SILENCE_16K, 16000)
-            await bus.pub("dev_a", _stage_event("r1"))
-            assert store.has("dev_a", "r1", "asr") is True
-            assert len(bus.snapshot("dev_a")) == 1
-            # 最后一位离开：该设备事件与媒体一并清空，其它设备不受影响
-            await bus.unsubscribe_ws(ws)
-            assert bus.snapshot("dev_a") == []
-            assert store.has("dev_a", "r1", "asr") is False
-            assert store.has("dev_b", "r1", "asr") is True
-
-        asyncio.run(run())
-
 
 class TestSyncViewerCheck:
     def test_sync_check_matches_async(self):

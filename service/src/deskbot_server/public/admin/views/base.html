@@ -6,6 +6,7 @@
   <link rel="icon" type="image/svg+xml" href="{{ url_for('static', filename='favicon.svg') }}" />
   <title>{% block page_title %}OpenDesk{% endblock %}</title>
   <link rel="stylesheet" href="{{ url_for('static', filename='theme.css') }}" />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=DM+Sans:ital,opsz,wght@0,9..40,400;0,9..40,500;0,9..40,600;0,9..40,700;1,9..40,400&family=Playfair+Display:ital,wght@0,600;0,700;1,600&display=swap">
   {% if nav_user_email %}
   <script>
     window.__CURRENT_DEVICE_ID__ = {{ (nav_current_device_id or '')|tojson }};
@@ -55,7 +56,6 @@
             <a href="{{ url_for('app2c.people') }}" class="{% if active_nav == 'face_profiles' %}active{% endif %}">人脸识别</a>
             <a href="{{ url_for('app2c.memories') }}" class="{% if active_nav == 'memories' %}active{% endif %}">记忆</a>
             <a href="{{ url_for('app2c.advanced') }}" class="{% if active_nav == 'configure' %}active{% endif %}">设置</a>
-            <a href="{{ url_for('app2c.advanced') }}" class="{% if active_nav == 'usage' %}active{% endif %}">用量看板</a>
           </div>
           {% if nav_is_developer %}
           <div class="nav-group">
@@ -128,6 +128,7 @@
 
   <script src="{{ url_for('static', filename='device_selector.js') }}"></script>
   <script src="{{ url_for('static', filename='app_shell.js') }}"></script>
+  <script>window.DeskbotDeviceSelector();</script>
   {% endif %}
 </body>
 </html>

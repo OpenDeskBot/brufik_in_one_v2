@@ -22,18 +22,18 @@ def build():
             views[str(path.relative_to(root))] = source
     serialized = json.dumps(views, ensure_ascii=False)
     (PUBLIC / "shared/views.json").write_text(serialized, encoding="utf-8")
-    # A new loader URL also updates clients that cached an older loader without
-    # the no-store fetch option. Tie it to both the page bundle and loader code.
-    loader = (PUBLIC / "shared/page-loader.js").read_text(encoding="utf-8")
-    runtime = (PUBLIC / "shared/ui-runtime.js").read_text(encoding="utf-8")
-    version = hashlib.sha256((serialized + loader + runtime).encode()).hexdigest()[:12]
+    # Keep the shell, runtime and the assets it installs on the same release.
+    digest = hashlib.sha256(serialized.encode())
+    for asset in sorted((PUBLIC / "shared").iterdir()):
+        if asset.suffix in {".js", ".css"}:
+            digest.update(asset.read_bytes())
+    version = digest.hexdigest()[:12]
     for section in ("site", "admin"):
         shell = PUBLIC / section / "index.html"
-        source = shell.read_text(encoding="utf-8")
-        source = re.sub(r"/static/page-loader\.js(?:\?v=[a-f0-9]+)?",
-                        f"/static/page-loader.js?v={version}", source)
-        source = re.sub(r"/static/ui-runtime\.js(?:\?v=[a-f0-9]+)?",
-                        f"/static/ui-runtime.js?v={version}", source)
+        source = re.sub(
+            r"(/static/(?:page-loader|ui-runtime|page-renderer)\.js)(?:\?v=[a-f0-9]+)?",
+            rf"\1?v={version}", shell.read_text(encoding="utf-8"),
+        )
         shell.write_text(source, encoding="utf-8")
     print(f"Built {len(views)} browser views")
 

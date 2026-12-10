@@ -4,8 +4,8 @@ import asyncio
 import logging
 from typing import Any
 
-from deskbot_server.client.tts.doubao import load_doubao_tts_config, synthesize_doubao_tts
 from deskbot_server.client.tts.audio_segments import split_pcm_segments
+from deskbot_server.client.tts.doubao import load_doubao_tts_config, synthesize_doubao_tts
 from deskbot_server.model.settings import AppSettings
 from deskbot_server.ports.tts import PhonemeSegment
 from deskbot_server.utils.audio_resample import resample_pcm16_mono

@@ -17,6 +17,7 @@
 #include "freertos/semphr.h"
 #include "freertos/task.h"
 
+#include <algorithm>
 #include <atomic>
 #include <cstring>
 #include "esp_heap_caps.h"
@@ -42,6 +43,7 @@ public:
 };
 
 static PsramCanvas16* s_canvas   = nullptr;
+static constexpr int kFaceRegionWidth = 160, kFaceRegionHeight = 144;
 static PsramCanvas16* s_mouth_canvas = nullptr;
 static int s_draw_origin_x=0, s_draw_origin_y=0;
 static Adafruit_GFX*  s_draw_gfx = &g_display;   /* 渲染目标：canvas 或直写面板 */
@@ -79,7 +81,7 @@ struct StoredLayerPool {
   StoredLayer prev[kLayerCount];
   StoredLayer curr[kLayerCount];
   StoredLayer mouth_closed, mouth_open, mouth_shown;
-  StoredLayer shown[kLayerCount];  // Exact geometry/color of the last pushed canvas.
+  StoredLayer shown[kLayerCount];  // Last sampled base pose, before speech and eye displacement.
 };
 
 static StoredLayerPool* s_layer_pool = nullptr;
@@ -104,6 +106,7 @@ static void reload_mouth_assets() {
         i?&s_layer_pool->mouth_open:&s_layer_pool->mouth_closed);
     pb_anim_frames_free(frames,count);
   }
+  s_mouth_dirty |= s_have_shown;  // The new closed-mouth height also sets the eye baseline.
 }
 
 // UI-only state. No network/audio waits in the display task.
@@ -111,12 +114,13 @@ static bool update_mouth() {
   const uint32_t now = millis();
   const auto frame = speaker_mouth_frame();
   s_mouth_frame = frame;
-  if (frame.active) s_mouth_override = true;
+  // Redraw the expression mouth on the first inactive sample, even if speech
+  // was already silent and the animation's opening is zero.
+  s_mouth_dirty |= frame.active || s_mouth_override;
+  s_mouth_override = frame.active;
   const uint32_t elapsed = s_mouth_tick ? now-s_mouth_tick : 10;
   s_mouth_tick = now;
-  const float previous = s_mouth_state.open;
   audio_lipsync::process_animation(frame, elapsed, s_mouth_state);
-  s_mouth_dirty |= s_mouth_override && (frame.active || previous != s_mouth_state.open);
   return s_mouth_dirty;
 }
 
@@ -228,39 +232,117 @@ static void draw_prim_unshifted(const StoredPrim& p) {
   }
 }
 
-static void draw_prim(const StoredPrim& p) {
-  if (!s_draw_origin_x && !s_draw_origin_y) { draw_prim_unshifted(p); return; }
+static void draw_prim(const StoredPrim& p, int dy) {
+  if (!s_draw_origin_x && s_draw_origin_y == dy) { draw_prim_unshifted(p); return; }
   StoredPrim local=p;
-  local.x-=s_draw_origin_x; local.y-=s_draw_origin_y;
-  local.x1-=s_draw_origin_x; local.y1-=s_draw_origin_y;
-  local.x2-=s_draw_origin_x; local.y2-=s_draw_origin_y;
+  local.x-=s_draw_origin_x; local.y+=dy-s_draw_origin_y;
+  local.x1-=s_draw_origin_x; local.y1+=dy-s_draw_origin_y;
+  local.x2-=s_draw_origin_x; local.y2+=dy-s_draw_origin_y;
   draw_prim_unshifted(local);
 }
 
 /* ── 帧间插值绘制 ── */
 
-static void render_mouth() {
+// Half-open pixel bounds, in face coordinates.
+struct Bounds {
+  int left = 0, top = 0, right = 0, bottom = 0;
+  bool empty() const { return left >= right || top >= bottom; }
+  void include(Bounds other) {
+    if (other.empty()) return;
+    if (empty()) { *this = other; return; }
+    left = std::min(left, other.left);
+    top = std::min(top, other.top);
+    right = std::max(right, other.right);
+    bottom = std::max(bottom, other.bottom);
+  }
+};
+
+static Bounds primitive_bounds(const StoredPrim& p) {
+  switch (p.shape) {
+    case pb_anim_element_shape::line:
+      return {std::min(p.x1,p.x2), std::min(p.y1,p.y2),
+              std::max(p.x1,p.x2)+1, std::max(p.y1,p.y2)+1};
+    case pb_anim_element_shape::circle:
+    case pb_anim_element_shape::circle_outline:
+      if (p.r <= 0) return {};
+      return {p.x-p.r, p.y-p.r, p.x+p.r+1, p.y+p.r+1};
+    case pb_anim_element_shape::ellipse:
+    case pb_anim_element_shape::ellipse_fill:
+      if (p.w <= 0 || p.h <= 0) return {};
+      return {p.x-p.w, p.y-p.h, p.x+p.w+1, p.y+p.h+1};
+    case pb_anim_element_shape::text:
+      // Text can wrap at the canvas edge. Use a full refresh for text layers.
+      return {0, 0, DESKBOT_PB_COORD_W, DESKBOT_PB_COORD_H};
+    default:
+      return {p.x, p.y, p.x+p.w, p.y+p.h};
+  }
+}
+
+static Bounds layer_bounds(const StoredLayer& layer, int dy = 0) {
+  Bounds bounds;
+  for (unsigned i=0; i<layer.count; ++i) {
+    const auto& p = layer.prims[i];
+    Bounds b = primitive_bounds(p);
+    if (p.shape == pb_anim_element_shape::text) return b;
+    b.top += dy;
+    b.bottom += dy;
+    bounds.include(b);
+  }
+  return bounds;
+}
+
+static int mouth_height(const StoredLayer& layer) {
+  Bounds lips;
+  for (unsigned i=0; i<layer.count; ++i) {
+    const auto& p = layer.prims[i];
+    // Use geometry independently of the palette (custom mouths can be black).
+    if (p.shape != pb_anim_element_shape::text) lips.include(primitive_bounds(p));
+  }
+  return lips.bottom - lips.top;
+}
+
+static const StoredLayer& visible_mouth() {
+  if (!s_mouth_override) return s_layer_pool->shown[static_cast<int>(pb_anim_element_layer::mouth)];
   face_transition::layer(&s_layer_pool->mouth_closed, s_layer_pool->mouth_open,
                          s_mouth_state.open, s_layer_pool->mouth_shown);
-  for (uint8_t i=0; i<s_layer_pool->mouth_shown.count; ++i)
-    draw_prim(s_layer_pool->mouth_shown.prims[i]);
+  return s_layer_pool->mouth_shown;
+}
+
+static int eye_offset(const StoredLayer& mouth) {
+  const int height = mouth_height(mouth);
+  const int closed = mouth_height(s_layer_pool->mouth_closed);
+  return (height && closed) ? (closed - height) / 3 : 0;
+}
+
+static int s_drawn_eye_dy = 0;
+static Bounds s_drawn_mouth;
+static bool s_face_has_text = false;
+
+static void draw_face(const StoredLayer& mouth, int eye_dy) {
+  for (int i=0; i<kLayerCount; ++i) {
+    const auto id = static_cast<pb_anim_element_layer>(i);
+    const auto& layer = id == pb_anim_element_layer::mouth ? mouth : s_layer_pool->shown[i];
+    const int dy = id == pb_anim_element_layer::eye_l || id == pb_anim_element_layer::eye_r ? eye_dy : 0;
+    for (unsigned j=0; j<layer.count; ++j) draw_prim(layer.prims[j], dy);
+  }
+  s_drawn_eye_dy = eye_dy;
+  s_drawn_mouth = layer_bounds(mouth);
 }
 
 static void draw_shown_layers() {
-  for (int i=0; i<kLayerCount; ++i) {
-    if (i == static_cast<int>(pb_anim_element_layer::mouth) && s_mouth_override) {
-      render_mouth();
-      continue;
-    }
-    const auto& layer = s_layer_pool->shown[i];
-    for (uint8_t j=0; j<layer.count; ++j) draw_prim(layer.prims[j]);
-  }
+  const auto& mouth = visible_mouth();
+  draw_face(mouth, eye_offset(mouth));
 }
 
 static void draw_layers_sample(const StoredLayer* prev, const StoredLayer* curr, float t) {
   update_mouth();
-  for (int i=0; i<kLayerCount; ++i)
-    face_transition::layer(prev ? &prev[i] : nullptr, curr[i], t, s_layer_pool->shown[i]);
+  s_face_has_text = false;
+  for (int i=0; i<kLayerCount; ++i) {
+    auto& shown = s_layer_pool->shown[i];
+    face_transition::layer(prev ? &prev[i] : nullptr, curr[i], t, shown);
+    for (unsigned j=0; j<shown.count; ++j)
+      s_face_has_text |= shown.prims[j].shape == pb_anim_element_shape::text;
+  }
   // Store the base expression separately: the audio overlay must never become
   // an interpolation origin for eyes, decorations, or the next expression.
   draw_shown_layers();
@@ -304,56 +386,45 @@ static inline void pb_canvas_push() {
   report_mouth_push();
 }
 
-// Audio-only updates redraw the canvas but transfer just the union of mouth
-// bounds. Full expression transitions still push the complete composed face.
+// The base eye layers are unchanged between expression samples. Invalidate
+// both eye positions when the mouth moves them, including the return to idle.
 static void push_mouth_region() {
-  auto draw_full=[]() {
-    s_draw_gfx->fillScreen(DESKBOT_DISPLAY_COLOR_BLACK);
-    draw_shown_layers(); pb_canvas_push();
-  };
-  if (!s_canvas || !s_canvas->getBuffer() || !s_mouth_canvas || !s_mouth_canvas->getBuffer()) {
-    draw_full(); return;
-  }
-  int left = DESKBOT_PB_COORD_W, top = DESKBOT_PB_COORD_H, right = 0, bottom = 0;
-  const StoredLayer* layers[] = {&s_layer_pool->mouth_closed, &s_layer_pool->mouth_open,
-      &s_layer_pool->shown[static_cast<int>(pb_anim_element_layer::mouth)]};
-  for (const auto* layer : layers) for (unsigned i=0; i<layer->count; ++i) {
-    const auto& p = layer->prims[i];
-    int x=p.x, y=p.y, w=p.w, h=p.h;
-    switch (p.shape) {
-      case pb_anim_element_shape::line:
-        x = p.x1 < p.x2 ? p.x1 : p.x2; y = p.y1 < p.y2 ? p.y1 : p.y2;
-        w = abs(p.x2-p.x1)+1; h = abs(p.y2-p.y1)+1; break;
-      case pb_anim_element_shape::ellipse:
-      case pb_anim_element_shape::ellipse_fill:
-        x-=p.w; y-=p.h; w=2*p.w+1; h=2*p.h+1; break;
-      case pb_anim_element_shape::circle:
-      case pb_anim_element_shape::circle_outline:
-        x-=p.r; y-=p.r; w=h=2*p.r+1; break;
-      case pb_anim_element_shape::text:
-        // Text metrics depend on the active font; use a complete refresh.
-        draw_full(); return;
-      default: break;
+  const auto& mouth = visible_mouth();
+  const int dy = eye_offset(mouth);
+  Bounds dirty = s_drawn_mouth;
+  dirty.include(layer_bounds(mouth));
+  if (dy != s_drawn_eye_dy) {
+    for (auto id : {pb_anim_element_layer::eye_l, pb_anim_element_layer::eye_r}) {
+      const auto& eye = s_layer_pool->shown[static_cast<int>(id)];
+      dirty.include(layer_bounds(eye, s_drawn_eye_dy));
+      dirty.include(layer_bounds(eye, dy));
     }
-    if (x-2<left) left=x-2; if (y-2<top) top=y-2;
-    if (x+w+2>right) right=x+w+2; if (y+h+2>bottom) bottom=y+h+2;
   }
-  left = left<0 ? 0 : left; top = top<0 ? 0 : top;
-  right = right>DESKBOT_PB_COORD_W ? DESKBOT_PB_COORD_W : right;
-  bottom = bottom>DESKBOT_PB_COORD_H ? DESKBOT_PB_COORD_H : bottom;
-  if (right<=left || bottom<=top) return;
-  if (right-left>128 || bottom-top>96) { draw_full(); return; }
+  const int left = std::max(0, dirty.left), top = std::max(0, dirty.top);
+  const int right = std::min(DESKBOT_PB_COORD_W, dirty.right);
+  const int bottom = std::min(DESKBOT_PB_COORD_H, dirty.bottom);
+  if (right <= left || bottom <= top) {
+    s_mouth_dirty = false;
+    return;
+  }
+  if (s_face_has_text || !s_canvas || !s_mouth_canvas || !s_mouth_canvas->getBuffer() ||
+      right-left > kFaceRegionWidth || bottom-top > kFaceRegionHeight) {
+    s_draw_gfx->fillScreen(DESKBOT_DISPLAY_COLOR_BLACK);
+    draw_face(mouth, dy);
+    pb_canvas_push();
+    return;
+  }
   // Draw a clipped viewport, preserving every intersecting face layer. Avoid
   // clearing/copying the entire 136 KB PSRAM face for each mouth-only update.
   auto* full_target=s_draw_gfx;
   s_draw_gfx=s_mouth_canvas; s_draw_origin_x=left; s_draw_origin_y=top;
   s_mouth_canvas->set_viewport(right-left,bottom-top);
-  draw_shown_layers();
+  draw_face(mouth, dy);
   s_draw_gfx=full_target; s_draw_origin_x=s_draw_origin_y=0;
   g_display.startWrite();
   g_display.setAddrWindow(DESKBOT_DISPLAY_CANVAS_X0+left, top, right-left, bottom-top);
   for (int y=top; y<bottom; ++y)
-    g_display.writePixels(s_mouth_canvas->getBuffer()+(y-top)*128, right-left);
+    g_display.writePixels(s_mouth_canvas->getBuffer()+(y-top)*kFaceRegionWidth, right-left);
   g_display.endWrite();
   s_mouth_dirty = false;
   report_mouth_push();
@@ -421,7 +492,7 @@ static bool poll_cancel() {
 
 /** 按 segment_ms 在 prev↔curr 之间插值渲染。@return false 若中途取消。 */
 static bool pb_play_layers_interpolated(const StoredLayer* prev, const StoredLayer* curr,
-                                        uint32_t segment_ms, uint16_t bg_rgb565) {
+                                        uint32_t segment_ms, uint16_t bg_rgb565, bool yield_to_queue) {
   if (poll_cancel()) return false;
   if (segment_ms == 0) {
     s_draw_gfx->fillScreen(bg_rgb565);
@@ -437,6 +508,10 @@ static bool pb_play_layers_interpolated(const StoredLayer* prev, const StoredLay
   const uint32_t t0 = millis();
   uint32_t pushes = 0, first_draw_ms = 0, first_push_ms = 0;
   while (true) {
+    if (yield_to_queue && uxQueueMessagesWaiting(s_queue)) {
+      pb_vector_interp_resume();
+      return false;
+    }
     if (poll_cancel()) return false;
     const uint32_t elapsed = millis() - t0;
 
@@ -472,9 +547,8 @@ static bool pb_play_layers_interpolated(const StoredLayer* prev, const StoredLay
 /* ── 帧序列渲染 ── */
 
 static void pb_render_anim_frames_timed(const pb_anim_frame* frames, size_t frame_count,
-                                        uint32_t epoch, uint32_t pts_ms) {
+                                        uint32_t epoch, uint32_t pts_ms, bool yield_to_queue = false) {
   if (!frames || frame_count == 0) return;
-  if (!speaker_mouth_frame().active) s_mouth_override = false;
   uint32_t budget_sum = 0;
   for (size_t i = 0; i < frame_count; ++i)
     budget_sum += frames[i].ms > 0 ? (uint32_t)frames[i].ms : 1u;
@@ -514,7 +588,7 @@ static void pb_render_anim_frames_timed(const pb_anim_frame* frames, size_t fram
     stored_from_pb(seg.elements, seg.element_count, s_layer_pool->curr);
     const StoredLayer* prev = s_have_prev ? s_layer_pool->prev : nullptr;
     if (!pb_play_layers_interpolated(prev, s_layer_pool->curr, seg_ms,
-                                     DESKBOT_DISPLAY_COLOR_BLACK)) return;
+                                     DESKBOT_DISPLAY_COLOR_BLACK, yield_to_queue)) return;
     pb_vector_interp_resume();
     seg_idx++;
   }
@@ -540,6 +614,17 @@ static void execute_display_job(DisplayRequest& req) {
 
 static void task_loop_display(void*) {
   DisplayRequest req{};
+  if (!usb_bench_active()) {
+    pb_anim_frame* wake = nullptr;
+    size_t count = 0;
+    const char* error = nullptr;
+    if (face_assets_load_boot_wake(wake, count, error)) {
+      pb_render_anim_frames_timed(wake, count, 0, 0, true);
+      pb_anim_frames_free(wake, count);
+    } else {
+      log_warn("[DISPLAY] boot wake unavailable: %s", error);
+    }
+  }
   for (;;) {
     if ((device_bootstrap_done() || usb_bench_active()) && s_assets_changed.exchange(false,std::memory_order_acq_rel)) {
       reload_mouth_assets();
@@ -640,7 +725,7 @@ void setup_display() {
     s_draw_gfx = &g_display;
   }
 
-  s_mouth_canvas=new PsramCanvas16(128,96);
+  s_mouth_canvas=new PsramCanvas16(kFaceRegionWidth, kFaceRegionHeight);
   g_display.fillScreen(DESKBOT_DISPLAY_COLOR_BLACK);
   log_info("[DISPLAY] ready ST7789 %dx%d off=%d,%d SPI mosi=%d sck=%d cs=%d dc=%d",
            (int)g_display.width(), (int)g_display.height(), DESKBOT_DISPLAY_COL_OFFSET,

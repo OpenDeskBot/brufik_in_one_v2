@@ -1,4 +1,5 @@
 {% extends "base_2c.html" %}
+{% block global_setup_suppress_device %}1{% endblock %}
 {% block page_title %}剧情设计 · 小歪{% endblock %}
 {% block extra_head %}
 <script src="{{ url_for('static', filename='vendor/vue.global.prod.min.js') }}"></script>
@@ -88,7 +89,8 @@
 .qt-btn-row{display:flex;gap:6px;flex-wrap:wrap;margin-top:12px}
 .qt-btn-row .btn{flex:1;text-align:center;padding:5px 8px;font-size:12px}
 .qt-sim-out{margin-top:8px;padding:6px 8px;font:10px/1.5 "Space Mono",monospace;color:#7dd3fc;background:rgba(18,36,58,.5);border:1px solid rgba(125,211,252,.25);border-radius:6px;white-space:pre-wrap;word-break:break-all;max-height:90px;overflow:auto}
-.qt-empty{position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--faint);font-size:13px}
+.qt-empty{z-index:3;pointer-events:none;position:absolute;inset:0;display:flex;align-items:center;justify-content:center;color:var(--faint);font-size:13px}
+.qt-empty button{pointer-events:auto}
 .qt-modal{position:fixed;inset:0;background:rgba(0,0,0,.6);display:flex;align-items:center;justify-content:center;z-index:100}
 .qt-modal-box{background:var(--panel);border:var(--bw) solid var(--line);border-radius:var(--rl);box-shadow:var(--shadow);width:min(620px,92vw);padding:16px}
 .qt-modal-box textarea{width:100%;height:300px;box-sizing:border-box;font:11px/1.5 "Space Mono",monospace;color:var(--ink);background:var(--panel2);border:1px solid var(--line);border-radius:8px;padding:8px;resize:vertical}
@@ -116,7 +118,7 @@
     </div>
     <span class="qt-saved" :class="{on: savedOn}">已保存</span>
     <span class="qt-top-err" v-if="topErr">[[ topErr ]]</span>
-    <span class="qt-hint">右键画布/拖「＋新任务」添加任务 · 拖节点头部移动 · 连线：按住橙色「后继口」拖到目标任务松开，或点一下后继口再点目标任务（点空白/Esc 取消）· 点连线删除 · 节点主体直接编辑任务描述 · 底部中点把手可上下拉伸高度</span>
+    <details class="qt-hint"><summary>画布操作说明</summary><p>右键画布/拖「＋新任务」添加任务 · 拖节点头部移动 · 连线：按住橙色「后继口」拖到目标任务松开，或点一下后继口再点目标任务（点空白/Esc 取消）· 点连线删除 · 节点主体直接编辑任务描述 · 底部中点把手可上下拉伸高度</p></details>
   </div>
   <input ref="fileInput" type="file" accept=".json,application/json" style="display:none" @change="onFileImport"/>
 
@@ -127,6 +129,8 @@
          @drop.prevent="onCanvasDrop"
          @wheel="onWheel"
          @mousedown.prevent="onCanvasDown">
+      <div v-if="!playbooks.length" class="qt-empty"><button class="btn" @click="openNewModal">新建第一个剧本</button></div>
+      <div v-else-if="pb && !tasks.length" class="qt-empty"><button class="btn" @click="createTaskAt(155,95)">添加第一个任务</button></div>
       <div class="qt-world" ref="world" :style="{width: canvasSize.w*zoom+'px', height: canvasSize.h*zoom+'px'}">
         <div class="qt-world-inner" ref="worldInner" :style="worldStyle">
           <svg class="qt-edges" :width="canvasSize.w" :height="canvasSize.h">
@@ -144,8 +148,6 @@
                   stroke="#ff5a00" stroke-width="2" stroke-dasharray="6 4"/>
           </svg>
 
-          <div v-if="!playbooks.length" class="qt-empty">还没有剧本 —— 点「＋新建剧本」开始</div>
-          <div v-else-if="!tasks.length" class="qt-empty">这个剧本还没有任务 —— 把左上角「＋新任务」图标拖到画布上创建</div>
           <div v-for="(t,i) in tasks" :key="i" class="qt-node" :data-id="t.id"
                :class="{sel: selectedId===t.id}"
                :style="nodeStyle(t)" @mousedown.prevent="onNodeDown($event, t)"
@@ -489,7 +491,7 @@ createApp({
         this.instances = d.instances || {};
       } catch (err) { /* 空剧本也返回状态 */ }
     },
-    onPbSwitch() { this.loadPb(); },
+    onPbSwitch() { return this.loadPb(); },
     onPaletteDragStart(e) {
       e.dataTransfer.setData('text/plain', 'new-task');
       e.dataTransfer.effectAllowed = 'copy';
@@ -873,7 +875,7 @@ createApp({
     window.addEventListener('mouseup', this.onUp);
     window.addEventListener('click', this.onWindowClick);
     window.addEventListener('keydown', this.onKeydown);
-    this.loadPlaybooks();
+    return this.loadPlaybooks();
   },
   beforeUnmount() {
     window.removeEventListener('mousemove', this.onMove);

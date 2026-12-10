@@ -18,7 +18,6 @@ from deskbot_server.pb.shapes import PB_ACTION_APPEND, PB_LEVEL_DEBUG, PB_LEVEL_
 from deskbot_server.pb.wire import build_pb_wire_pairs
 from deskbot_server.ports.downlink import DownlinkPort, PipelineEventsPort
 from deskbot_server.service.application.capability_labels import asr_model_label, llm_model_label, tts_model_label
-from deskbot_server.service.application.convo_audio_store import ConvoAudioStore
 from deskbot_server.service.application.face_snapshot_cache import face_snapshot_detect_ms
 from deskbot_server.service.application.interaction_arbiter import InteractionKind, interaction_arbiter
 from deskbot_server.service.application.llm_error_fallback import (
@@ -154,22 +153,6 @@ def _suppress_recent_duplicate_questions(
         return reply_text, 0
     cleaned = "".join(kept).strip()
     return cleaned or "嗯，我记住了。", removed
-
-
-def _convo_watching_sync(device_id: str | None) -> bool:
-    """实时对话采集门控：是否有后台订阅者在查看该设备的实时对话。
-
-    无人查看时不写媒体留存（采集按需开启）；BusService 为进程内单例，此处同步读
-    订阅者表（单线程事件循环内安全），失败按无订阅者处理。
-    """
-    if not device_id:
-        return False
-    try:
-        from deskbot_server.service.bus_service import BusService
-
-        return BusService().has_subscribers_sync(device_id)
-    except Exception:
-        return False
 
 
 class _TtsPrefetch:
@@ -534,24 +517,6 @@ _HISTORY_MAX_GAP_SECONDS = 5 * 60
 _DEFAULT_LLM_CTX_TOKENS = 8192
 
 
-# llm_calls[].raw 序列化上限（字符）：引擎原始返回仅供实验台调试查看，过长截断防事件体膨胀
-_LLM_CALL_RAW_MAX_CHARS = 30000
-
-
-def _llm_raw_text(raw: Any) -> tuple[str | None, bool]:
-    """把引擎原始返回体序列化为 compact JSON 文本；非 dict/序列化失败 → (None, False)。"""
-    if not isinstance(raw, dict):
-        return None, False
-    try:
-        text = json.dumps(raw, ensure_ascii=False)
-    except (TypeError, ValueError):
-        return None, False
-    truncated = len(text) > _LLM_CALL_RAW_MAX_CHARS
-    if truncated:
-        text = text[:_LLM_CALL_RAW_MAX_CHARS]
-    return text, truncated
-
-
 def _history_token_budget(device_id: str | None) -> int:
     """当前 LLM 上下文窗口一半作为历史 token 预算（保近弃远）。"""
     cw: int | None = None
@@ -724,7 +689,6 @@ async def complete_llm_with_tool_loop(
                 "n": round_idx + 1, "model": llm_model,
                 "ms": int((time.monotonic() - round_t0) * 1000),
                 "text": f"[调用失败] {llm_exc}", "truncated": False,
-                "raw": None, "raw_truncated": False,
             })
             raise
         content = str(result.content or "")
@@ -738,13 +702,10 @@ async def complete_llm_with_tool_loop(
         summary = content or (
             f"[tool_calls: {', '.join(str(c.get('name') or '') for c in calls)}]" if calls else ""
         )
-        _meta = result.meta if isinstance(result.meta, dict) else None
-        raw_text, raw_truncated = _llm_raw_text(_meta.get("raw_response") if _meta else None)
         llm_calls.append({
             "n": round_idx + 1, "model": llm_model,
             "ms": int((time.monotonic() - round_t0) * 1000),
             "text": summary[:3000], "truncated": len(summary) > 3000,
-            "raw": raw_text, "raw_truncated": raw_truncated,
         })
 
         if calls:
@@ -1235,8 +1196,6 @@ async def _run_chat_turn_unarbitrated(
 
         tts_prefetch = _TtsPrefetch(chat, device_id=device_id)
 
-        speech_audio: list[bytes] = []
-        speech_sr = 0
         speech_request_id = request_id or uuid.uuid4().hex[:16]
         if (
             device_id and device_ws is not None and not is_system_round
@@ -1267,9 +1226,8 @@ async def _run_chat_turn_unarbitrated(
                 return audio
 
             async def _play_phrase(text: str, audio: Any, index: int) -> None:
-                nonlocal speech_sr, decision_task, speech_stream, pre_moves, pre_anims
+                nonlocal decision_task, speech_stream, pre_moves, pre_anims
                 speech_sr, segments = audio
-                speech_audio.append(b"".join(s.get("pcm") or b"" for s in segments))
                 if index == 0:
                     result.t_tts_first_audio = time.monotonic()
                     logger.info(
@@ -1542,8 +1500,6 @@ async def _run_chat_turn_unarbitrated(
                     raise RuntimeError(f"stream playback: {outcome}")
             if llm_turn.reply_streamed:
                 await _save_history()
-                if speech_audio and request_id and speech_sr and _convo_watching_sync(device_id):
-                    ConvoAudioStore().put(device_id, request_id, "tts", b"".join(speech_audio), sample_rate=speech_sr)
                 return result
             result.tts_synth_ms = None
 
@@ -2072,10 +2028,6 @@ async def _run_pb_playback(
     total_pb = 0
     chunk_is_last = True
     prefetch_tts_task: asyncio.Task | None = prefetch_tts
-    # 整轮 TTS 合成 PCM 累积（分 chunk 合成，尾段按序拼接 = 完整口播），供实时对话音频回放
-    audio_parts: list[bytes] = []
-    audio_parts_sr: int | None = None
-
     try:
         for chunk_i, chunk_text in enumerate(text_chunks):
             if motion_only:
@@ -2090,9 +2042,6 @@ async def _run_pb_playback(
                 pcm_ok = any(len(s.get("pcm") or b"") > 0 for s in segs_local)
                 if not segs_local or not pcm_ok:
                     raise RuntimeError(f"phoneme TTS 无分片或无 PCM: {chunk_text!r}")
-                if audio_parts_sr is None:
-                    audio_parts_sr = int(sr_pb or 16000)
-                audio_parts.append(b"".join((s.get("pcm") or b"") for s in segs_local))
                 if chunk_i + 1 < len(text_chunks):
                     prefetch_tts_task = asyncio.create_task(
                         chat.tts_phoneme_segments(text_chunks[chunk_i + 1], device_id=device_id)
@@ -2221,10 +2170,6 @@ async def _run_pb_playback(
             await device_ws.send(device_id, scene_seq)
             n_scene_pb += scene_seq.block_count
 
-    # 仅后台订阅期间留存本轮音频，供实时对话回放。
-    if audio_parts and request_id and device_id and audio_parts_sr and _convo_watching_sync(device_id):
-        ConvoAudioStore().put(device_id, request_id, "tts", b"".join(audio_parts), sample_rate=audio_parts_sr)
-
     logger.info(
         "[pb TX] 下发结束 device_id=%s request_id=%s 语音 JSON=%d%s%s",
         device_id,
@@ -2259,15 +2204,12 @@ async def publish_chat_turn(
     if tts_ms_val is None:
         tts_ms_val = _ms_between(t_llm_end, t_tts_synth_end)
     tts_done = tts_ms_val is not None
-    store = ConvoAudioStore()
     evt = {
         "device_id": device_id,
         "request_id": request_id,
         "asr_text": asr_text,
         "asr_ms": _ms_between(t_asr_start, t_asr_text) if source == "asr" else None,
         "asr_model": asr_model_label(device_id) if source == "asr" else None,
-        "audio_asr": bool(request_id) and source == "asr" and store.has(device_id, request_id, "asr"),
-        "face_img": bool(request_id) and source == "asr" and store.has(device_id, request_id, "face"),
         "face_sight": flow.get("face_sight"),
         "voice_sight": flow.get("voice_sight"),
         "face_ms": flow.get("face_ms"),
@@ -2297,7 +2239,6 @@ async def publish_chat_turn(
         "tts_text": flow.get("llm_text"),
         "tts_ms": tts_ms_val,
         "tts_model": tts_model_label(device_id) if tts_done else None,
-        "audio_tts": bool(request_id) and tts_done and store.has(device_id, request_id, "tts"),
         "pb_ms": _ms_between(t_tts_synth_end, t_tts_end),
         "playback_completed": flow.get("playback_completed"),
         "playback_status": flow.get("playback_status"),

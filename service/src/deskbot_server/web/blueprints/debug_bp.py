@@ -554,7 +554,6 @@ def llm_chat(request: Request, user: RequireUser):
                 "model_source": meta.get("source"),
                 "model_display_name": meta.get("display_name"),
                 "elapsed_ms": elapsed_ms,
-                "usage": meta.get("usage"),
             }
         )
     except Exception as exc:
@@ -680,7 +679,6 @@ def api_face_design_generate(request: Request, user: RequireUser):
             "model": meta.get("model"),
             "model_source": meta.get("source"),
             "model_display_name": meta.get("display_name"),
-            "usage": meta.get("usage"),
             "elapsed_ms": elapsed_ms,
             "device_id": device_id or "",
             "t": time.time(),

@@ -17,7 +17,7 @@ logger = logging.getLogger("deskbot-server")
 
 DEVICE_DATA_TABLES = (
     "device_memory", "device_profile_face", "device_profile_voice", "device_session",
-    "scheduled_tasks", "device_usage", "quest_instance",
+    "scheduled_tasks", "quest_instance",
 )
 _TABLES = ("devices", *DEVICE_DATA_TABLES, "device_session_message")
 

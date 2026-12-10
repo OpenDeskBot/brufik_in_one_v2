@@ -13,8 +13,8 @@ from dataclasses import replace
 from typing import Any
 
 from deskbot_server.dao.face_expr_scenes_store import find_design_scene_by_name, load_face_expr_scenes_file
-from deskbot_server.model.pb_seq import PbAction, PbAnim, PbBlock, PbSeq, PbType
-from deskbot_server.pb.shapes import PB_ACTION_REPLACE, PB_LEVEL_IDLE, PB_LEVEL_TASK
+from deskbot_server.model.pb_seq import PbAction, PbAnim, PbBlock, PbSeq, PbServo, PbType
+from deskbot_server.pb.shapes import PB_ACTION_REPLACE, PB_LEVEL_DEBUG, PB_LEVEL_IDLE, PB_LEVEL_TASK
 from deskbot_server.pb.wire import build_pb_wire_pairs
 from deskbot_server.utils.singleton import SingletonMeta
 
@@ -27,6 +27,25 @@ class PbService(metaclass=SingletonMeta):
     # ------------------------------------------------------------------
     # 功能1：按场景名获取 PbSeq
     # ------------------------------------------------------------------
+
+    def build_servo_preset(self, steps: list[dict[str, int]]) -> PbSeq:
+        req = uuid.uuid4().hex[:16]
+        # The ROM accepts up to PB_SERVO_FRAME_CAPACITY frames per block.
+        capacity = 32
+        blocks = []
+        for offset in range(0, len(steps), capacity):
+            frames = tuple(PbServo(**step) for step in steps[offset:offset + capacity])
+            if len(steps) <= capacity:
+                kind = PbType.SINGLE
+            elif offset == 0:
+                kind = PbType.START
+            elif offset + capacity >= len(steps):
+                kind = PbType.END
+            else:
+                kind = PbType.CHUNK
+            blocks.append(PbBlock(type=kind, req=req, idx=len(blocks),
+                                  chunk_ms=sum(f.ms for f in frames), servo=frames))
+        return PbSeq(req=req, entries=tuple(blocks), level=PB_LEVEL_DEBUG, action=PbAction.REPLACE)
 
     def build_servo_pb_seq(self, head: PbBlock, *, level: int, action: PbAction, scene_name: str = "") -> PbSeq:
         """Compose one command with a single request and one completion barrier.

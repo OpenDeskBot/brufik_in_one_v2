@@ -2,35 +2,62 @@
 {% block page_title %}提醒 · 小歪{% endblock %}
 {% block extra_head %}<script src="{{ url_for('static', filename='vendor/vue.global.prod.min.js') }}"></script>{% endblock %}
 {% block content %}
-<div id="app">
-  <div class="pagehd"><div><div class="eyebrow">REMINDERS · [[ tasks.length ]] ACTIVE</div><h1>提醒</h1><p>它会在这些时间主动叫你。</p></div></div>
-  <div class="tl" v-for="(t,i) in tasks" :key="t.id">
-    <div class="bar" :class="{off: i%2===1}"></div>
-    <div class="body"><b>[[ t.description || t.title || '提醒' ]]</b>
-      <small>[[ (t.cron_expr || t.cron || '') + ' · 下次 ' + (t.next_run_at || '') ]]</small>
-      <button :disabled="!!busyAction" class="btn ghost" style="margin-top:10px" @click="del(t)">删除</button>
+<div id="remindersApp">
+  <div class="pagehd"><div><h1>提醒</h1><p v-if="total">共 [[ total ]] 条 · 北京时间</p></div></div>
+  <p v-if="noDevice">请先在顶栏选择设备。</p>
+  <p v-else-if="loading" role="status">正在读取提醒…</p>
+  <button v-else-if="loadError" class="btn" @click="load(page)">重试加载</button>
+  <p v-else-if="!total">还没有提醒。试着对小歪说“十分钟后提醒我起来活动”。</p>
+  <div class="tl" v-for="t in tasks" :key="t.id">
+    <div class="bar" :class="{off:!t.enabled || t.status==='completed' || t.status==='failed'}"></div>
+    <div class="body"><b>[[ t.description || '提醒' ]]</b>
+      <small>[[ stateLabel(t) ]] · [[ scheduleLabel(t) ]]</small>
+      <small v-if="t.enabled && t.status==='active'">下次提醒　[[ t.next_run_at ]]</small>
+      <details v-if="t.task_kind==='recurring' && scheduleLabel(t)==='周期提醒'" class="console-details">
+        <summary>查看重复规则</summary><code>[[ t.cron_expr || t.cron ]]</code>
+      </details>
+      <small v-if="t.executed_at && (t.status==='completed' || t.status==='failed')">执行时间　[[ t.executed_at ]]</small>
+      <small v-if="t.status==='failed' && t.result_summary">[[ t.result_summary ]]</small>
+      <button :disabled="loading || !!busyAction" class="btn ghost" @click="del(t)">删除</button>
     </div>
   </div>
-  <p class="lead" v-if="!loading && !loadError && !noDevice && !tasks.length">还没有提醒。</p>
-  <p v-if="loading" role="status">正在读取数据…</p>
-  <p v-if="!loading && noDevice">请先在顶栏选择设备。</p>
-  <button v-if="loadError" class="btn" @click="load">重试加载</button>
-  <p v-if="busyAction" role="status">正在处理，请稍候…</p>
-  <p class="lead" v-if="msg">[[ msg ]]</p>
+  <nav class="btngroup" aria-label="提醒分页" v-if="pages>1">
+    <button class="btn ghost" :disabled="page<=1 || loading || !!busyAction" @click="load(page-1)">上一页</button>
+    <span aria-live="polite">第 [[ page ]] / [[ pages ]] 页</span>
+    <button class="btn ghost" :disabled="page>=pages || loading || !!busyAction" @click="load(page+1)">下一页</button>
+  </nav>
+  <p v-if="msg" role="status">[[ msg ]]</p>
 </div>
 {% endblock %}
 {% block scripts %}
 <script>
-const { createApp } = Vue;
-createApp({ delimiters:['[[',']]'], data(){return{tasks:[], noDevice:false, msg:''};},
-  methods:{ async load(){
-      const d=await (await fetch('/app/api/devices')).json();
-      this.noDevice = !d.current_device_id;
-      if(this.noDevice){ this.tasks=[]; return; }
-      const r=await (await fetch('/app/api/scheduled-tasks')).json();
-      if(r.ok) this.tasks=r.tasks||[]; else this.msg=r.error||'加载失败';
+Vue.createApp({
+  delimiters:['[[',']]'],
+  data(){return {tasks:[], page:1, pages:1, total:0, noDevice:!{{ nav_current_device_id|tojson }}, msg:''};},
+  methods:{
+    stateLabel(t){
+      if(t.status==='active') return t.enabled ? '待执行' : '已暂停';
+      return {running:'执行中',completed:'已完成',failed:'失败'}[t.status] || '状态未知';
     },
-    async del(t){ if(!confirm('确定删除这个提醒？')) return; const r=await (await fetch('/app/api/scheduled-tasks/'+t.id,{method:'DELETE'})).json(); if(r.ok) this.load(); } },
-  mounted(){ this.load(); } }).mount('#app');
+    scheduleLabel(t){
+      if(t.task_kind==='once') return '一次性提醒';
+      const cron = (t.cron_expr || t.cron || '').trim();
+      const daily = /^(\d{1,2}) (\d{1,2}) \* \* \*$/.exec(cron);
+      if(daily) return '每天 '+daily[2].padStart(2,'0')+':'+daily[1].padStart(2,'0');
+      return '周期提醒';
+    },
+    async load(page=this.page){
+      if(this.noDevice) return;
+      const d = await (await fetch('/app/api/scheduled-tasks?page='+page)).json();
+      this.tasks=d.tasks; this.page=d.page; this.pages=d.total_pages; this.total=d.total;
+    },
+    async del(t){
+      if(!confirm('确定删除这个提醒？')) return;
+      await fetch('/app/api/scheduled-tasks/'+encodeURIComponent(t.id),{method:'DELETE'});
+      await this.load();
+    }
+  },
+  mounted(){this.load();}
+}).mount('#remindersApp');
 </script>
 {% endblock %}

@@ -3,12 +3,12 @@
 {% block extra_head %}<script src="{{ url_for('static', filename='vendor/vue.global.prod.min.js') }}"></script>{% endblock %}
 {% block content %}
 <div id="app">
-  <div class="pagehd"><div><div class="eyebrow">FACES [[ profiles.length ]] · VOICES [[ voiceProfiles.length ]]</div><h1>认识的人</h1><p>机器人通过摄像头与人声认识的人，可改名或删除。</p></div></div>
+  <div class="pagehd"><div><h1>认识的人</h1><p>机器人通过摄像头与人声认识的人，可改名或删除。</p></div></div>
 
-  <div style="font-weight:600;color:var(--ink);margin:14px 0 6px;font-size:13px;letter-spacing:.05em">👤 记住的样子 · FACES</div>
+  <div style="font-weight:600;color:var(--ink);margin:14px 0 6px;font-size:13px;letter-spacing:.05em">人脸档案</div>
   <div class="people" v-if="!noDevice">
-    <div class="person" v-for="(p,i) in profiles" :key="'f'+p.person_id">
-      <div class="pa" :class="{owner: i===0}">[[ (p.name||'?').slice(0,1) ]]</div>
+    <div class="person" v-for="p in profiles" :key="'f'+p.person_id">
+      <div class="pa">[[ (p.name||'?').slice(0,1) ]]</div>
       <input v-if="editing==='f'+p.person_id" class="tinput nameinput" v-model="editName" @keyup.enter="saveName('face', p)">
       <b v-else>[[ p.name || ('#'+p.person_id) ]]</b>
       <div class="btngroup compact">
@@ -17,6 +17,7 @@
           <button :disabled="!!busyAction" class="btn ghost" @click="cancelEdit">取消</button>
         </template>
         <template v-else>
+          <a v-if="p.memory_person_id" class="btn ghost" :href="'/my/memories?person='+encodeURIComponent(p.memory_person_id)">查看此人的记忆</a>
           <button :disabled="!!busyAction" class="btn ghost" @click="startEdit('f', p)">改名</button>
           <button :disabled="!!busyAction" class="btn ghost" @click="del('face', p)">删除</button>
         </template>
@@ -25,7 +26,7 @@
   </div>
   <p class="lead" v-if="!loading && !loadError && !noDevice && !profiles.length">还没有通过摄像头记住的人。</p>
 
-  <div style="font-weight:600;color:var(--ink);margin:22px 0 6px;font-size:13px;letter-spacing:.05em">🎙 记住的声音 · VOICES</div>
+  <div style="font-weight:600;color:var(--ink);margin:22px 0 6px;font-size:13px;letter-spacing:.05em">声纹档案</div>
   <div class="people" v-if="!noDevice">
     <div class="person" v-for="(p,i) in voiceProfiles" :key="'v'+p.person_id">
       <div class="pa">🎙</div>
@@ -37,6 +38,7 @@
           <button :disabled="!!busyAction" class="btn ghost" @click="cancelEdit">取消</button>
         </template>
         <template v-else>
+          <a v-if="p.memory_person_id" class="btn ghost" :href="'/my/memories?person='+encodeURIComponent(p.memory_person_id)">查看此人的记忆</a>
           <button :disabled="!!busyAction" class="btn ghost" @click="startEdit('v', p)">改名</button>
           <button :disabled="!!busyAction" class="btn ghost" @click="del('voice', p)">删除</button>
         </template>
@@ -44,7 +46,7 @@
     </div>
   </div>
   <p class="lead" v-if="!loading && !loadError && !noDevice && !voiceProfiles.length">还没有记住的声音：对机器人说一句完整的话后说「记住我的声音，我叫xx」，
-  或在「机器人设置」中确认声纹识别已开启。</p>
+  若仍无法识别，请联系开发者检查声纹服务。</p>
   <p v-if="loading" role="status">正在读取数据…</p>
   <p v-if="!loading && noDevice">请先在顶栏选择设备。</p>
   <button v-if="loadError" class="btn" @click="load">重试加载</button>

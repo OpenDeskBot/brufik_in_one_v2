@@ -131,7 +131,9 @@ def test_static_pages_are_public_but_page_data_is_protected(database):
         assert "private-password-hash" not in users.text
         assert "password_hash" not in users.text
         assert client.get("/health").json() == {"status": "ok"}
-        for url in ("/api/unknown", "/static/missing.js", "/unregistered-page"):
+        for url in ("/api/unknown", "/static/missing.js", "/unregistered-page",
+                    "/my/billing", "/developer/billing", "/api/pages/my/billing",
+                    "/api/pages/developer/billing", "/api/robot-settings/flecket-usage"):
             response = client.get(url)
             assert response.status_code == 404
             assert "page-loader.js" not in response.text
@@ -152,7 +154,13 @@ def test_published_settings_include_flecket_and_mutable_resources_are_not_cached
             assert resource.headers["Cache-Control"] == "no-store"
         loader = client.get("/static/page-loader.js").text
         assert "/static/views.json?v=" in loader
-        assert "Promise.all" in loader
+        part = client.get("/static/views.json?v=test-version&page=app2c/robot_settings.html")
+        assert part.json() == {name: response.json()[name] for name in (
+            "app2c/robot_settings.html", "app2c/model_settings.html", "base_2c.html"
+        )}
+        assert "immutable" in part.headers["Cache-Control"]
+        missing = client.get("/static/views.json?v=test-version&page=missing.html")
+        assert missing.status_code == 404
         versioned = client.get("/static/views.json?v=test-version")
         assert "immutable" in versioned.headers["Cache-Control"]
 

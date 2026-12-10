@@ -100,10 +100,8 @@
                   <pre class="raw-pre">{{ t.raw }}</pre>
                 </details>
               </template>
-              <div v-if="!t.pending && !t.error && (t.elapsedMs != null || t.usage)" class="ts">
+              <div v-if="!t.pending && !t.error && t.elapsedMs != null" class="ts">
                 <span v-if="t.elapsedMs != null">耗时: {{ t.elapsedMs }} ms</span>
-                <span v-if="t.usage && t.usage.total_tokens != null" class="sep">· tokens: {{ t.usage.total_tokens }}</span>
-                <span v-if="t.usage && t.usage.prompt_tokens != null" class="sep">(prompt {{ t.usage.prompt_tokens }} / completion {{ t.usage.completion_tokens }})</span>
               </div>
             </div>
           </template>
@@ -339,7 +337,6 @@
             pending: true,
             error: "",
             elapsedMs: null,
-            usage: null,
           };
           this.turns.push(turn);
           this.draft = "";
@@ -366,7 +363,6 @@
               turn.raw = data.raw || "";
               turn.jsonOk = !!data.json_ok;
               turn.elapsedMs = data.elapsed_ms;
-              turn.usage = data.usage || null;
             }
           } catch (e) {
             turn.error = `网络异常：${e?.message || e}`;

@@ -349,10 +349,11 @@
     let idx = 0;
     const render = function () { if (svg) svg.innerHTML = preview.sceneToSvg(scene, idx); };
     render();
-    setInterval(function () {
+    const timer = setInterval(function () {
       idx = (idx + 1) % preview.frameCount(scene);
       render();
     }, preview.frameMs(scene, idx));
+    DeskbotUI.shellSignal.addEventListener('abort', () => clearInterval(timer), {once:true});
   })();
 </script>
 </body>

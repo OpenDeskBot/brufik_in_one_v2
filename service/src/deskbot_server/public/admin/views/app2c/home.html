@@ -1,20 +1,6 @@
 {% extends "base_2c.html" %}
 {% block page_title %}家 · 小歪{% endblock %}
 {% block extra_head %}
-<script>
-  window.__HOME_FACE__ = {
-    w: {{ face_lcd_w|int }},
-    h: {{ face_lcd_h|int }},
-    defaultAnim: {{ expr_default_anim|tojson }},
-  };
-</script>
-<script type="importmap">
-{
-  "imports": {
-    "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js"
-  }
-}
-</script>
 <script src="{{ url_for('static', filename='vendor/vue.global.prod.min.js') }}"></script>
 <script src="{{ url_for('static', filename='face_preview_2c.js') }}"></script>
 {% endblock %}
@@ -22,41 +8,31 @@
 <div id="home">
   <div class="pagehd">
     <div>
-      <div class="eyebrow">SYSTEM · ONLINE</div>
       <h1>[[ greeting ]]，[[ owner ]]</h1>
-      <p>专属于你的桌面机器人小歪现在很有精神。</p>
+      <p>[[ deviceStatus ]]</p>
     </div>
-    <a v-if="!bound" class="btn ghost" href="{{ url_for('app2c.devices') }}">＋ 绑定设备</a>
+    <a v-if="showBind" class="btn ghost" href="{{ url_for('app2c.devices') }}">＋ 绑定设备</a>
   </div>
 
-  <!-- 设备主控台：表情 / 3D / 摄像头 三块等大 -->
+  <!-- 设备主控台：表情预览与摄像头 -->
   <div class="stage home-console">
     <div class="brackets"><span class="tl"></span><span class="tr"></span><span class="bl"></span><span class="br"></span></div>
     <div class="stage-hd">
-      <span class="unit">UNIT · [[ deviceName ]]</span>
-      <span class="uid">[[ deviceId || '未绑定' ]]</span>
+      <span class="unit">[[ deviceName ]]</span>
+      <span class="uid">[[ deviceId ]]</span>
     </div>
 
     <div class="home-media">
       <!-- 表情 -->
-      <div class="media-tile" aria-label="当前表情">
-        <div class="media-hd"><span>表情 · 当前</span><b>[[ faceLabel ]]</b></div>
+      <div class="media-tile" aria-label="表情预览">
+        <div class="media-hd"><span>表情预览</span><b>[[ faceLabel ]]</b></div>
         <div class="media-stage">
           <div class="face"><div class="scanline"></div><svg viewBox="0 0 284 240" v-html="homeFaceSvg" aria-hidden="true"></svg></div>
         </div>
       </div>
-      <!-- 3D 模型 -->
-      <div class="media-tile" aria-label="3D 小歪状态模拟">
-        <div class="media-hd"><span>3D · SIM</span><b>小歪</b></div>
-        <div class="media-stage">
-          <div class="home-robot-host" ref="homeRobot3dHost">
-            <p v-if="homeRobotError" class="home-robot-fallback">[[ homeRobotError ]]</p>
-          </div>
-        </div>
-      </div>
       <!-- 摄像头（老电视：旋钮开机） -->
       <div class="media-tile" aria-label="摄像头画面">
-        <div class="media-hd"><span>CAMERA · TV</span><b>[[ cameraStateLabel ]]</b></div>
+        <div class="media-hd"><span>摄像头</span><b>[[ cameraStateLabel ]]</b></div>
         <div class="media-stage home-tv">
           <img v-if="tvPower && camera.imageUrl" :src="camera.imageUrl" alt="摄像头实时画面">
           <div v-else-if="tvPower" class="home-camera-empty">
@@ -64,8 +40,8 @@
             <small>[[ bound ? '等待设备上行 camera_view 画面' : '绑定并选择设备后显示实时画面' ]]</small>
           </div>
           <div v-else class="home-tv-standby">
-            <span>NO SIGNAL</span>
-            <small>拧动旋钮查看实时画面</small>
+            <span>待机</span>
+            <small>打开摄像头查看画面</small>
           </div>
           <button type="button" class="tv-power" :class="{on:tvPower}" @click="toggleTvPower"
             :aria-pressed="tvPower" :title="tvPower ? '关闭摄像头' : '打开摄像头'">
@@ -82,9 +58,9 @@
 
   <!-- 快捷入口：一行 5 块 -->
   <section class="home-quicknav" aria-label="快捷入口">
-    <a class="quicknav-tile" href="{{ url_for('flash.flash_page') }}">
-      <span class="qn-ico">{{ icon('flash') }}</span>
-      <b>烧录固件</b><small>USB 串口 · 下载 ROM</small>
+    <a class="quicknav-tile" href="{{ url_for('app2c.devices') }}">
+      <span class="qn-ico">{{ icon('device') }}</span>
+      <b>我的设备</b><small>绑定、切换与维护</small>
     </a>
     <a class="quicknav-tile" href="{{ url_for('app2c.memories') }}">
       <span class="qn-ico">{{ icon('memory') }}</span>
@@ -100,14 +76,14 @@
     </a>
     <a class="quicknav-tile" href="{{ url_for('robot_settings.page') }}">
       <span class="qn-ico">{{ icon('robot') }}</span>
-      <b>机器人配置</b><small>控制开关 · ASR · LLM · TTS</small>
+      <b>机器人设置</b><small>声音、人设与对话行为</small>
     </a>
   </section>
 
-  <!-- 快捷下发：实验台简版（仅预置动作 / 预置表情 / 指定文字 TTS） -->
+  <!-- 快捷下发：（预置动作 / 预置表情） -->
   <section class="home-quick" aria-label="快捷下发">
     <div class="home-quick-panel">
-      <div class="home-quick-hd"><b>舵机控制</b><small>仅下发预置动作</small></div>
+      <div class="home-quick-hd"><b>做个动作</b><small>仅下发预置动作</small></div>
       <div class="quick-presets">
         <button type="button" class="btn ghost" v-for="p in quick.servo.presets" :key="p.id || p.label"
           @click="runQuickServoPreset(p)" :disabled="!bound || quick.servo.busy">[[ p.label || p.id ]]</button>
@@ -117,21 +93,13 @@
     </div>
 
     <div class="home-quick-panel">
-      <div class="home-quick-hd"><b>PB 表情</b><small>仅下发预置表情</small></div>
+      <div class="home-quick-hd"><b>换个表情</b><small>仅下发预置表情</small></div>
       <select v-model="quick.pb.selected" :disabled="!bound || quick.pb.busy">
         <option value="">选择预置表情</option>
         <option v-for="s in quick.pb.scenes" :key="s" :value="s">[[ pbSceneTitle(s) ]]</option>
       </select>
       <button type="button" class="btn primary" @click="sendQuickPbScene"
         :disabled="!bound || !quick.pb.selected || quick.pb.busy">下发表情</button>
-      <small v-if="!bound" class="home-quick-note">绑定设备后可用</small>
-    </div>
-
-    <div class="home-quick-panel">
-      <div class="home-quick-hd"><b>TTS 下发</b><small>下发指定文字</small></div>
-      <textarea v-model="quick.tts.text" rows="3" placeholder="要播报的文字" :disabled="!bound || quick.tts.busy"></textarea>
-      <button type="button" class="btn primary" @click="sendQuickTts"
-        :disabled="!bound || !quick.tts.text.trim() || quick.tts.busy">下发 TTS</button>
       <small v-if="!bound" class="home-quick-note">绑定设备后可用</small>
     </div>
 
@@ -142,19 +110,6 @@
 {% block scripts %}
 <script>
 const { createApp } = Vue;
-const HOME_FACE = window.__HOME_FACE__ || {};
-const HOME_FACE_LCD_W = Number(HOME_FACE.w) || 284;
-const HOME_FACE_LCD_H = Number(HOME_FACE.h) || 240;
-const HOME_EXPR_DEFAULT_ANIM = HOME_FACE.defaultAnim || {
-  elements: {
-    nose: [{shape:'circle',x:142,y:124,r:11}],
-    eye_l: [{shape:'circle',x:93,y:107,r:16}],
-    eye_r: [{shape:'circle',x:191,y:107,r:16}],
-    mouth: [{shape:'rect',x:102,y:151,w:80,h:20}],
-    extra: [],
-  },
-};
-const HOME_ROBOT_CENTER = 90;
 /** WS 基址与当前页面 host 对齐（避免用 127.0.0.1 打开页面却连局域网 IP）。 */
 function alignWsBaseToPageHost(base) {
   const raw = String(base || '').trim();
@@ -169,13 +124,11 @@ createApp({
   delimiters: ['[[', ']]'],
   data(){ return {
     greeting:'你好', owner:{{ (nav_display_name or '主人')|tojson }},
-    bound:false, deviceName:'未绑定', deviceId:'',
+    bound:false, showBind:false, deviceStatus:'正在读取设备状态…', deviceName:'读取中…', deviceId:'',
     tvPower:false, // 老电视旋钮（sessionStorage 记忆）
     scenes:[], emotionMap:{},
-    // 设备表情模拟：simScene=已下发表情行(循环动画)，null=走 idle 映射；talkEndsAt=说话口型结束时刻
-    simScene:null, simSince:0, simNow:0, talkEndsAt:null,
-    quick:{servo:{presets:[],busy:false},pb:{scenes:[],selected:'',busy:false},tts:{text:'你好，我是小歪。',busy:false},msg:''},
-    homeRobotError:'', homeRobotServo:{x:90,y:90},
+    simScene:null, frameIndex:0,
+    quick:{servo:{presets:[],busy:false},pb:{scenes:[],selected:'',busy:false},msg:''},
     cameraViewWsBase: alignWsBaseToPageHost({{ camera_view_ws_base|tojson }}),
     camera:{ws:null,status:'idle',statusText:'选择设备后显示摄像头画面',imageUrl:'',frameBytes:0},
   }; },
@@ -183,10 +136,7 @@ createApp({
     homeFaceSvg(){
       const preview = window.DeskbotFacePreview;
       if(!preview) return '';
-      const els = this.faceElsNow();
-      if(!els) return '';
-      // 表情卡与 3D 贴图共用同一份 svg：已下发表情走动画循环，说话中叠口型
-      return preview.sceneToSvg({name:'sim', frames:[{ms:1000, elements:els}]}, 0);
+      return preview.sceneToSvg(this.simBaseScene(), this.frameIndex);
     },
     faceLabel(){
       const s = this.simBaseScene();
@@ -200,14 +150,6 @@ createApp({
       if(st === 'connecting' || st === 'connected') return '搜索信号';
       if(st === 'error' || st === 'closed') return '信号中断';
       return '无信号';
-    },
-    homeRobotYawDeg(){
-      const x = Number(this.homeRobotServo && this.homeRobotServo.x);
-      return Number.isFinite(x) ? x - HOME_ROBOT_CENTER : 0;
-    },
-    homeRobotPitchDeg(){
-      const y = Number(this.homeRobotServo && this.homeRobotServo.y);
-      return Number.isFinite(y) ? y - HOME_ROBOT_CENTER : 0;
     },
   },
   methods:{
@@ -265,348 +207,30 @@ createApp({
       const h=new Date().getHours();
       this.greeting = h<6?'凌晨好' : h<9?'早上好' : h<12?'上午好' : h<14?'中午好' : h<18?'下午好' : '晚上好';
     },
-    drawHomeRobotFace(canvas){
-      if(!canvas) return;
-      const ctx = canvas.getContext('2d');
-      if(!ctx) return;
-      ctx.fillStyle = '#0d0f14';
-      ctx.fillRect(0, 0, canvas.width, canvas.height);
-      const elements = (HOME_EXPR_DEFAULT_ANIM && HOME_EXPR_DEFAULT_ANIM.elements) || {};
-      const colors = {eye_l:'#f6f5ef', eye_r:'#f6f5ef', nose:'#ffb928', mouth:'#ff5a00', extra:'#f6f5ef'};
-      for(const key of ['eye_l','eye_r','nose','mouth','extra']){
-        for(const shape of (elements[key] || [])) this.drawHomeRobotShape(ctx, shape, colors[key] || '#f6f5ef');
-      }
-    },
-    drawHomeRobotShape(ctx, shape, color){
-      if(!shape) return;
-      const kind = String(shape.shape || 'rect').toLowerCase();
-      ctx.fillStyle = shape.color || color;
-      ctx.strokeStyle = shape.color || color;
-      ctx.lineWidth = Math.max(1, Number(shape.line_width) || 2);
-      if(kind === 'circle'){
-        ctx.beginPath();
-        ctx.arc(Number(shape.x) || 0, Number(shape.y) || 0, Math.max(1, Number(shape.r) || 4), 0, Math.PI * 2);
-        ctx.fill();
-        return;
-      }
-      if(kind === 'line'){
-        ctx.beginPath();
-        ctx.moveTo(Number(shape.x1 ?? shape.x) || 0, Number(shape.y1 ?? shape.y) || 0);
-        ctx.lineTo(Number(shape.x2 ?? shape.x) || 0, Number(shape.y2 ?? shape.y) || 0);
-        ctx.stroke();
-        return;
-      }
-      const x = Number(shape.x) || 0, y = Number(shape.y) || 0;
-      const w = Math.max(1, Number(shape.w) || 12), h = Math.max(1, Number(shape.h) || 6);
-      if(kind === 'rect_outline') ctx.strokeRect(x, y, w, h);
-      else ctx.fillRect(x, y, w, h);
-    },
-    updateHomeRobotFace(){
-      // 3D 模型屏幕上的表情与「表情 · 当前」卡片保持一致：直接把同一份 homeFaceSvg 光栅化到贴图
-      const state = this._homeRobot3d;
-      if(!state || !state.faceCanvas || !state.faceTexture) return;
-      const inner = this.homeFaceSvg;
-      if(!inner){ return; } // 预览组件还没就绪时保留初始绘制
-      const cv = state.faceCanvas;
-      // viewBox 与「表情 · 当前」卡片一致（284×240 设计坐标系），确保两处表情完全相同
-      const svg = '<svg xmlns="http://www.w3.org/2000/svg" width="' + cv.width + '" height="' + cv.height + '" viewBox="0 0 284 240" preserveAspectRatio="xMidYMid meet">'
-        + '<rect width="284" height="240" fill="#0d0f14"/>' + inner + '</svg>';
-      const img = new Image();
-      img.onload = () => {
-        const st = this._homeRobot3d;
-        if(!st || st.faceCanvas !== cv) return; // 已销毁或被替换
-        const ctx = cv.getContext('2d');
-        if(!ctx) return;
-        ctx.clearRect(0, 0, cv.width, cv.height);
-        ctx.drawImage(img, 0, 0, cv.width, cv.height);
-        st.faceTexture.needsUpdate = true;
-      };
-      img.onerror = () => {};
-      img.src = 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(svg);
-    },
-    async ensureHomeThree(){
-      if(window.__HOME_THREE__) return window.__HOME_THREE__;
-      if(!this._homeThreePromise){
-        this._homeThreePromise = import('three').then((mod) => {
-          window.__HOME_THREE__ = mod;
-          return mod;
-        }).catch((e) => {
-          this._homeThreePromise = null;
-          throw e;
-        });
-      }
-      return this._homeThreePromise;
-    },
-    makeHomeForwardArrow(THREE){
-      const mat = new THREE.MeshStandardMaterial({color:0x30d158,metalness:0.05,roughness:0.45});
-      const group = new THREE.Group();
-      const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.025,0.025,0.55,10), mat);
-      shaft.rotation.x = Math.PI / 2;
-      shaft.position.set(0,0.015,0.28);
-      group.add(shaft);
-      const tip = new THREE.Mesh(new THREE.ConeGeometry(0.09,0.2,10), mat);
-      tip.rotation.x = Math.PI / 2;
-      tip.position.set(0,0.015,0.62);
-      group.add(tip);
-      group.position.set(0,0.005,1.05);
-      return group;
-    },
-    syncHomeRobotServo(){
-      const state = this._homeRobot3d;
-      const THREE = window.__HOME_THREE__;
-      if(!state || !state.headPivot || !THREE) return;
-      state.targetHeadYaw = THREE.MathUtils.degToRad(this.homeRobotYawDeg);
-      state.targetHeadPitch = THREE.MathUtils.degToRad(this.homeRobotPitchDeg);
-    },
-    disposeHomeRobot3d(){
-      if(this._homeRobotAnimId){ cancelAnimationFrame(this._homeRobotAnimId); this._homeRobotAnimId = null; }
-      if(this._homeRobotResizeObs){ try{ this._homeRobotResizeObs.disconnect(); }catch(_e){} this._homeRobotResizeObs = null; }
-      const state = this._homeRobot3d;
-      if(state && state.renderer){
-        if(state.faceTexture){ try{ state.faceTexture.dispose(); }catch(_e){} }
-        try{ state.renderer.dispose(); }catch(_e){}
-        if(state.renderer.domElement && state.renderer.domElement.parentNode){
-          state.renderer.domElement.parentNode.removeChild(state.renderer.domElement);
-        }
-      }
-      this._homeRobot3d = null;
-    },
-    async homeRobotInit3d(){
-      this.disposeHomeRobot3d();
-      this.homeRobotError = '';
-      const host = this.$refs.homeRobot3dHost;
-      if(!host) return;
-      let THREE;
-      try{ THREE = await this.ensureHomeThree(); }
-      catch(_e){ this.homeRobotError = 'Three.js 加载失败'; return; }
-      if(!host.isConnected) return;
-      let renderer;
-      try{ renderer = new THREE.WebGLRenderer({antialias:true,alpha:false,preserveDrawingBuffer:true}); }
-      catch(_e){ this.homeRobotError = 'WebGL 不可用'; return; }
-
-      const w = Math.max(180, host.clientWidth || 420);
-      const h = Math.max(180, host.clientHeight || 300);
-      const scene = new THREE.Scene();
-      scene.background = new THREE.Color(0x111318);
-      const camera = new THREE.PerspectiveCamera(38, w / h, 0.08, 50);
-      camera.position.set(0,0.92,2.65);
-      camera.lookAt(0,0.78,0);
-      renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-      renderer.setSize(w, h, false);
-      host.appendChild(renderer.domElement);
-
-      scene.add(new THREE.AmbientLight(0xffffff,0.7));
-      const key = new THREE.DirectionalLight(0xffffff,0.95);
-      key.position.set(1.5,3.5,2.5);
-      scene.add(key);
-      const rim = new THREE.DirectionalLight(0xff7a1a,0.35);
-      rim.position.set(-2,1.2,-1.5);
-      scene.add(rim);
-      scene.add(new THREE.GridHelper(2.4,8,0x55565d,0x25272f));
-      scene.add(this.makeHomeForwardArrow(THREE));
-
-      const turntable = new THREE.Group();
-      scene.add(turntable);
-      const bodyMat = new THREE.MeshStandardMaterial({color:0x4f535a,roughness:0.58,metalness:0.18});
-      const headMat = new THREE.MeshStandardMaterial({color:0xf6f5ef,roughness:0.42,metalness:0.06});
-      const neckMat = new THREE.MeshStandardMaterial({color:0xff5a00,roughness:0.36,metalness:0.18});
-      const base = new THREE.Mesh(new THREE.CylinderGeometry(0.55,0.62,0.07,24), new THREE.MeshStandardMaterial({color:0x25272f,roughness:0.58}));
-      base.position.y = -0.02;
-      turntable.add(base);
-      const body = new THREE.Mesh(new THREE.BoxGeometry(0.82,0.62,0.52), bodyMat);
-      body.position.y = 0.28;
-      turntable.add(body);
-      const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.09,0.12,0.22,16), neckMat);
-      neck.position.y = 0.66;
-      turntable.add(neck);
-      const headPivot = new THREE.Group();
-      headPivot.position.y = 0.8;
-      turntable.add(headPivot);
-      const head = new THREE.Mesh(new THREE.BoxGeometry(0.62,0.5,0.54), headMat);
-      head.position.y = 0.22;
-      headPivot.add(head);
-
-      const faceCanvas = document.createElement('canvas');
-      faceCanvas.width = HOME_FACE_LCD_W;
-      faceCanvas.height = HOME_FACE_LCD_H;
-      this.drawHomeRobotFace(faceCanvas);
-      const faceTexture = new THREE.CanvasTexture(faceCanvas);
-      faceTexture.magFilter = THREE.NearestFilter;
-      faceTexture.minFilter = THREE.NearestFilter;
-      const faceScreen = new THREE.Mesh(
-        new THREE.PlaneGeometry(0.42,0.42 * HOME_FACE_LCD_H / HOME_FACE_LCD_W),
-        new THREE.MeshBasicMaterial({map:faceTexture,toneMapped:false}),
-      );
-      faceScreen.position.set(0,0.22,0.272);
-      headPivot.add(faceScreen);
-
-      this._homeRobot3d = {scene,camera,renderer,turntable,headPivot,faceCanvas,faceTexture,currentHeadYaw:0,currentHeadPitch:0,targetHeadYaw:0,targetHeadPitch:0,idle:0};
-      this.syncHomeRobotServo();
-      this.updateHomeRobotFace();
-      const resize = () => {
-        const state = this._homeRobot3d;
-        if(!state || !host) return;
-        const rw = Math.max(180, host.clientWidth || 420);
-        const rh = Math.max(180, host.clientHeight || 300);
-        state.camera.aspect = rw / rh;
-        state.camera.updateProjectionMatrix();
-        state.renderer.setSize(rw, rh, false);
-      };
-      if(typeof ResizeObserver !== 'undefined'){
-        this._homeRobotResizeObs = new ResizeObserver(() => resize());
-        this._homeRobotResizeObs.observe(host);
-      }
-      const tick = () => {
-        const state = this._homeRobot3d;
-        if(!state) return;
-        state.idle += 0.016;
-        this.syncHomeRobotServo();
-        state.currentHeadYaw += (state.targetHeadYaw - state.currentHeadYaw) * 0.16;
-        state.currentHeadPitch += (state.targetHeadPitch - state.currentHeadPitch) * 0.16;
-        state.headPivot.rotation.order = 'YXZ';
-        state.headPivot.rotation.y = state.currentHeadYaw + Math.sin(state.idle * 0.9) * 0.025;
-        state.headPivot.rotation.x = state.currentHeadPitch + Math.sin(state.idle * 1.2) * 0.012;
-        state.turntable.rotation.y = Math.sin(state.idle * 0.25) * 0.08;
-        state.renderer.render(state.scene, state.camera);
-        this._homeRobotAnimId = requestAnimationFrame(tick);
-      };
-      tick();
-    },
-    animateHomeRobotServo(step){
-      const payload = step || {};
-      const startX = Number(this.homeRobotServo.x) || HOME_ROBOT_CENTER;
-      const startY = Number(this.homeRobotServo.y) || HOME_ROBOT_CENTER;
-      const rawX = Number(payload.x);
-      const rawY = Number(payload.y);
-      const endX = Math.max(0, Math.min(180, payload.xm ? startX + (Number.isFinite(rawX) ? rawX : 0) : (Number.isFinite(rawX) ? rawX : startX)));
-      const endY = Math.max(0, Math.min(180, payload.ym ? startY + (Number.isFinite(rawY) ? rawY : 0) : (Number.isFinite(rawY) ? rawY : startY)));
-      const duration = Math.max(80, Number(payload.ms) || 420);
-      const seq = (this._homeRobotSeq || 0) + 1;
-      this._homeRobotSeq = seq;
-      return new Promise((resolve) => {
-        const t0 = performance.now();
-        const frame = () => {
-          if(this._homeRobotSeq !== seq){ resolve(); return; }
-          const t = Math.min(1, (performance.now() - t0) / duration);
-          const eased = 1 - Math.pow(1 - t, 3);
-          this.homeRobotServo = {
-            x: startX + (endX - startX) * eased,
-            y: startY + (endY - startY) * eased,
-          };
-          if(t < 1) requestAnimationFrame(frame);
-          else resolve();
-        };
-        frame();
-      });
-    },
-    // ── 设备表情模拟：下发表情 / 说话口型 同步到「表情 · 当前」与 3D SIM ──
     simBaseScene(){
       const preview = window.DeskbotFacePreview;
       if(!preview) return null;
       if(this.simScene) return this.simScene; // 已下发表情 → 保持显示直到下次操作
       return preview.pickScene(this.scenes, this.emotionMap, 'idle');
     },
-    simFrameIndex(scene){
-      const frames = (scene && Array.isArray(scene.frames)) ? scene.frames : [];
-      if(!this.simScene || frames.length < 2) return 0; // idle 待机沿用原静态帧
-      let total = 0;
-      for(const f of frames) total += Math.max(40, Number(f.ms) || 500);
-      let t = (this.simNow - this.simSince) % total;
-      if(t < 0) t += total;
-      for(let i = 0;i < frames.length;i++){
-        t -= Math.max(40, Number(frames[i].ms) || 500);
-        if(t < 0) return i;
-      }
-      return 0;
+    previewScene(scene){
+      clearTimeout(this._faceTimer);
+      this.simScene = scene;
+      this.frameIndex = 0;
+      if(!scene || window.DeskbotFacePreview.frameCount(scene) < 2) return;
+      const advance = () => {
+        this._faceTimer = setTimeout(() => {
+          this.frameIndex = (this.frameIndex + 1) % scene.frames.length;
+          advance();
+        }, window.DeskbotFacePreview.frameMs(scene, this.frameIndex));
+      };
+      advance();
     },
-    primitiveBounds(p){
-      if(!p || typeof p !== 'object') return null;
-      const s = String(p.shape || '').toLowerCase();
-      const n = (v) => (Number.isFinite(Number(v)) ? Number(v) : 0);
-      if(s === 'line') return {minX:Math.min(n(p.x1),n(p.x2)),minY:Math.min(n(p.y1),n(p.y2)),maxX:Math.max(n(p.x1),n(p.x2)),maxY:Math.max(n(p.y1),n(p.y2))};
-      if(s.indexOf('rect') >= 0 || s === 'pixel') return {minX:n(p.x),minY:n(p.y),maxX:n(p.x)+Math.max(1,n(p.w)),maxY:n(p.y)+Math.max(1,n(p.h))};
-      if(s.indexOf('circle') >= 0){ const r=n(p.r); return {minX:n(p.x)-r,minY:n(p.y)-r,maxX:n(p.x)+r,maxY:n(p.y)+r}; }
-      if(s.indexOf('ellipse') >= 0){ const rw=n(p.rw != null ? p.rw : p.r), rh=n(p.rh != null ? p.rh : p.r); return {minX:n(p.x)-rw,minY:n(p.y)-rh,maxX:n(p.x)+rw,maxY:n(p.y)+rh}; }
-      if(s.indexOf('triangle') >= 0){ const xs=[n(p.x0),n(p.x1),n(p.x2)], ys=[n(p.y0),n(p.y1),n(p.y2)]; return {minX:Math.min(...xs),minY:Math.min(...ys),maxX:Math.max(...xs),maxY:Math.max(...ys)}; }
-      return null; // text / svg_path 无几何，不参与
-    },
-    mouthRegion(els){
-      // 原 mouth 图层包围盒中心；没有嘴时取双眼底部下方的默认位置
-      let minX=Infinity,minY=Infinity,maxX=-Infinity,maxY=-Infinity,any=false;
-      for(const p of (Array.isArray(els.mouth) ? els.mouth : [])){
-        const b = this.primitiveBounds(p);
-        if(!b) continue;
-        any = true;
-        minX=Math.min(minX,b.minX); minY=Math.min(minY,b.minY); maxX=Math.max(maxX,b.maxX); maxY=Math.max(maxY,b.maxY);
-      }
-      if(any) return {x:(minX+maxX)/2, y:(minY+maxY)/2, w:Math.max(20,maxX-minX), h:Math.max(4,maxY-minY)};
-      let eyeBottom = 0;
-      for(const key of ['eye_l','eye_r']){
-        for(const p of (Array.isArray(els[key]) ? els[key] : [])){
-          const b = this.primitiveBounds(p);
-          if(b) eyeBottom = Math.max(eyeBottom, b.maxY);
-        }
-      }
-      return {x:142, y:eyeBottom ? Math.min(200, eyeBottom + 44) : 158, w:30, h:8};
-    },
-    withTalkMouth(els){
-      // 网页说话状态示意：按节奏开合；不代表设备实际播放音频的响度。
-      const reg = this.mouthRegion(els);
-      const now = performance.now();
-      const burst = Math.max(0, Math.sin(now * 0.011)); // ≈3Hz 音节
-      const frac = burst * burst * (0.55 + 0.45 * Math.abs(Math.sin(now * 0.043)));
-      const ry = Math.min(20, Math.max(2, reg.h / 2 + 3 + 14 * frac));
-      const rw = Math.max(12, Math.min(46, reg.w / 2 * (1 + 0.3 * frac)));
-      return Object.assign({}, els, {mouth:[{shape:'ellipse_fill', x:reg.x, y:reg.y, rw, ry}]});
-    },
-    faceElsNow(){
-      const scene = this.simBaseScene();
-      if(!scene) return null;
-      const els = window.DeskbotFacePreview.frameElements(scene, this.simFrameIndex(scene));
-      if(!els) return null;
-      if(this.talkEndsAt != null && performance.now() < this.talkEndsAt){
-        // 网页仅模拟说话状态；设备实际口型由播放音频响度驱动。
-        return this.withTalkMouth(els);
-      }
-      return els;
-    },
-    bumpSim(){
-      this.simNow = performance.now();
-      this.updateHomeRobotFace();
-    },
-    startTalkSim(text){
-      const n = Array.from(String(text || '')).length;
-      const ms = Math.max(1800, Math.min(30000, n * 280 + 900));
-      this.talkEndsAt = performance.now() + ms;
-      this._faceLastDraw = 0;
-      this.bumpSim();
-    },
-    simLoop(){
-      // 表情动画循环 / 说话口型期间按帧重绘；无模拟内容时静默
-      this._homeSimRaf = requestAnimationFrame(() => this.simLoop());
-      const now = performance.now();
-      const wasTalk = this.talkEndsAt != null;
-      if(wasTalk && now >= this.talkEndsAt){ this.talkEndsAt = null; } // 说话结束：下帧闭嘴
-      const talking = this.talkEndsAt != null;
-      const scene = this.simScene;
-      const animated = talking || (!!scene && Array.isArray(scene.frames) && scene.frames.length > 1);
-      if(!animated){
-        if(wasTalk) this.bumpSim(); // 说完了补一帧闭嘴画面
-        return;
-      }
-      const cadence = talking ? 60 : 120; // 说话模拟时提高重绘频率
-      if(now - (this._faceLastDraw || 0) >= cadence){
-        this._faceLastDraw = now;
-        this.simNow = now;
-        this.updateHomeRobotFace();
-      }
-    },
-    // ── 快捷下发（实验台简版：仅预置动作 / 预置表情 / 指定文字 TTS）──
     async quickSend(u, opts){
       const r = await fetch(u, opts || {cache:'no-store'});
       let d = {};
       try{ d = await r.json(); }catch(_e){}
-      if(!d || d.ok === false){ throw new Error((d && (d.error || d.message)) || ('HTTP ' + r.status)); }
+      if(!r.ok || !d || d.ok === false){ throw new Error((d && (d.error || d.message)) || ('HTTP ' + r.status)); }
       return d || {};
     },
     async loadQuickControls(){
@@ -633,22 +257,12 @@ createApp({
     async runQuickServoPreset(p){
       this.quick.msg = '';
       if(!this.bound || !this.deviceId){ this.quick.msg = '请先绑定设备'; return; }
-      const steps = (Array.isArray(p.steps) && p.steps.length) ? p.steps : [p];
-      const seq = (this._quickSeq || 0) + 1;
-      this._quickSeq = seq;
+      if(this.quick.servo.busy) return;
       this.quick.servo.busy = true;
       try{
-        for(const step of steps){
-          if(this._quickSeq !== seq) return;
-          const x = step.x ?? 90, y = step.y ?? 90;
-          const u = '/api/device_servo?device_id=' + encodeURIComponent(this.deviceId)
-            + '&x=' + x + '&y=' + y + '&dyaw=' + x + '&dpitch=' + y
-            + '&xm=' + (step.xm ?? 0) + '&ym=' + (step.ym ?? 0)
-            + '&ms=' + (step.ms ?? 500) + '&action=replace';
-          await this.quickSend(u);
-          await this.animateHomeRobotServo(step); // 3D 形象同步预览
-          await new Promise((r) => setTimeout(r, 150)); // 给设备留出执行间隙，避免下一条 replace 打断
-        }
+        const params = new URLSearchParams({device_id:this.deviceId, preset_id:p.id});
+        await this.quickSend('/api/device_servo/preset?' + params, {method:'POST'});
+        if(this._homeUnmounted) return;
         this.quick.msg = '已下发预置动作「' + (p.label || p.id) + '」';
       }catch(e){
         this.quick.msg = e.message || '下发失败';
@@ -666,48 +280,41 @@ createApp({
           + '&scene=' + encodeURIComponent(this.quick.pb.selected));
         // 表情与设备同步：模拟显示该表情（多帧循环），直到下次下发
         const row = Array.isArray(this.scenes) ? this.scenes.find(x => String((x && x.name) || '') === this.quick.pb.selected) : null;
-        this.simScene = row || null;
-        this.simSince = performance.now();
+        if(this._homeUnmounted) return;
+        this.previewScene(row);
         this.quick.msg = '已下发预置表情「' + (row ? (row.title || row.name) : this.quick.pb.selected) + '」，模拟已同步';
-        this.bumpSim();
       }catch(e){
         this.quick.msg = e.message || '下发失败';
       }finally{
         this.quick.pb.busy = false;
       }
     },
-    async sendQuickTts(){
-      this.quick.msg = '';
-      if(!this.bound || !this.deviceId){ this.quick.msg = '请先绑定设备'; return; }
-      const text = String(this.quick.tts.text || '').trim();
-      if(!text){ this.quick.msg = '请输入要播报的文字'; return; }
-      this.quick.tts.busy = true;
-      try{
-        await this.quickSend('/api/device_tts', {method:'POST',headers:{'Content-Type':'application/json'},
-          body:JSON.stringify({device_id:this.deviceId, text:text})});
-        this.quick.msg = 'TTS 已提交下发';
-        this.startTalkSim(text); // 网页说话状态预览
-      }catch(e){
-        this.quick.msg = e.message || '下发失败';
-      }finally{
-        this.quick.tts.busy = false;
+    onDevicesLoaded(event){ this.updateDevice(event.detail); },
+    updateDevice(dv){
+      if(!Array.isArray(dv.devices)){
+        this.deviceStatus = '设备状态未知';
+        this.deviceName = '状态未知';
+        this.showBind = false;
+        return;
       }
+      const devices = dv.devices;
+      this.deviceId = dv.current_device_id || '';
+      this.bound = !!this.deviceId;
+      const cur = devices.find(x => x.device_id === this.deviceId);
+      this.deviceName = cur ? (cur.display_name || cur.device_id) : (devices.length ? '未选择' : '未绑定');
+      this.showBind = !devices.length;
+      this.deviceStatus = cur ? this.deviceName + (cur.online ? ' · 在线' : ' · 离线')
+        : (devices.length ? '请选择要使用的小歪' : '绑定第一台小歪后即可开始互动');
     },
     async load(){
       // 电视旋钮：仅记忆本标签页内的开关状态
       try{ this.tvPower = sessionStorage.getItem('home_tv_power') === '1'; }catch(_e){ this.tvPower = false; }
       // 设备
       const dv = await this.j('/app/api/devices');
-      const devices = dv.devices || [];
-      this.deviceId = dv.current_device_id || '';
-      this.bound = !!this.deviceId;
-      const cur = devices.find(x => x.device_id === this.deviceId);
-      this.deviceName = cur ? (cur.display_name || cur.device_id) : (devices.length ? '未选择' : '未绑定');
+      this.updateDevice(dv);
       this.scenes = [];
       this.emotionMap = {};
-      this.simScene = null; // 表情模拟不跨刷新持久化，回到 idle 映射
-      this.simSince = performance.now();
-      this.talkEndsAt = null;
+      this.previewScene(null);
       // 以下表情数据依赖已选当前设备
       if(this.bound){
         await this.loadQuickControls();
@@ -717,22 +324,20 @@ createApp({
         const em = await this.j('/api/emotion_expr_map' + q);
         this.emotionMap = em.map || {};
       }
-      // 设备表情数据就绪后，同步刷新 3D 模型屏幕上的表情，与卡片保持一致
-      this.updateHomeRobotFace();
+      if(this._homeUnmounted) return;
       if(this.tvPower) await this.openHomeCamera(); // 旋钮关闭时不建立摄像头 WS
     },
   },
   mounted(){
+    window.addEventListener('deskbot:devices-loaded', this.onDevicesLoaded);
     this.setGreeting();
     this.load();
-    this.$nextTick(() => { void this.homeRobotInit3d(); });
-    this._faceLastDraw = 0;
-    this.simLoop();
   },
   beforeUnmount(){
+    window.removeEventListener('deskbot:devices-loaded', this.onDevicesLoaded);
+    this._homeUnmounted = true;
+    clearTimeout(this._faceTimer);
     this.closeHomeCamera();
-    this.disposeHomeRobot3d();
-    if(this._homeSimRaf) cancelAnimationFrame(this._homeSimRaf);
     if(this.camera.imageUrl) URL.revokeObjectURL(this.camera.imageUrl);
   },
 }).mount('#home');

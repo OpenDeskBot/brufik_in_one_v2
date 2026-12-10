@@ -9,7 +9,7 @@ import pytest
 from deskbot_server.client import flecket_live
 from deskbot_server.client.flecket_live import FlecketLiveClient, realtime_url
 from deskbot_server.model.errors import ClientError
-from deskbot_server.model.realtime import FLECKET_URL, FlecketConfig
+from deskbot_server.model.realtime import FLECKET_CLOUD_URL, FLECKET_URL, FlecketConfig
 
 
 class Socket:
@@ -73,24 +73,25 @@ def test_reject_invalid_endpoint(url):
         realtime_url(url)
 
 
-def test_handshake_audio_format_and_upload(monkeypatch):
+@pytest.mark.parametrize("endpoint", [FLECKET_CLOUD_URL, FLECKET_URL])
+def test_handshake_audio_format_and_upload(monkeypatch, endpoint):
     async def run():
         ws = Socket()
         ws.emit("session.created")
 
         async def connect(url, **kwargs):
-            assert url == FLECKET_URL
+            assert url == endpoint + "&voice=Ting%2Bting&deviceId=robot%26A"
             assert kwargs["additional_headers"] == {"Authorization": "Bearer private-key"}
             return ws
 
         monkeypatch.setattr(flecket_live, "connect", connect)
-        value = FlecketLiveClient(FlecketConfig("private-key", voice="Tingting"))
+        value = FlecketLiveClient(FlecketConfig("private-key", voice="Ting+ting", device_id="robot&A", url=endpoint))
         await value.start()
         settings = ws.sent[0]["session"]
         assert settings["output_modalities"] == ["audio"]
         assert settings["audio"]["input"]["format"]["rate"] == 16000
         assert settings["audio"]["output"]["format"]["rate"] == 48000
-        assert settings["audio"]["output"]["voice"] == "Tingting"
+        assert settings["audio"]["output"].get("voice") == ("Ting+ting" if endpoint == FLECKET_URL else None)
         assert settings["audio"]["input"]["turn_detection"]["interrupt_response"] is True
         assert "instructions" not in settings and "tools" not in settings
         await value.send_audio(b"\x01\x00" * 320)

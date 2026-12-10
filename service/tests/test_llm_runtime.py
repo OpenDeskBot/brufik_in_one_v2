@@ -226,7 +226,7 @@ def test_chat_completion_stream_invokes_tts_extractor(monkeypatch):
             seen_deltas.append(c)
             if on_delta is not None:
                 on_delta(c)
-        return "".join(chunks), {"prompt_tokens": 1, "completion_tokens": 2, "total_tokens": 3}
+        return "".join(chunks)
 
     monkeypatch.setattr("deskbot_server.client.llm.runtime._request_chat_completion_stream", fake_stream)
     cfg = ResolvedLlmConfig(
@@ -251,7 +251,7 @@ def test_chat_completion_stream_invokes_tts_extractor(monkeypatch):
     content, meta = asyncio.run(_run())
     assert content == '{"tts":"你好"}'
     assert tts_seen == ["你好"]
-    assert meta["usage"]["total_tokens"] == 3
+    assert "usage" not in meta
 
 
 def test_chat_completion_posts_to_openai_compatible_endpoint(monkeypatch):
@@ -295,7 +295,7 @@ def test_chat_completion_posts_to_openai_compatible_endpoint(monkeypatch):
     }
     assert content == '{"tts":"你好"}'
     assert meta["model"] == "ep-202607020001"
-    assert meta["usage"] == {"prompt_tokens": 3, "completion_tokens": 5, "total_tokens": 8}
+    assert "usage" not in meta
 
 
 def test_missing_key_message_points_to_device_config():
@@ -368,7 +368,7 @@ def test_ark_responses_completion_posts_to_responses_endpoint(monkeypatch):
         {"role": "user", "content": [{"type": "input_text", "text": "你好"}]},
     ]
     assert content == '{"tts":"你好"}'
-    assert meta["usage"] == {"prompt_tokens": 3, "completion_tokens": 5, "total_tokens": 8}
+    assert "usage" not in meta
 
 
 def test_ark_responses_stream_parses_output_text_delta(monkeypatch):
@@ -414,7 +414,7 @@ def test_ark_responses_stream_parses_output_text_delta(monkeypatch):
     content, meta = asyncio.run(chat_acompletion([{"role": "user", "content": "hi"}], config=cfg, stream=True))
 
     assert content == '{"tts":"你好"}'
-    assert meta["usage"] == {"prompt_tokens": 1, "completion_tokens": 2, "total_tokens": 3}
+    assert "usage" not in meta
 
 
 def test_resolve_first_token_timeout_disables_ark_responses_default(monkeypatch):

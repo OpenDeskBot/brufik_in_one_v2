@@ -8,11 +8,14 @@ from deskbot_server.auth.permissions import RequireDeveloper
 from deskbot_server.controller.decorators import access
 from deskbot_server.dao.device_mapper import (
     get_auto_reply,
+    get_by_device_id,
     get_camera_servo_auto_mode,
     normalize_camera_servo_auto_mode,
     set_auto_reply,
     set_camera_servo_auto_mode,
 )
+from deskbot_server.service.agent_roles import RoleConflict, change_role, role_list
+from deskbot_server.service.device_ws_service import DeviceWsService
 from deskbot_server.service.robot_capability import CapabilityError, RobotCapabilityService
 from deskbot_server.web.deps import RequireUser
 from deskbot_server.web.pages import page
@@ -35,9 +38,59 @@ def robot_settings_page(request: Request, user: RequireUser):
 
 @router.get("/model-settings")
 @access('developer')
+@page('app2c/agent_roles.html')
+def agent_roles_page(request: Request, user: RequireDeveloper):
+    return render_template(request, "app2c/agent_roles.html", active_nav="agent_roles")
+
+
+@router.get("/api/agent-roles")
+@access('developer')
+def api_agent_roles(request: Request, user: RequireDeveloper):
+    return jsonify({"ok": True, **role_list(get_current_device_id(request))})
+
+
+async def _change_role(request: Request, action: str, role_id: str | None = None):
+    device_id = get_current_device_id(request)
+    try:
+        result = await change_role(device_id, role_id, action, get_json(request) if action != "delete" else {})
+        return jsonify({"ok": True, **result})
+    except KeyError:
+        return jsonify({"ok": False, "error": "角色不存在"}), 404
+    except RoleConflict as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 409
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+
+
+@router.post("/api/agent-roles")
+@access('developer')
+async def api_create_role(request: Request, user: RequireDeveloper):
+    return await _change_role(request, "create")
+
+
+@router.put("/api/agent-roles/{role_id}")
+@access('developer')
+async def api_edit_role(request: Request, user: RequireDeveloper, role_id: str):
+    return await _change_role(request, "edit", role_id)
+
+
+@router.patch("/api/agent-roles/{role_id}")
+@access('developer')
+async def api_role_state(request: Request, user: RequireDeveloper, role_id: str):
+    return await _change_role(request, "state", role_id)
+
+
+@router.delete("/api/agent-roles/{role_id}")
+@access('developer')
+async def api_delete_role(request: Request, user: RequireDeveloper, role_id: str):
+    return await _change_role(request, "delete", role_id)
+
+
+@router.get("/agent-roles/connections")
+@access('developer')
 @page('app2c/model_settings.html')
 def model_settings_page(request: Request, user: RequireDeveloper):
-    return render_template(request, "app2c/model_settings.html", active_nav="model_settings", model_configuration=True)
+    return render_template(request, "app2c/model_settings.html", active_nav="agent_roles", model_configuration=True)
 
 
 @router.get("/api/robot-settings")
@@ -56,6 +109,21 @@ def api_robot_settings_status(request: Request, user: RequireUser):
         return jsonify({"ok": True, **status})
     except Exception as exc:
         return jsonify({"ok": False, "error": str(exc)}), 500
+
+
+@router.get("/api/robot-settings/speaker")
+@access('user')
+def api_speaker_status(request: Request, user: RequireUser):
+    device_id = get_current_device_id(request)
+    device = get_by_device_id(device_id) if device_id else None
+    hub = DeviceWsService.instance()
+    entry = hub._devices.get(device_id) if hub and device else None
+    online = bool(entry and entry.ws is not None and not entry.stopped)
+    return jsonify({
+        "online": online,
+        "ready": online and "rom_tools_v1" in entry.capabilities,
+        "volume": device.volume if device else None,
+    })
 
 
 @router.post("/api/robot-settings/behavior")
@@ -83,7 +151,6 @@ async def api_robot_settings_behavior(request: Request, user: RequireUser):
         if conversation_provider(device_id) in {"moss-live", "flecket"}:
             # Same reconnect boundary as provider switching; disabled means no
             # upstream microphone or automatically generated MOSS audio.
-            from deskbot_server.service.device_ws_service import DeviceWsService
             hub = DeviceWsService.instance()
             if hub and (ws := hub._get_ws(device_id)):
                 await hub._close_old_connection(device_id, ws)
@@ -115,6 +182,27 @@ async def api_robot_settings_conversation(request: Request, user: RequireUser):
         return jsonify({"ok": True, "conversation": status})
     except ValueError as exc:
         return jsonify({"ok": False, "error": str(exc)}), 400
+
+
+@router.put("/api/robot-settings/provider-key")
+@access('user')
+async def api_provider_key(request: Request, user: RequireUser):
+    from deskbot_server.service.conversation_service import save_conversation
+    try:
+        status = await save_conversation(get_current_device_id(request), get_json(request) or {}, key_only=True)
+        return jsonify({"ok": True, "conversation": status})
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+
+
+@router.get("/api/robot-settings/flecket-models")
+@access('user')
+async def api_flecket_models(user: RequireUser):
+    from deskbot_server.client.flecket_catalog import load_models
+    try:
+        return jsonify({"models": await load_models()})
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 502
 
 
 @router.post("/api/robot-settings/face")

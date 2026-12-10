@@ -2,7 +2,7 @@
 
 **保留绑定与设备设置**——``devices`` 行上的 ``display_name`` / ``volume`` /
 ``asr``·``tts``·``llm`` 的 provider 与 param / ``quest_id`` 一概不动，只清「跑出来的
-内容数据」：记忆、对话、人脸与声纹档案、提醒、剧本进度、米家授权、用量统计、
+内容数据」：记忆、对话、人脸与声纹档案、提醒、剧本进度、米家授权、
 ``data/{device_id}/`` 目录。
 
 刻意为空转的几处（勿"顺手修好"）：
@@ -19,7 +19,7 @@ import shutil
 from collections.abc import Callable
 from typing import Any
 
-from deskbot_server.dao import device_memory_mapper, device_usage_mapper, legacy_usage_mapper, quest_mapper
+from deskbot_server.dao import device_memory_mapper, quest_mapper
 from deskbot_server.dao import device_session_mapper as session_mapper
 from deskbot_server.dao.memory_file_store import device_guard
 from deskbot_server.service import (
@@ -33,15 +33,6 @@ from deskbot_server.service.device_data_paths import legacy_device_data_dir, saf
 
 logger = logging.getLogger("deskbot-server")
 
-#: 历史用量表：已无任何读写方，仅旧库残留，故需存在性守卫。
-_LEGACY_USAGE_TABLE = "usage_daily_device"
-
-
-def _delete_legacy_usage_rows(device_id: str) -> int:
-    """清理历史用量表；新库没有这张表，直接返回 0。"""
-    return legacy_usage_mapper.delete_by_device(device_id) if legacy_usage_mapper.table_exists() else 0
-
-
 def _db_steps(device_id: str) -> list[tuple[str, Callable[[], int]]]:
     """按序执行的删库步骤；每步返回删除行数，目标不存在时返回 0（天然幂等）。"""
     return [
@@ -53,8 +44,6 @@ def _db_steps(device_id: str) -> list[tuple[str, Callable[[], int]]]:
         ("session_messages", lambda: session_mapper.delete_messages_by_device(device_id)),
         ("sessions", lambda: session_mapper.delete_sessions_by_device(device_id)),
         ("quest_instances", lambda: quest_mapper.delete_instances_by_device(device_id)),
-        ("usage_rows", lambda: device_usage_mapper.delete_by_device(device_id)),
-        ("legacy_usage_rows", lambda: _delete_legacy_usage_rows(device_id)),
     ]
 
 
@@ -82,9 +71,7 @@ def _wipe_files(device_id: str) -> dict[str, Any]:
 def _wipe_caches(device_id: str) -> None:
     """清除每设备内存缓存；放最后，读方在清库期间重新填充的也会被一并清掉。"""
     from deskbot_server.service.application import face_snapshot_cache, interaction_feedback, voice_snapshot_cache
-    from deskbot_server.service.application.convo_audio_store import ConvoAudioStore
 
-    ConvoAudioStore().clear(device_id)
     voice_snapshot_cache.clear_device(device_id)
     face_snapshot_cache.clear_device(device_id)
     interaction_feedback.clear_face_analysis(device_id)

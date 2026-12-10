@@ -49,5 +49,4 @@ void wifi_notify_link_down(void);
 void wifi_notify_link_up(void);
 void wifi_handle_events_in_main_context(void);
 
-void wifi_portal_setup_http(void);
 void wifi_portal_stop(bool power_off);

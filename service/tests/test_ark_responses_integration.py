@@ -68,7 +68,7 @@ def test_live_ark_responses_chat_completion():
     )
     parsed = json.loads(content)
     assert parsed["tts"] == "集成测试通过"
-    assert meta["usage"]["total_tokens"] > 0
+    assert "usage" not in meta
 
 
 def test_live_ark_responses_stream_tts_prefetch():
@@ -101,7 +101,7 @@ def test_live_ark_responses_stream_tts_prefetch():
     parsed = json.loads(content)
     assert parsed["tts"] == "流式通过"
     assert tts_chunks == ["流式通过"]
-    assert meta["usage"]["total_tokens"] > 0
+    assert "usage" not in meta
 
 
 def test_api_device_ark_chat(device_env):

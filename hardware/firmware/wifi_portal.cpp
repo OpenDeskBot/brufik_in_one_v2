@@ -1,5 +1,7 @@
 #include "wifi_provision_internal.h"
 
+#include <DNSServer.h>
+
 #include "boot_guide.h"
 #include "device_bootstrap.h"
 #include "utils/html.h"
@@ -7,6 +9,14 @@
 #include "utils/utils.h"
 
 namespace {
+
+DNSServer s_portal_dns;
+
+void redirect_to_portal() {
+  g_wifi_server.sendHeader("Cache-Control", "no-store");
+  g_wifi_server.sendHeader("Location", "http://" + WiFi.softAPIP().toString() + "/", true);
+  g_wifi_server.send(302, "text/plain", "");
+}
 
 // The regular command dispatcher is unavailable before playback queues exist.
 // Keep this boot escape bounded and limited to the same action as the portal.
@@ -74,24 +84,115 @@ bool read_valid_ws_url(String& out) {
   return true;
 }
 
-void ensure_config_ap_running() {
+bool start_config_ap(wifi_mode_t mode) {
   wifi_build_ap_ssid();
-  const wifi_mode_t mode = WiFi.getMode();
-  if ((mode == WIFI_AP || mode == WIFI_AP_STA) && WiFi.softAPIP() != IPAddress(0, 0, 0, 0)) {
-    return;
-  }
+  WiFi.persistent(false);
   WiFi.disconnect(true, true);
   delay(200);
-  WiFi.mode(WIFI_AP_STA);
+  WiFi.mode(mode);
   delay(100);
-  WiFi.softAP(g_wifi_ap_ssid);
-  Serial.printf("[wifi] AP started ssid=%s (open) ip=%s\r\n", g_wifi_ap_ssid,
-                WiFi.softAPIP().toString().c_str());
+  const IPAddress ip(192, 168, 4, 1);
+  if (!WiFi.softAPConfig(ip, ip, IPAddress(255, 255, 255, 0), IPAddress(192, 168, 4, 2), ip)) {
+    Serial.println("[wifi] AP DHCP DNS setup failed; manual portal address available");
+  }
+  return WiFi.softAP(g_wifi_ap_ssid);
+}
+
+constexpr int kMaxScanOut = 32;
+int list_networks(bool rescan, String (&uniq_ssid)[kMaxScanOut], int (&uniq_rssi)[kMaxScanOut]) {
+  int uniq_count = 0;
+
+  int n = WiFi.scanComplete();
+  if (n == WIFI_SCAN_RUNNING) {
+    const unsigned long start = millis();
+    while (n == WIFI_SCAN_RUNNING && millis() - start < 6000) {
+      delay(20);
+      n = WiFi.scanComplete();
+    }
+  } else if (rescan || n == WIFI_SCAN_FAILED) {
+    n = WiFi.scanNetworks(false, false, false, 160);
+  }
+  if (n < 0) return -1;
+  for (int i = 0; i < n; ++i) {
+    const String s = WiFi.SSID(i);
+    if (s.length() == 0) {
+      continue;
+    }
+    const int r = WiFi.RSSI(i);
+    int found = -1;
+    for (int j = 0; j < uniq_count; ++j) {
+      if (uniq_ssid[j] == s) {
+        found = j;
+        break;
+      }
+    }
+    if (found >= 0) {
+      if (r > uniq_rssi[found]) {
+        uniq_rssi[found] = r;
+      }
+    } else if (uniq_count < kMaxScanOut) {
+      uniq_ssid[uniq_count] = s;
+      uniq_rssi[uniq_count] = r;
+      uniq_count++;
+    }
+  }
+
+  for (int i = 0; i < uniq_count; ++i) {
+    for (int j = i + 1; j < uniq_count; ++j) {
+      if (uniq_rssi[j] > uniq_rssi[i]) {
+        const int tmp_r = uniq_rssi[i];
+        uniq_rssi[i] = uniq_rssi[j];
+        uniq_rssi[j] = tmp_r;
+        String tmp_s = uniq_ssid[i];
+        uniq_ssid[i] = uniq_ssid[j];
+        uniq_ssid[j] = tmp_s;
+      }
+    }
+  }
+
+  return uniq_count;
+}
+
+String escape_html(String value) {
+  value.replace("&", "&amp;");
+  value.replace("<", "&lt;");
+  value.replace(">", "&gt;");
+  value.replace("\"", "&quot;");
+  return value;
+}
+
+void show_wifi_setup() {
+  // Serve the core flow in the first HTTP response. Captive mini-browsers can
+  // complete it with scripts, background fetches, and clipboard access disabled.
+  String page = F(R"HTML(<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>机器人配网</title>
+<style>html{font:16px system-ui,sans-serif;color:#242321;background:#faf9f5}main{max-width:28rem;margin:2rem auto;padding:0 1rem}h1{font-size:1.6rem}label,select,input{display:block}label{margin-top:1rem}button,input,select{font:inherit;padding:.55rem;max-width:100%;box-sizing:border-box}select,input{width:100%;margin:.3rem 0}button{margin:.6rem 0}small{color:#555}</style>
+<main><h1>机器人配网</h1><p>设备 ID <strong id="config-device-id">)HTML");
+  page += get_device_id();
+  page += F("</strong></p>");
+  if (g_wifi_server.hasArg("saved")) page += F("<p role='status'>Wi-Fi 已保存，可以继续启动。</p>");
+  page += F("<form method='get' action='/'><button name='scan' value='1'>扫描附近 Wi-Fi</button></form>");
+  String names[kMaxScanOut];
+  int strengths[kMaxScanOut];
+  const bool rescan = g_wifi_server.hasArg("scan");
+  const int count = !rescan && WiFi.scanComplete() < 0 ? -1 : list_networks(rescan, names, strengths);
+  if (count < 0) page += F("<p>请点上方按钮扫描，或手动填写 Wi-Fi 名称。</p>");
+  if (count == 0) page += F("<p>未找到网络，可以重新扫描。</p>");
+  page += F("<form method='post' action='/save-wifi'><input type='hidden' name='portal_form' value='1'><label>附近的 Wi-Fi<select name='scan_ssid'><option value=''>选择网络</option>");
+  for (int i = 0; i < count; ++i) {
+    const String name = escape_html(names[i]);
+    page += "<option value=\"" + name + "\">" + name + "</option>";
+  }
+  page += F(R"HTML(</select></label><label>手动输入 Wi-Fi 名称（优先使用）<input name="ssid" maxlength="32" autocapitalize="none" spellcheck="false"></label><label>Wi-Fi 密码<input name="password" type="password" autocomplete="new-password"></label><small>开放网络可留空。已保存的网络留空时保留原密码。</small><br><button>保存 Wi-Fi</button></form>
+<form method="post" action="/device-config/continue-boot"><input type="hidden" name="portal_form" value="1"><button>继续启动</button></form><p><a href="/settings">管理已保存的 Wi-Fi 和设备设置</a></p></main></html>)HTML");
+  g_wifi_server.sendHeader("Cache-Control", "no-store");
+  g_wifi_server.send(200, "text/html; charset=utf-8", page);
 }
 
 }  // namespace
 
 void wifi_portal_stop(bool power_off) {
+  WiFi.scanDelete();
+  s_portal_dns.stop();
   g_wifi_server.close();
   // Do not softAPdisconnect(true) while a phone may still be associated: it races
   // wifi stop and yields "netstack cb reg failed with 12308", then STA never associates.
@@ -100,12 +201,22 @@ void wifi_portal_stop(bool power_off) {
   delay(power_off ? 200 : 500);
 }
 
-void wifi_portal_setup_http(void) {
-  g_wifi_done_config = false;
-  g_wifi_portal_exit_continue = false;
-  ensure_config_ap_running();
-
-  g_wifi_server.on("/", HTTP_GET, []() { g_wifi_server.send(200, "text/html", index_html); });
+static void register_portal_routes_once() {
+  static bool s_registered = false;
+  if (s_registered) return;
+  s_registered = true;
+  // Keep all configuration on the AP origin, including probes sent to "/".
+  g_wifi_server.addMiddleware([](WebServer& server, Middleware::Callback next) {
+    const String host = server.hostHeader();
+    const String ip = WiFi.softAPIP().toString();
+    if (host.isEmpty() || host == ip || host == ip + ":80") return next();
+    redirect_to_portal();
+    return true;
+  });
+  g_wifi_server.on("/", HTTP_GET, show_wifi_setup);
+  g_wifi_server.on("/settings", HTTP_GET, []() {
+    g_wifi_server.send_P(200, "text/html; charset=utf-8", index_html);
+  });
 
   g_wifi_server.on("/status", HTTP_GET, []() {
     String json = "{";
@@ -119,50 +230,10 @@ void wifi_portal_setup_http(void) {
   });
 
   g_wifi_server.on("/scan-wifi", HTTP_GET, []() {
-    constexpr int kMaxScanOut = 32;
     String uniq_ssid[kMaxScanOut];
     int uniq_rssi[kMaxScanOut];
-    int uniq_count = 0;
-
-    const int n = WiFi.scanNetworks();
-    for (int i = 0; i < n; ++i) {
-      const String s = WiFi.SSID(i);
-      if (s.length() == 0) {
-        continue;
-      }
-      const int r = WiFi.RSSI(i);
-      int found = -1;
-      for (int j = 0; j < uniq_count; ++j) {
-        if (uniq_ssid[j] == s) {
-          found = j;
-          break;
-        }
-      }
-      if (found >= 0) {
-        if (r > uniq_rssi[found]) {
-          uniq_rssi[found] = r;
-        }
-      } else if (uniq_count < kMaxScanOut) {
-        uniq_ssid[uniq_count] = s;
-        uniq_rssi[uniq_count] = r;
-        uniq_count++;
-      }
-    }
-    WiFi.scanDelete();
-
-    for (int i = 0; i < uniq_count; ++i) {
-      for (int j = i + 1; j < uniq_count; ++j) {
-        if (uniq_rssi[j] > uniq_rssi[i]) {
-          const int tmp_r = uniq_rssi[i];
-          uniq_rssi[i] = uniq_rssi[j];
-          uniq_rssi[j] = tmp_r;
-          String tmp_s = uniq_ssid[i];
-          uniq_ssid[i] = uniq_ssid[j];
-          uniq_ssid[j] = tmp_s;
-        }
-      }
-    }
-
+    const int uniq_count = list_networks(true, uniq_ssid, uniq_rssi);
+    if (uniq_count < 0) { send_err(503, "扫描未完成，请重试"); return; }
     String json = "[";
     for (int i = 0; i < uniq_count; ++i) {
       if (i > 0) {
@@ -176,18 +247,22 @@ void wifi_portal_setup_http(void) {
   });
 
   g_wifi_server.on("/save-wifi", HTTP_POST, []() {
-    const String new_ssid = g_wifi_server.arg("ssid");
+    String new_ssid = g_wifi_server.arg("ssid");
+    const bool native_form = g_wifi_server.hasArg("portal_form");
+    if (native_form && new_ssid.isEmpty()) new_ssid = g_wifi_server.arg("scan_ssid");
     String new_password = g_wifi_server.arg("password");
     const bool clear_password = g_wifi_server.arg("clear_password") == "1";
     if (clear_password) {
       new_password = "";
     }
     if (new_ssid.length() == 0) {
-      send_err(400, "SSID cannot be empty");
+      if (native_form) g_wifi_server.send(400, "text/html; charset=utf-8", "请选择或填写 Wi-Fi 名称。<a href='/'>返回配网</a>");
+      else send_err(400, "SSID cannot be empty");
       return;
     }
     if (!nvs_wifi_upsert(new_ssid.c_str(), new_password.c_str(), !clear_password)) {
-      send_err(500, "Failed to save credentials");
+      if (native_form) g_wifi_server.send(500, "text/html; charset=utf-8", "保存失败。<a href='/'>返回重试</a>");
+      else send_err(500, "Failed to save credentials");
       return;
     }
     g_wifi_ssid = new_ssid;
@@ -197,7 +272,12 @@ void wifi_portal_setup_http(void) {
       g_wifi_password = saved[0].password;
     }
     Serial.printf("[wifi] credentials saved ssid=%s\r\n", new_ssid.c_str());
-    send_ok_body("\"message\":\"WiFi configuration saved\"");
+    if (native_form) {
+      g_wifi_server.sendHeader("Location", "/?saved=1");
+      g_wifi_server.send(303, "text/plain", "");
+    } else {
+      send_ok_body("\"message\":\"WiFi configuration saved\"");
+    }
   });
 
   g_wifi_server.on("/device-config", HTTP_GET, []() {
@@ -340,33 +420,35 @@ void wifi_portal_setup_http(void) {
   g_wifi_server.on("/device-config/continue-boot", HTTP_POST, []() {
     g_wifi_portal_exit_continue = true;
     g_wifi_done_config = true;
-    send_ok();
+    if (g_wifi_server.hasArg("portal_form")) {
+      g_wifi_server.send(200, "text/html; charset=utf-8", "机器人正在启动，请查看设备屏幕上的连接结果。");
+    } else {
+      send_ok();
+    }
     /* 主循环一收到 g_wifi_done_config 就关热点，响应常被掐在发送途中，浏览器只看到
        failed to fetch；这里延迟返回，让 lwIP 先把响应发出去（页面同时把断连当正常处理）。 */
     delay(300);
   });
 
-  g_wifi_server.onNotFound([]() {
-    g_wifi_server.sendHeader("Location", "/", true);
-    g_wifi_server.send(302, "text/plain", "");
-  });
+  g_wifi_server.onNotFound(redirect_to_portal);
+}
 
+static void start_portal_services() {
+  g_wifi_done_config = false;
+  g_wifi_portal_exit_continue = false;
+  WiFi.scanNetworks(true, false, false, 160);
+  register_portal_routes_once();
   g_wifi_server.begin();
+  s_portal_dns.setTTL(0);
+  if (!s_portal_dns.start(53, "*", WiFi.softAPIP())) {
+    Serial.println("[wifi] portal DNS unavailable; use the local address");
+  }
   Serial.printf("[wifi] config portal http://%s SSID=%s\r\n", WiFi.softAPIP().toString().c_str(),
                 g_wifi_ap_ssid);
-  char url[32];
-  snprintf(url, sizeof(url), "http://%s/", WiFi.softAPIP().toString().c_str());
-  boot_guide_provision_show(g_wifi_ap_ssid, url, -1);
 }
 
 bool wifi_provision_ap_offer(unsigned timeout_ms) {
-  wifi_build_ap_ssid();
-  WiFi.persistent(false);
-  WiFi.disconnect(true, true);
-  delay(200);
-  WiFi.mode(WIFI_AP);
-  delay(100);
-  if (!WiFi.softAP(g_wifi_ap_ssid)) {
+  if (!start_config_ap(WIFI_AP_STA)) {
     Serial.println("[wifi] AP offer: softAP failed");
     return false;
   }
@@ -379,9 +461,7 @@ bool wifi_provision_ap_offer(unsigned timeout_ms) {
   unsigned long remaining_ms = timeout_ms;
   unsigned long last_tick_ms = millis();
   int last_display_key = -2;
-  bool http_started = false;
-  g_wifi_done_config = false;
-  g_wifi_portal_exit_continue = false;
+  start_portal_services();
 
   while (true) {
     poll_boot_continue();
@@ -399,31 +479,16 @@ bool wifi_provision_ap_offer(unsigned timeout_ms) {
       remaining_ms = (elapsed >= remaining_ms) ? 0 : (remaining_ms - elapsed);
     }
 
-    if (paused && !http_started) {
-      Serial.printf("[wifi] AP offer: station connected (%u), countdown paused\r\n",
-                    (unsigned)WiFi.softAPgetStationNum());
-      wifi_portal_setup_http();
-      http_started = true;
-    }
-
-    if (http_started) {
-      g_wifi_server.handleClient();
-      if (g_wifi_done_config) {
-        wifi_portal_stop(false);
-        Serial.println(g_wifi_portal_exit_continue ? "[wifi] AP offer: continue boot from portal"
-                                                   : "[wifi] AP offer: config saved from portal");
-        g_wifi_portal_exit_continue = false;
-        return true;
-      }
+    g_wifi_server.handleClient();
+    if (g_wifi_done_config) {
+      wifi_portal_stop(false);
+      g_wifi_portal_exit_continue = false;
+      return true;
     }
 
     if (remaining_ms == 0 && !paused) {
       Serial.println("[wifi] AP offer: timeout, no station");
-      if (http_started) {
-        g_wifi_server.close();
-      }
-      WiFi.mode(WIFI_OFF);
-      delay(200);
+      wifi_portal_stop(true);
       return false;
     }
 
@@ -441,15 +506,30 @@ bool wifi_provision_ap_offer(unsigned timeout_ms) {
 
 void wifi_provision_config_portal() {
   Serial.println("[wifi] enter config mode");
-  wifi_portal_setup_http();
+  if (!start_config_ap(WIFI_AP_STA)) {
+    Serial.println("[wifi] config AP failed");
+    return;
+  }
+  start_portal_services();
 
   const unsigned long portal_start_ms = millis();
+  constexpr unsigned long kUnattendedRetryMs = 30000;
+  char url[32];
+  snprintf(url, sizeof(url), "http://%s/", WiFi.softAPIP().toString().c_str());
+  int last_seconds = -2;
   while (!g_wifi_done_config) {
     poll_boot_continue();
     g_wifi_server.handleClient();
-    if (millis() - portal_start_ms >= kWifiConfigPortalTimeoutMs) {
+    const unsigned long elapsed = millis() - portal_start_ms;
+    const bool has_client = WiFi.softAPgetStationNum() > 0;
+    if (elapsed >= kWifiConfigPortalTimeoutMs || (!has_client && elapsed >= kUnattendedRetryMs)) {
       Serial.println("[wifi] config portal timeout, retry connect");
       break;
+    }
+    const int seconds = has_client ? -1 : (int)((kUnattendedRetryMs - elapsed + 999) / 1000);
+    if (seconds != last_seconds) {
+      boot_guide_provision_show(g_wifi_ap_ssid, url, seconds);
+      last_seconds = seconds;
     }
     delay(10);
   }

@@ -50,6 +50,10 @@ class FaceAssetsTest(unittest.TestCase):
                 frame_index += 1
         self.assertLess(len(bundle['primitives']), sum(f[1] for f in bundle['frames']))
 
+    def test_boot_wake_finishes_on_the_idle_pose(self):
+        scenes = {scene['name']: scene['frames'] for scene in self.doc['emotions']}
+        self.assertEqual(scenes['wake'][-1]['elements'], scenes['idle'][0]['elements'])
+
     def test_phonemes_exported_and_versioned(self):
         first=assets.compile_editor_document(self.doc)
         self.assertEqual(len(first['phonemes']),44)

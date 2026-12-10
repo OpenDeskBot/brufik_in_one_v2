@@ -8,6 +8,7 @@
 
 #include "logger.h"
 #include "speaker.h"
+#include "usb_bench.h"
 #include "utils/utils.h"
 
 #include "freertos/FreeRTOS.h"
@@ -143,6 +144,24 @@ static bool execute_motor_cmd(const MotorCmd& cmd) {
 /* ---- motor_task ---- */
 
 static void task_loop_head(void* /*arg*/) {
+  // Deskbot v2 calibrated travel in driver angles. Hold the other axis at 90°.
+  if (s_servos_attached && !usb_bench_active()) {
+    static constexpr int kBootLeft = 10, kBootRight = 170;
+    static constexpr MotorCmd steps[] = {
+        {HEAD_SERVO_ABS, HEAD_SERVO_ABS, kBootLeft, Y_CENTER, 900},
+        {HEAD_SERVO_ABS, HEAD_SERVO_ABS, kBootRight, Y_CENTER, 1800},
+        {HEAD_SERVO_ABS, HEAD_SERVO_ABS, X_CENTER, Y_CENTER, 900},
+        {HEAD_SERVO_ABS, HEAD_SERVO_ABS, X_CENTER, Y_MAX_LIMIT, 400},
+        {HEAD_SERVO_ABS, HEAD_SERVO_ABS, X_CENTER, Y_MIN_LIMIT, 800},
+        {HEAD_SERVO_ABS, HEAD_SERVO_ABS, X_CENTER, Y_CENTER, 400},
+    };
+    log_warn("[HEAD] boot center pulse_us=%d,%d", servo_x.readMicroseconds(), servo_y.readMicroseconds());
+    for (const auto& step : steps) {
+      if (!execute_motor_cmd(step)) break;
+      log_warn("[HEAD] boot sweep x=%d y=%d pulse_us=%d,%d",
+               step.x, step.y, servo_x.readMicroseconds(), servo_y.readMicroseconds());
+    }
+  }
   MotorJob job{};
   for (;;) {
     (void)poll_cancel();

@@ -177,7 +177,7 @@ LLM_CANDIDATES = [
     CapabilityCandidate(
         "ark",
         "火山方舟 Ark（云端）",
-        "云端 LLM，支持工具调用（提醒 / 记忆 / 实验台）；API Key 与模型 ID 由该设备自配（服务器不承担公共凭证）",
+        "云端 LLM，支持工具调用（提醒 / 记忆）；API Key 与模型 ID 由该设备自配（服务器不承担公共凭证）",
     ),
     CapabilityCandidate(
         "siliconflow",
@@ -1179,7 +1179,6 @@ class RobotCapabilityService:
             "reply": (reply or "").strip(),
             "elapsed_ms": int((time.monotonic() - t0) * 1000),
             "model": meta.get("model") or "",
-            "usage": meta.get("usage"),
         }
 
     # ---------- 设备级 LLM 清除（回到系统默认） ----------

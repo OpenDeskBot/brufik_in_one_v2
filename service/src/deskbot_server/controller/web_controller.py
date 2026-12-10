@@ -14,7 +14,7 @@ import uuid
 from typing import Any
 
 from fastapi import APIRouter, Request, WebSocket
-from fastapi.responses import JSONResponse, Response
+from fastapi.responses import JSONResponse
 from websockets.exceptions import ConnectionClosed
 
 from deskbot_server.constants import FACE_DESIGN_FILE, SERVO_CFG_FILE
@@ -27,6 +27,7 @@ from deskbot_server.controller.auth import (
 from deskbot_server.controller.decorators import access
 from deskbot_server.controller.decorators.http import SopAPIRoute
 from deskbot_server.controller.runtime import get_runtime
+from deskbot_server.dao.servo_config_store import logical_step_to_protocol
 from deskbot_server.pb.scenes import _pb_scene_entry_by_name, _pb_scene_keys_sorted
 from deskbot_server.pb.servo_pcm import attach_pb_device_hints_from_config
 from deskbot_server.pb.shapes import PB_ACTION_APPEND, PB_ACTION_DEFAULT, PB_ACTION_REPLACE, PB_LEVEL_DEBUG
@@ -225,34 +226,34 @@ async def api_pipeline_recent(request: Request) -> JSONResponse:
     )
 
 
-_PIPELINE_MEDIA_TYPES = {"asr": "audio/wav", "tts": "audio/wav", "face": "image/jpeg"}
-
-
-@router.get("/api/pipeline_audio")
+@router.post("/api/device_servo/preset")
 @require_api_auth
 @access("user")
-async def api_pipeline_audio(request: Request):
-    """实时对话媒体回放：按 request_id 取内存仓库内容（asr/tts=WAV，face=最近帧 jpeg）。"""
-    from deskbot_server.service.application.convo_audio_store import ConvoAudioStore
+async def api_device_servo_preset(request: Request, device_id: str, preset_id: str) -> JSONResponse:
+    from deskbot_server.service.pb_service import PbService
 
-    qargs = _request_qargs(request)
-    peer = _request_peer(request)
-    dev = _extract_device_id(qargs)
-    denied = await run_blocking(device_access_denied, request.state.user_id, dev)
+    if not device_id.strip():
+        return JSONResponse({"ok": False, "error": "缺少设备 ID"}, status_code=400)
+    denied = await run_blocking(device_access_denied, request.state.user_id, device_id)
     if denied is not None:
         return denied
-    rid = str(qargs.get("request_id") or "").strip()
-    kind = str(qargs.get("kind") or "").strip().lower()
-    media_type = _PIPELINE_MEDIA_TYPES.get(kind)
-    if media_type is None:
-        return JSONResponse(status_code=400, content={"ok": False, "error": "invalid kind, expected asr|tts|face"})
-    if not dev or not rid:
-        return JSONResponse(status_code=400, content={"ok": False, "error": "device_id and request_id are required"})
-    media = ConvoAudioStore().get(dev, rid, kind)
-    if media is None:
-        logger.info("[HTTP] GET /api/pipeline_audio miss peer=%s device_id=%s req=%s kind=%s", peer, dev, rid, kind)
-        return JSONResponse(status_code=404, content={"ok": False, "error": "media not found or expired"})
-    return Response(content=media, media_type=media_type, headers={"Cache-Control": "no-store"})
+    cfg = await run_blocking(load_servo_cfg_file, device_id=device_id)
+    preset = next((p for p in (cfg or {}).get("presets", []) if p["id"] == preset_id), None)
+    if preset is None:
+        return JSONResponse({"ok": False, "error": "设备没有这个预置动作"}, status_code=404)
+
+    steps = [logical_step_to_protocol(step, cfg) for step in preset["steps"]]
+    for step in steps:
+        for axis in ("x", "y"):
+            if step[axis + "m"] == 1:
+                step[axis] = max(-90, min(90, step[axis]))
+    seq = PbService().build_servo_preset(steps)
+    accepted = await get_runtime().device_ws.send(device_id, seq)
+    if not accepted:
+        return JSONResponse({"ok": False, "error": "设备未连接或当前无法接收动作"}, status_code=503)
+    logger.info("[servo preset] device_id=%s preset=%s req=%s steps=%d duration_ms=%d",
+                device_id, preset_id, seq.req, len(steps), sum(step["ms"] for step in steps))
+    return JSONResponse({"ok": True, "req": seq.req, "steps": steps})
 
 
 @router.get("/api/device_servo")

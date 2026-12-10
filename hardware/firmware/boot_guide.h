@@ -19,8 +19,8 @@ void boot_guide_wifi_result(bool ok, const char* ssid, const char* detail);
 void boot_guide_server_connecting(const char* server_url);
 void boot_guide_server_result(bool ok, const char* detail);
 
-/** WiFi 已连接且系统就绪：清屏，交给正常显示任务。 */
-void boot_guide_show_ready();
+/** 上电首屏：两道青色眼缝。 */
+void boot_guide_show_eyes();
 
 /** 开机阶段等待 ASR WS 就绪（屏幕提示）。 */
 bool boot_guide_wait_ws_ready(unsigned timeout_ms);

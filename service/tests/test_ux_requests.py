@@ -21,18 +21,11 @@ def test_page_device_binding_survives_session_switch(api_client):
     assert get_conversation("device-other")["conversation_provider"] == "flecket"
 
 
-def test_memory_retry_key_is_idempotent_and_device_scoped(api_client):
+def test_memory_console_disallows_manual_writes(api_client):
     _login(api_client, current_device_id="device-owner")
-    url = "/app/api/memories"
-    headers = {"Idempotency-Key": "retry-key", "X-Deskbot-Device": "device-owner"}
-    first = api_client.post(url, headers=headers, json={"text": "Remember"})
-    second = api_client.post(url, headers=headers, json={"text": "Remember"})
-    assert first.status_code == second.status_code == 200
-    assert first.json()["memory"]["id"] == second.json()["memory"]["id"]
-    assert len(list_memory_for_device("device-owner")) == 1
-    assert api_client.post(url, headers=headers, json={"text": "Different"}).status_code == 400
-    assert api_client.post(url, headers={**headers, "Idempotency-Key": "another"}, json={"text": "Remember"}).status_code == 200
-    assert len(list_memory_for_device("device-owner")) == 1
+    for method, path in (("POST", "memories"), ("PUT", "memories/id"), ("PATCH", "memories/id"),
+                         ("DELETE", "memories/id"), ("POST", "memory/people"), ("POST", "memory/forget")):
+        assert api_client.request(method, "/app/api/" + path, json={}).status_code in (404, 405)
 
 
 def test_concurrent_memory_retries_are_one_insert(api_client):

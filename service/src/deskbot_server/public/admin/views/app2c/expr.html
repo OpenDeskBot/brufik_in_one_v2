@@ -47,10 +47,10 @@
 {% endblock %}
 {% block content %}
 <div id="app">
-  <div class="pagehd"><div><div class="eyebrow">FACE · CONFIG</div><h1>表情设计</h1><p>捏一张脸，保存后家页和设备都会使用同一套表情。</p></div>
+  <div class="pagehd"><div><h1>表情设计</h1><p>捏一张脸，保存后家页和设备都会使用同一套表情。</p></div>
     <div class="page-actions">
       <button class="btn ghost" type="button" @click="sendPreviewToDevice" :disabled="sending">[[ sending ? '发送中…' : '设备预览' ]]</button>
-      <button class="btn primary" type="button" @click="save" id="saveBtn">保存表情</button>
+      <button class="btn primary" type="button" @click="save" id="saveBtn">保存到当前设备</button>
     </div>
   </div>
   <div class="exprgrid">
@@ -58,17 +58,17 @@
       <section class="expr-global-svg-library" aria-label="SVG 表情库">
         <div class="expr-global-svg-head">
           <div>
-            <div class="blocktitle top">保存表情 / SVG 库</div>
-            <p>保存左侧当前表情，列表点击后仍在同一个预览位置浏览。</p>
+            <div class="blocktitle top">本机 SVG 素材库</div>
+            <p>收藏保存在此浏览器，选择素材即可预览。</p>
           </div>
           <button type="button" class="btn ghost" @click="downloadCurrentExpressionSvg">下载 SVG</button>
         </div>
         <div class="expr-global-svg-actions vector-save-actions">
           <input class="tinput vector-name-input" v-model.trim="savedVectorName" placeholder="自定义表情名字" @keyup.enter="saveCurrentExpressionToLibrary">
-          <button type="button" class="btn primary" @click="saveCurrentExpressionToLibrary">保存到库</button>
+          <button type="button" class="btn primary" @click="saveCurrentExpressionToLibrary">收藏到本机素材库</button>
         </div>
         <template v-if="savedVectorLibrary.length">
-          <div class="blocktitle top">表情库 / LOCAL</div>
+          <div class="blocktitle top">已收藏的表情</div>
           <div class="saved-vector-list">
             <div class="saved-vector-item" :class="{on:item.id===activeSavedExpressionId}" v-for="item in savedVectorLibrary" :key="item.id" role="button" tabindex="0" @click="showSavedExpression(item)" @keyup.enter="showSavedExpression(item)">
               <span class="saved-vector-preview">
@@ -262,7 +262,7 @@
             <button type="button" class="btn" @click="$refs.professionalFile && $refs.professionalFile.click()">选择 JSON</button>
             <button type="button" class="btn ghost" @click="loadProfessionalFromCurrent">从当前生成</button>
             <button type="button" class="btn ghost" @click="exportProfessionalDesign">导出 JSON</button>
-            <button type="button" class="btn primary" @click="saveProfessionalDesign" :disabled="savingProfessional || !professionalDesign">[[ savingProfessional ? '保存中…' : '应用并保存' ]]</button>
+            <button type="button" class="btn primary" @click="saveProfessionalDesign" :disabled="savingProfessional || !professionalDesign">[[ savingProfessional ? '保存中…' : '保存设计到当前设备' ]]</button>
           </div>
         </div>
         <div class="metric-grid pro-metrics">

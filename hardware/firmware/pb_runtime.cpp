@@ -249,7 +249,7 @@ static bool make_local_idle(pb_model& model) {
   if (!clips.size()) return false;
   auto clip=clips[s_idle_clip++%clips.size()];
   const char* error=nullptr;uint32_t duration=0;
-  if (!face_assets_load(clip["anim_id"],model.anim,model.anim_count,duration,error)) return false;
+  if (!face_assets_load_idle_clip(clip["anim_id"],model.anim,model.anim_count,duration,error)) return false;
   auto steps=clip["servo"].as<JsonArrayConst>();
   if (steps.size()) {
     model.servo=(pb_servo_frame*)psram_malloc(steps.size()*sizeof(pb_servo_frame));
@@ -267,6 +267,7 @@ static bool make_local_idle(pb_model& model) {
 
 static void task_loop_pb_runtime(void* /*arg*/) {
   constexpr TickType_t kIdleWaitTicks = pdMS_TO_TICKS(2);
+  s_idle.last_idle = millis();  // Start the idle interval after the boot guide finishes.
 
   for (;;) {
     /* pb_cancel 抢占：先出队处理（丢弃旧链积压帧 + abortRound）。 */

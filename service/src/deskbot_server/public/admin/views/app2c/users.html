@@ -1,5 +1,6 @@
 {% extends "base_2c.html" %}
-{% block page_title %}用户管理 · 小歪{% endblock %}
+{% block global_setup_suppress_device %}1{% endblock %}
+{% block page_title %}用户与权限 · 小歪{% endblock %}
 {% block content %}
 <style>
 .usr-table{width:100%;border-collapse:collapse;background:var(--panel);border:var(--bw) solid var(--line);border-radius:var(--r);overflow:hidden}
@@ -22,16 +23,16 @@
 </style>
 <div class="pagehd">
   <div>
-    <div class="eyebrow">DEVELOPER · USERS</div>
-    <h1>用户管理</h1>
+
+    <h1>用户与权限</h1>
     <p>管理注册用户，设置或取消开发者权限。至少保留一名开发者，取消自己的权限后需其他开发者恢复。</p>
   </div>
   <div class="btngroup">
-    <button type="button" class="btn ghost" onclick="location.reload()">刷新</button>
+    <button type="button" class="btn ghost" onclick="DeskbotUI.navigate(location.href, {replace:true})">刷新</button>
   </div>
 </div>
 
-<div style="overflow:hidden">
+<div style="overflow-x:auto">
   <table class="usr-table">
     <thead>
       <tr>
@@ -96,7 +97,7 @@
           headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify({ is_developer: isDeveloper })
         }).then(function (r) { return r.json(); }).then(function (d) {
-          if (d.ok) { msg.className = 'usr-msg ok'; msg.textContent = '已' + label; location.reload(); }
+          if (d.ok) { msg.className = 'usr-msg ok'; msg.textContent = '已' + label; DeskbotUI.navigate(location.href, {replace:true}); }
           else { msg.className = 'usr-msg err'; msg.textContent = d.error || '操作失败'; btn.disabled = false; }
         }).catch(function () {
           msg.className = 'usr-msg err'; msg.textContent = '网络错误，请重试'; btn.disabled = false;

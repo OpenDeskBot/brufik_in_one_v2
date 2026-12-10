@@ -170,6 +170,44 @@ def list_people(device_id):
                 for pid, p in state["people"].items()]
 
 
+def link_profile_memories(device_id, modality, profiles):
+    """Attach only explicit recognition identities that still have a memory document."""
+    if not profiles:
+        return profiles
+    with store.transaction(device_id) as files:
+        state = _state(files)
+        result = []
+        for profile in profiles:
+            key = f"{modality}:{profile['person_id']}"
+            person_id = state["identities"].get(key)
+            result.append({**profile, "memory_person_id": person_id if person_id in state["people"] else None})
+        return result
+
+
+def browse_memory_document(device_id: str, kind: str, key: str | None = None) -> dict:
+    """List document identities or return one file as stored, under the same device lock."""
+    with store.transaction(device_id) as files:
+        if kind == "people":
+            people = _state(files)["people"]
+            if key is None:
+                return {"items": sorted(
+                    ({"id": pid, "label": person["name"]} for pid, person in people.items()),
+                    key=lambda item: (item["label"], item["id"]),
+                )}
+            filename = people.get(key, {}).get("file")
+        elif kind == "daily":
+            if key is None:
+                days = [name[5:-4] for name in reversed(files.names("chat_*.txt"))
+                        if re.fullmatch(r"chat_[0-9]{8}\.txt", name)]
+                return {"items": [{"id": day, "label": f"{day[:4]}-{day[4:6]}-{day[6:]}"} for day in days]}
+            filename = f"chat_{key}.txt" if re.fullmatch(r"[0-9]{8}", key) else None
+        else:
+            raise ValueError("未知记忆分类")
+        if not filename:
+            raise FileNotFoundError("这份记忆已不存在")
+        return {"id": key, "text": files.read_document(filename)}
+
+
 def read_person(device_id, person_id, *, section=None, include_history=False):
     if section is not None and section not in SECTIONS:
         raise ValueError("人物资料分块无效")

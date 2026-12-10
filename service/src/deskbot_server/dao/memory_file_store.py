@@ -69,6 +69,11 @@ class MemoryFiles:
         self.changes: dict[str, str | None] = {}
         self.appends: dict[str, str] = {}
 
+    def read_document(self, name: str) -> str:
+        """Read a committed document verbatim, including its original line endings."""
+        with _path(self.root, name).open(encoding="utf-8", newline="") as stream:
+            return stream.read()
+
     def read(self, name: str) -> str:
         if name in self.changes:
             return self.changes[name] or ""

@@ -2,11 +2,17 @@
 
 from __future__ import annotations
 
+import json
 import logging
+import re
+from functools import lru_cache
 from pathlib import Path
 
 from fastapi import FastAPI, Request
+from fastapi.responses import JSONResponse
 from fastapi.staticfiles import StaticFiles
+from starlette.datastructures import QueryParams
+from starlette.middleware.gzip import GZipMiddleware
 from starlette.middleware.sessions import SessionMiddleware
 
 from deskbot_server.db import init_database
@@ -17,6 +23,28 @@ logger = logging.getLogger("deskbot-server")
 
 _WEB_DIR = Path(__file__).resolve().parent
 _PUBLIC_PREFIXES = ("/login", "/register", "/health", "/docs", "/openapi.json", "/redoc")
+
+
+@lru_cache(maxsize=1)
+def _published_views(path, modified):
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+class PageAssets(StaticFiles):
+    async def get_response(self, path, scope):
+        name = QueryParams(scope["query_string"]).get("page") if path == "views.json" else None
+        if name is None or scope["method"] != "GET":
+            return await super().get_response(path, scope)
+        bundle = Path(self.directory) / "views.json"
+        views = _published_views(bundle, bundle.stat().st_mtime_ns)
+        if name not in views:
+            return JSONResponse({"error": "Unknown view"}, status_code=404)
+        sources = {}
+        while name and name not in sources:
+            source = sources[name] = views[name]
+            parent = re.search(r"""{%\s*extends\s+["']([^"']+)["']\s*%}""", source)
+            name = parent.group(1) if parent else None
+        return JSONResponse(sources)
 
 
 def _register_endpoints_from_modules() -> None:
@@ -80,7 +108,8 @@ def mount_web(app: FastAPI) -> None:
 
     from deskbot_server.web.pages import PUBLIC_DIR
 
-    app.mount("/static", StaticFiles(directory=str(PUBLIC_DIR / "shared")), name="static")
+    static_files = PageAssets(directory=str(PUBLIC_DIR / "shared"))
+    app.mount("/static", GZipMiddleware(static_files, minimum_size=1024), name="static")
 
     _register_endpoints_from_modules()
 
@@ -99,7 +128,7 @@ def mount_web(app: FastAPI) -> None:
     async def prepare_legacy_body(request: Request, call_next):
         await _prepare_body(request)
         response = await call_next(request)
-        if request.url.path in {"/static/views.json", "/static/page-loader.js", "/static/page-renderer.js", "/static/ui-runtime.js"}:
+        if response.status_code == 200 and request.url.path in {"/static/views.json", "/static/page-loader.js", "/static/page-renderer.js", "/static/ui-runtime.js"}:
             response.headers["Cache-Control"] = "public, max-age=31536000, immutable" if request.query_params.get("v") else "no-store"
         return response
 

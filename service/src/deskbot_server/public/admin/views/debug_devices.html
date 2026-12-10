@@ -11,13 +11,6 @@
     window.__FACE_LCD__ = { w: {{ face_lcd_w|int }}, h: {{ face_lcd_h|int }} };
     window.__EXPR_DEFAULT_ANIM__ = {{ expr_default_anim|tojson }};
   </script>
-  <script type="importmap">
-  {
-    "imports": {
-      "three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js"
-    }
-  }
-  </script>
   <script src="/static/vendor/vue.global.prod.min.js"></script>
 {% endblock %}
 {% block content %}
@@ -26,7 +19,7 @@
     <div class="dv-main-split">
       <div class="dv-main-header">
         <h1>设备调试</h1>
-        <p class="page-sub muted">在顶部选择当前设备并配置调试选项后，下方 Tab 可调试 TTS、舵机、摄像头、表情、场景、ASR 与流水日志；3D 形象随 pb_ack 舵机与口型预览同步。</p>
+        <p class="page-sub muted">选择设备后，可调试舵机、摄像头和表情，预览场景，查看语音识别结果与运行日志。</p>
         <p v-if="deviceListError" class="dv-err sm">{{ deviceListError }}</p>
         <p class="muted sm" v-if="selectedDeviceDetail">
           当前设备 {{ selectedDeviceDetail.device_id }} · {{ deviceBriefStatus(selectedDeviceDetail) }}
@@ -68,22 +61,6 @@
             <span v-if="debugEnabled"> · 画面 {{ cvConnected ? '已连接' : cvStatus }}</span>
           </p>
         </div>
-        <div class="card dv-robot-card">
-          <h3 class="dv-panel-title">3D 形象</h3>
-          <div class="dv-robot-wrap">
-            <p class="muted sm dv-robot-label mono">
-              视角 {{ robotViewYawLabel }} · x={{ robotServoXLabel }} y={{ robotServoYLabel }}
-            </p>
-            <div class="dv-robot-orbit-row">
-              <span class="dv-robot-orbit-lbl muted sm" title="拖动旋转整体形象，绿箭头为固定前方">视角</span>
-              <input type="range" class="dv-robot-orbit" min="-180" max="180" step="1"
-                     v-model.number="robotViewYawDeg" aria-label="水平旋转 3D 形象" />
-            </div>
-            <div ref="robot3dHost" class="dv-robot-host" aria-label="机器人 3D 预览">
-              <p v-if="robot3dError" class="dv-robot-fallback">{{ robot3dError }}</p>
-            </div>
-          </div>
-        </div>
       </div>
     </div>
 
@@ -96,50 +73,6 @@
       </nav>
 
       <div class="dv-tab-body">
-
-      <div v-show="activeTab === 'tts'" class="dv-tab-panel dv-tts-card">
-      <h3 style="margin-top:0;">TTS 下发</h3>
-      <p class="doc muted">输入文字，经音素 TTS 合成后以 pb 下发给所选设备；点击历史记录可重复下发。</p>
-      <div class="dv-tts-toolbar">
-        <input type="text" class="dv-tts-input" v-model="ttsInputText"
-               placeholder="输入要播报的文字…"
-               :disabled="ttsSending"
-               @keydown.enter.prevent="ttsSendNew" />
-        <button type="button" class="dv-btn" :disabled="!ttsCanSend" @click="ttsSendNew">
-          {{ ttsSending ? '下发中…' : '下发' }}
-        </button>
-      </div>
-      <p v-if="!selected" class="dv-err sm">请先选择具体设备</p>
-      <p v-if="ttsSendError" class="dv-err sm">{{ ttsSendError }}</p>
-      <div class="dv-tts-table-wrap">
-        <table class="dv-tts-table">
-          <thead>
-            <tr>
-              <th>时间</th>
-              <th>文本</th>
-              <th>状态</th>
-            </tr>
-          </thead>
-          <tbody>
-            <tr v-if="!ttsHistory.length">
-              <td colspan="3" class="dv-tts-empty">暂无下发记录</td>
-            </tr>
-            <tr v-for="row in ttsHistory" :key="row.id"
-                class="dv-tts-row"
-                :title="row.status === 'sending' ? '下发中…' : '点击重复下发'"
-                @click="ttsResend(row)">
-              <td class="mono sm">{{ row.sentAt }}</td>
-              <td><div class="t dv-tts-text">{{ row.text }}</div></td>
-              <td class="sm">
-                <span v-if="row.status === 'ok'" class="dp-status ok">成功</span>
-                <span v-else-if="row.status === 'sending'" class="dp-status running">下发中</span>
-                <span v-else class="dp-status bad" :title="row.error || ''">失败</span>
-              </td>
-            </tr>
-          </tbody>
-        </table>
-      </div>
-    </div>
 
     <div v-show="activeTab === 'servo'" class="dv-tab-panel dv-servo-card">
       <h3 style="margin-top:0;">舵机控制</h3>
@@ -708,24 +641,17 @@
               </tbody>
             </table>
           </div>
-          <p class="muted sm" style="margin:8px 0 0;">双击行编辑 pb 包列表；例：包1舵机 → 包2惊讶 → 包3口播+开心</p>
+          <p class="muted sm" style="margin:8px 0 0;">双击行编辑 pb 包列表；例：包1舵机 → 包2惊讶 → 包3开心</p>
         </section>
 
         <section class="expr-phoneme-col expr-phoneme-col-preview">
           <h4 class="expr-phoneme-col-title">预览</h4>
           <div class="sp-preview-wrap">
-            <div ref="scenePreview3dHost" class="sp-preview-host" aria-label="场景 3D 预览">
-              <p v-if="scenePreview3dError" class="dv-robot-fallback">{{ scenePreview3dError }}</p>
-            </div>
+            <canvas ref="sceneFacePreview" class="expr-canvas" aria-label="场景表情预览"></canvas>
             <div class="sp-preview-meta">
               <div class="fp-meta-row"><span class="k">舵机</span><span class="v mono sm">Web 模拟 x={{ spSimServoXLabel }} y={{ spSimServoYLabel }}</span></div>
               <div class="fp-meta-row"><span class="k">当前</span><span class="v sm">{{ scenePreviewLabel || '—' }}</span></div>
-              <div class="fp-meta-row"><span class="k">TTS</span><span class="v sm">{{ scenePreviewTtsLabel || '—' }}</span></div>
-              <div class="sp-preview-orbit-row">
-                <span class="muted sm">视角</span>
-                <input type="range" class="dv-robot-orbit" min="-180" max="180" step="1"
-                       v-model.number="scenePreviewViewYawDeg" aria-label="旋转场景预览" />
-              </div>
+              <div class="fp-meta-row"><span class="k">预览字幕</span><span class="v sm">{{ scenePreviewTtsLabel || '—' }}</span></div>
             </div>
           </div>
           <p v-if="spExecStatus" class="sm mono" :class="{ 'dv-err': spExecStatusErr }">{{ spExecStatus }}</p>
@@ -765,8 +691,8 @@
                 <button type="button" class="dv-btn sm danger" @click.stop="spRemoveChunk(ci)">删除</button>
               </div>
               <label class="expr-design-field sp-chunk-field">
-                <span class="expr-design-label">口播 TTS（可选）</span>
-                <input v-model="chunk.text" type="text" class="expr-design-input sm" placeholder="留空则本包无语音" @mousedown.stop />
+                <span class="expr-design-label">本地预览字幕（可选）</span>
+                <input v-model="chunk.text" type="text" class="expr-design-input sm" placeholder="只在本地预览时显示" @mousedown.stop />
               </label>
               <div class="sp-chunk-row">
                 <span class="expr-design-label">表情</span>
@@ -897,19 +823,12 @@
     .dv-main-header .page-sub {
       margin-bottom: 4px;
     }
-    .dv-top-panels {
-      display: grid;
-      grid-template-columns: minmax(260px, 1.2fr) minmax(220px, auto);
-      gap: 16px;
-      align-items: stretch;
-    }
     .dv-panel-title {
       margin: 0 0 10px;
       font-size: 15px;
     }
     .dv-device-card,
-    .dv-config-card,
-    .dv-robot-card {
+    .dv-config-card {
       margin-bottom: 0;
       display: flex;
       flex-direction: column;
@@ -939,66 +858,6 @@
     .dv-config-opt-off { opacity: 0.55; }
     .dv-config-saving { margin: 6px 0 0; }
     .dv-config-status { margin: 10px 0 0; line-height: 1.45; }
-    .dv-robot-wrap {
-      flex: 1;
-      display: flex;
-      flex-direction: column;
-      align-items: stretch;
-      gap: 10px;
-      min-width: 200px;
-      margin: 0;
-      padding: 0;
-    }
-    .dv-robot-host {
-      flex: 0 0 200px;
-      width: 200px;
-      height: 200px;
-      border-radius: 8px;
-      border: 1px solid #d2d2d7;
-      background: #eef2f7;
-      overflow: hidden;
-      position: relative;
-    }
-    .dv-robot-host canvas {
-      display: block;
-      width: 100% !important;
-      height: 100% !important;
-    }
-    .dv-robot-fallback {
-      position: absolute;
-      inset: 0;
-      display: flex;
-      align-items: center;
-      justify-content: center;
-      margin: 0;
-      padding: 8px;
-      font-size: 11px;
-      color: #b42318;
-      text-align: center;
-      line-height: 1.35;
-    }
-    .dv-robot-orbit-row {
-      display: flex;
-      align-items: center;
-      gap: 6px;
-      width: 100%;
-      max-width: 200px;
-    }
-    .dv-robot-orbit-lbl { flex-shrink: 0; font-size: 11px; }
-    .dv-robot-orbit {
-      flex: 1;
-      min-width: 0;
-      height: 4px;
-      accent-color: #0071e3;
-      cursor: pointer;
-    }
-    .dv-robot-label {
-      margin: 0;
-      text-align: center;
-      font-size: 12px;
-      line-height: 1.4;
-    }
-
     .dv-tabs-card {
       padding-top: 0;
       overflow: hidden;
@@ -1058,39 +917,6 @@
     .dv-servo-card,
     .dv-camera-card,
     .dv-pipeline-card { margin-bottom: 0; }
-    .dv-tts-card {
-      margin-bottom: 0;
-      overflow: hidden;
-    }
-    .dv-tts-card > h3,
-    .dv-tts-card > .doc,
-    .dv-tts-toolbar,
-    .dv-tts-card > .dv-err {
-      flex-shrink: 0;
-    }
-    .dv-tts-toolbar { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin: 8px 0 10px; }
-    .dv-tts-input {
-      flex: 1;
-      min-width: 180px;
-      padding: 8px 10px;
-      border: 1px solid #c7c7cc;
-      border-radius: 6px;
-      font-size: 13px;
-    }
-    .dv-tts-table-wrap {
-      flex: 1;
-      min-height: 0;
-      overflow-y: auto;
-      border: 1px solid #e5e5ea;
-      border-radius: 6px;
-    }
-    .dv-tts-table { margin: 0; font-size: 13px; }
-    .dv-tts-table th { position: sticky; top: 0; z-index: 1; background: #f5f5f7; }
-    .dv-tts-table td { padding: 7px 8px; vertical-align: top; }
-    .dv-tts-empty { text-align: center; color: #6e6e73; padding: 14px; }
-    .dv-tts-row { cursor: pointer; }
-    .dv-tts-row:hover { background: #f5f5f7; }
-    .dv-tts-text { max-width: 100%; word-break: break-word; line-height: 1.35; }
     .dv-pipeline-card {
       display: flex;
       flex-direction: column;
@@ -1102,20 +928,8 @@
       min-height: 160px;
       overflow: auto;
     }
-    @media (max-width: 1100px) {
-      .dv-top-panels {
-        grid-template-columns: 1fr 1fr;
-      }
-      .dv-robot-card {
-        grid-column: 1 / -1;
-      }
-    }
     @media (max-width: 900px) {
       .dv-app-root { min-height: auto; }
-      .dv-top-panels { grid-template-columns: 1fr; }
-      .dv-robot-card { grid-column: auto; }
-      .dv-robot-wrap { width: 100%; max-width: none; }
-      .dv-robot-orbit-row { max-width: 220px; }
       .expr-canvas { width: 100%; max-width: 284px; height: auto; aspect-ratio: 284 / 240; }
     }
     .doc { margin: 4px 0 10px; font-size: 13px; line-height: 1.4; }
@@ -1632,19 +1446,7 @@
     .expr-scene-btns { margin-top: 4px; }
 
     .sp-preview-wrap { display: flex; flex-direction: column; gap: 10px; }
-    .sp-preview-host {
-      width: 100%;
-      height: 260px;
-      border-radius: 8px;
-      border: 1px solid #d2d2d7;
-      background: #eef2f7;
-      overflow: hidden;
-      position: relative;
-    }
-    .sp-preview-host canvas { display: block; width: 100% !important; height: 100% !important; }
     .sp-preview-meta { font-size: 12px; }
-    .sp-preview-orbit-row { display: flex; align-items: center; gap: 8px; margin-top: 6px; }
-    .sp-preview-orbit-row .dv-robot-orbit { flex: 1; }
     .sp-edit-modal { width: min(920px, 96vw); }
     .sp-edit-grid { display: grid; grid-template-columns: 1fr 1fr; gap: 0 12px; }
     @media (max-width: 640px) { .sp-edit-grid { grid-template-columns: 1fr; } }
@@ -1698,7 +1500,7 @@
     .sp-chunk-row .expr-design-label { min-width: 36px; font-size: 12px; font-weight: 600; }
   </style>
   <script>
-    const { createApp, markRaw } = Vue;
+    const { createApp } = Vue;
     const FACE_KEYS = ["left_eye", "right_eye", "nose", "mouth_left", "mouth_right"];
     const FACE_LABELS = {
       left_eye: "左眼",
@@ -1793,14 +1595,11 @@
     /** 固定镜头水平视场（°），用于画面角 → 舵机绝对位。 */
     const CV_CENTER_HFOV_DEFAULT = 120;
 
-    const TTS_HISTORY_LS_KEY = "debug_devices_tts_history";
-    const TTS_HISTORY_MAX = 100;
     const DEBUG_ENABLED_LS_KEY = "debug_devices_enabled_v1";
 
     const DEBUG_TABS = [
       { id: "camera", label: "摄像头" },
       { id: "servo", label: "舵机控制" },
-      { id: "tts", label: "TTS 下发" },
       { id: "expr", label: "表情调试" },
       { id: "scene", label: "场景" },
       { id: "asr", label: "ASR识别" },
@@ -1900,8 +1699,6 @@
       },
     };
     const ROBOT_SERVO_CENTER = 90;
-    const ROBOT_HOST_W = 220;
-    const ROBOT_HOST_H = 220;
 
     const SERVO_CFG_LS_KEY = "debug_devices_servo_cfg_v1";
     const SERVO_PRESETS_LS_KEY = "debug_devices_servo_presets_v1";
@@ -2036,9 +1833,6 @@
           sceneSimServo: { x: 90, y: 90 },
           scenePreviewLabel: "",
           scenePreviewTtsLabel: "",
-          scenePreviewViewYawDeg: 0,
-          scenePreview3dError: "",
-
           cvVoiceAutoReply: true,
           cvVoiceAutoReplySaving: false,
           cvVoiceAutoReplyErr: "",
@@ -2096,10 +1890,6 @@
           pbAckAt: "",
           pbAckMeta: null,
 
-          ttsInputText: "",
-          ttsHistory: [],
-          ttsSending: false,
-          ttsSendError: "",
 
           cvFpFrontalScore: null,
           cvFpIsFrontal: false,
@@ -2158,19 +1948,9 @@
             try { return sessionStorage.getItem(DEBUG_ENABLED_LS_KEY) === "1"; } catch (_) { return false; }
           })(),
 
-          robotViewYawDeg: 0,
-          robot3dError: "",
         };
       },
       created() {
-        // Three.js 对象绝不能放进 data()，否则 Vue Proxy 会破坏 modelViewMatrix
-        this._robot3d = null;
-        this._robotAnimId = null;
-        this._robotResizeObs = null;
-        this._threeLoadPromise = null;
-        this._scenePreview3d = null;
-        this._scenePreviewAnimId = null;
-        this._scenePreviewResizeObs = null;
         this._sceneTimelineTimers = [];
         this._sceneServoAnimTimer = null;
         this._sceneExprTimelineTimer = null;
@@ -2450,9 +2230,6 @@
           if (!d || !d.channels) return false;
           return Number(d.channels.asr_chat || 0) > 0;
         },
-        cvSceneActionBusy() {
-          return this.ttsSending || this.cvSceneSending;
-        },
         /** 正脸角度跟随：主脸 max(|yaw|,|pitch|) ≤ 正脸角度阈值。 */
         cvFrontalAngleMaySendServo() {
           if (!this.cvCanSendServo) return false;
@@ -2571,9 +2348,6 @@
         servoAbsSendY() {
           return this._servoLogicalAbsToServo(this.absLogicalX, this.absLogicalY).y;
         },
-        ttsCanSend() {
-          return !!this.selected && !!(this.ttsInputText || "").trim() && !this.ttsSending;
-        },
         manualServoCurrentLine() {
           if (!this.selected) return "当前位置：—（请选择设备）";
           const sv = this.pbAckServo;
@@ -2591,36 +2365,6 @@
           }
           const at = this.pbAckAt ? ` · ${this.pbAckAt}` : "";
           return `当前位置（pb_ack） ${parts.join(" ")}${at}`;
-        },
-        /** pb_ack 舵机 x/y 相对中位 90° 的水平/垂直角（°），与 X/Y_REVERSE 一致 */
-        robotHorizDeg() {
-          const sv = this.pbAckServo;
-          if (!sv || sv.x == null) return 0;
-          const x = Number(sv.x);
-          const y = Number(sv.y != null ? sv.y : ROBOT_SERVO_CENTER);
-          if (!Number.isFinite(x)) return 0;
-          return this._servoDisplayDegFromProtocol(x, y).yaw;
-        },
-        robotVertDeg() {
-          const sv = this.pbAckServo;
-          if (!sv || sv.y == null) return 0;
-          const x = Number(sv.x != null ? sv.x : ROBOT_SERVO_CENTER);
-          const y = Number(sv.y);
-          if (!Number.isFinite(y)) return 0;
-          return this._servoDisplayDegFromProtocol(x, y).pitch;
-        },
-        robotServoXLabel() {
-          const x = this.pbAckServo && this.pbAckServo.x != null
-            ? Number(this.pbAckServo.x) : ROBOT_SERVO_CENTER;
-          return Number.isFinite(x) ? String(Math.round(x)) : String(ROBOT_SERVO_CENTER);
-        },
-        robotServoYLabel() {
-          const y = this.pbAckServo && this.pbAckServo.y != null
-            ? Number(this.pbAckServo.y) : ROBOT_SERVO_CENTER;
-          return Number.isFinite(y) ? String(Math.round(y)) : String(ROBOT_SERVO_CENTER);
-        },
-        robotViewYawLabel() {
-          return this._fmtAngleDeg(this.robotViewYawDeg) || "0.0°";
         },
         exprSceneKeys() {
           return (this.pbSceneKeys || []).filter(
@@ -2666,19 +2410,6 @@
       },
       methods: {
         faceLabel(name) { return FACE_LABELS[name] || name; },
-        /** pb_ack 协议角 → 3D 显示角（°），已按 X/Y_REVERSE 转为逻辑方向 */
-        _servoDisplayDegFromProtocol(sx, sy) {
-          const px = Number(sx);
-          const py = Number(sy);
-          if (!Number.isFinite(px) || !Number.isFinite(py)) {
-            return { yaw: 0, pitch: 0 };
-          }
-          const p = this._servoServoAbsToLogical(px, py);
-          return {
-            yaw: p.x - ROBOT_SERVO_CENTER,
-            pitch: p.y - ROBOT_SERVO_CENTER,
-          };
-        },
         /** 跟随/注视：画面角 y + 可选仰装补偿 */
         _cvAutoPitchOffset(mode) {
           if (mode === "gaze") return CV_GAZE_CAMERA_PITCH_OFFSET;
@@ -2729,130 +2460,10 @@
           return "在线 · 等待连接";
         },
 
-        ttsLoadHistory() {
-          try {
-            const raw = localStorage.getItem(TTS_HISTORY_LS_KEY);
-            if (!raw) return;
-            const arr = JSON.parse(raw);
-            if (!Array.isArray(arr)) return;
-            this.ttsHistory = arr
-              .filter((r) => r && typeof r.text === "string")
-              .slice(0, TTS_HISTORY_MAX)
-              .map((r) => ({
-                id: String(r.id || (Date.now() + Math.random())),
-                text: r.text,
-                sentAt: r.sentAt || "—",
-                status: r.status === "ok" || r.status === "error" ? r.status : "ok",
-                error: r.error || "",
-              }));
-          } catch (e) { /* ignore */ }
-        },
-        ttsPersistHistory() {
-          try {
-            localStorage.setItem(
-              TTS_HISTORY_LS_KEY,
-              JSON.stringify(this.ttsHistory.slice(0, TTS_HISTORY_MAX)),
-            );
-          } catch (e) { /* ignore */ }
-        },
-        ttsPushHistoryEntry(text) {
-          const entry = {
-            id: `${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
-            text,
-            sentAt: new Date().toLocaleString(),
-            status: "sending",
-            error: "",
-          };
-          this.ttsHistory.unshift(entry);
-          if (this.ttsHistory.length > TTS_HISTORY_MAX) {
-            this.ttsHistory.length = TTS_HISTORY_MAX;
-          }
-          this.ttsPersistHistory();
-          return entry;
-        },
         _cvSetSceneActionStatus(msg, isErr = false) {
           this.cvSceneActionStatus = msg || "";
           this.cvSceneActionStatusErr = !!isErr;
         },
-        async ttsSendText(text, opts = {}) {
-          const clearInput = !!(opts && opts.clearInput);
-          const existingEntry = opts && opts.existingEntry;
-          const scene = opts && opts.scene ? String(opts.scene).trim() : "";
-          const t = String(text || "").trim();
-          if (!t || !this.selected || this.ttsSending) return false;
-          this.ttsSending = true;
-          this.ttsSendError = "";
-          const entry = existingEntry || this.ttsPushHistoryEntry(t);
-          if (existingEntry) {
-            entry.status = "sending";
-            entry.error = "";
-            this.ttsPersistHistory();
-          }
-          if (scene) {
-            this._cvSetSceneActionStatus(`TTS+场景「${scene}」下发中…`, false);
-          }
-          try {
-            const url = deskbotApiUrl(this.httpBase, "/api/device_tts");
-            url.searchParams.set("device_id", this.selected);
-            url.searchParams.set("text", t);
-            if (scene) url.searchParams.set("scene", scene);
-            const res = await deskbotFetch(url.toString(), { cache: "no-store" });
-            let body = {};
-            try { body = await res.json(); } catch (e) {}
-            if (!res.ok) {
-              throw new Error(body.error || ("HTTP " + res.status));
-            }
-            if (!body.ok) {
-              throw new Error(body.error || body.hint || "下发失败");
-            }
-            entry.status = "ok";
-            entry.error = "";
-            entry.req = body.req || "";
-            entry.sentAt = new Date().toLocaleString();
-            if (clearInput) this.ttsInputText = "";
-            this.ttsPersistHistory();
-            if (scene) {
-              this._cvSetSceneActionStatus(
-                `已提交 TTS+场景「${scene}」req=${body.req || "?"}`,
-                false,
-              );
-            }
-            return true;
-          } catch (e) {
-            const msg = e && e.message ? e.message : String(e);
-            entry.status = "error";
-            entry.error = msg;
-            entry.sentAt = new Date().toLocaleString();
-            this.ttsSendError = "TTS 下发失败：" + msg;
-            this.ttsPersistHistory();
-            if (scene) {
-              this._cvSetSceneActionStatus("TTS+场景下发失败：" + msg, true);
-            }
-            return false;
-          } finally {
-            this.ttsSending = false;
-          }
-        },
-        ttsSendNew() {
-          void this.ttsSendText(this.ttsInputText, { clearInput: true });
-        },
-        cvSceneSendTextOnly() {
-          void this.ttsSendText(this.ttsInputText, { clearInput: false });
-        },
-        async cvSendSceneAction(scene) {
-          const sc = this._cvResolvePbSceneKey(scene) || String(scene || "").trim();
-          if (!sc || !this.cvCanSendPbScene || this.cvSceneActionBusy) return false;
-          const text = (this.ttsInputText || "").trim();
-          if (text) {
-            return this.ttsSendText(text, { scene: sc, clearInput: false });
-          }
-          return this.cvSendPbScene(sc, { useSceneStatus: true });
-        },
-        ttsResend(row) {
-          if (!row || this.ttsSending) return;
-          void this.ttsSendText(row.text, { clearInput: false, existingEntry: row });
-        },
-
         _cvCoerceAutoReplyEnabled(v) {
           if (v === true || v === 1 || v === "1") return true;
           if (v === false || v === 0 || v === "0") return false;
@@ -5084,7 +4695,7 @@
           if (!chunks.length) return "—";
           const parts = chunks.map((c) => {
             const bits = [];
-            if (String(c.text || "").trim()) bits.push("TTS");
+            if (String(c.text || "").trim()) bits.push("字幕");
             if (c.expr && c.expr.scene) bits.push(c.expr.scene);
             if (c.servo) bits.push(c.servo.preset || "舵机");
             return bits.length ? bits.join("+") : "?";
@@ -5368,30 +4979,7 @@
           this._sceneExprTimelineState = null;
         },
         _scenePreviewSyncExprFromAnim(anim) {
-          const st = this._scenePreview3d;
-          if (!st || !st.faceCanvas) return;
-          this._exprDrawAnimOnCanvas(st.faceCanvas, anim);
-          if (st.faceTexture) st.faceTexture.needsUpdate = true;
-        },
-        _scenePreviewSyncServo() {
-          const st = this._scenePreview3d;
-          const THREE = window.__THREE__;
-          if (!st || !st.headPivot || !THREE) return;
-          const sim = this.sceneSimServo || {};
-          const x = Number(sim.x);
-          const y = Number(sim.y);
-          const deg = this._servoDisplayDegFromProtocol(
-            Number.isFinite(x) ? x : ROBOT_SERVO_CENTER,
-            Number.isFinite(y) ? y : ROBOT_SERVO_CENTER,
-          );
-          st.targetHeadYaw = THREE.MathUtils.degToRad(deg.yaw);
-          st.targetHeadPitch = THREE.MathUtils.degToRad(deg.pitch);
-        },
-        _scenePreviewSyncViewYaw() {
-          const st = this._scenePreview3d;
-          const THREE = window.__THREE__;
-          if (!st || !st.turntable || !THREE) return;
-          st.turntable.rotation.y = THREE.MathUtils.degToRad(Number(this.scenePreviewViewYawDeg) || 0);
+          this._exprDrawAnimOnCanvas(this.$refs.sceneFacePreview, anim);
         },
         _sceneExprTimelineTick() {
           const st = this._sceneExprTimelineState;
@@ -5488,7 +5076,6 @@
                 x: startX + (endX - startX) * t,
                 y: startY + (endY - startY) * t,
               };
-              this._scenePreviewSyncServo();
               if (t < 1) {
                 this._sceneServoAnimTimer = requestAnimationFrame(tick);
               } else {
@@ -5543,18 +5130,14 @@
           this.spExecStatus = "预览中…";
           this.spExecStatusErr = false;
           this.sceneSimServo = { x: 90, y: 90 };
-          this._scenePreviewSyncServo();
           this.scenePreviewTtsLabel = "";
           this.scenePreviewLabel = pb.title || pb.name || "";
 
-          if (this.activeTab === "scene") {
-            await this.$nextTick();
-            if (!this._scenePreview3d) await this.scenePreviewInit3d();
-          }
-
-          const canDevice = !!(this.selected && this.selectedHasAsrChat);
+          const deviceChunks = pb.chunks.filter(chunk => chunk && (chunk.expr || chunk.servo))
+            .map(chunk => ({ ...chunk, text: "" }));
+          const canDevice = this.selected && this.selectedHasAsrChat && deviceChunks.length > 0;
           if (canDevice) {
-            void this.spDispatchPlaybookDevice(pb);
+            void this.spDispatchPlaybookDevice({ ...pb, chunks: deviceChunks });
           }
 
           const scheduleAt = (delayMs, fn) => {
@@ -5613,371 +5196,6 @@
             for (const s of el[key] || []) this._exprDrawShape(ctx, s, colors[key] || "#888");
           }
         },
-        _robotMakeForwardArrow(THREE) {
-          const mat = new THREE.MeshStandardMaterial({
-            color: 0x30d158,
-            metalness: 0.05,
-            roughness: 0.45,
-          });
-          const g = new THREE.Group();
-          const shaft = new THREE.Mesh(new THREE.CylinderGeometry(0.025, 0.025, 0.55, 10), mat);
-          shaft.rotation.x = Math.PI / 2;
-          shaft.position.set(0, 0.015, 0.28);
-          g.add(shaft);
-          const tip = new THREE.Mesh(new THREE.ConeGeometry(0.09, 0.2, 10), mat);
-          tip.rotation.x = Math.PI / 2;
-          tip.position.set(0, 0.015, 0.62);
-          g.add(tip);
-          g.position.set(0, 0.005, 1.05);
-          return g;
-        },
-        async _ensureThreeLoaded() {
-          if (window.__THREE__) return window.__THREE__;
-          if (!this._threeLoadPromise) {
-            this._threeLoadPromise = import("three")
-              .then((mod) => {
-                window.__THREE__ = mod;
-                return mod;
-              })
-              .catch((e) => {
-                this._threeLoadPromise = null;
-                throw e;
-              });
-          }
-          return this._threeLoadPromise;
-        },
-        _robotSyncServoAngles() {
-          const st = this._robot3d;
-          const THREE = window.__THREE__;
-          if (!st || !st.headPivot || !THREE) return;
-          st.targetHeadYaw = THREE.MathUtils.degToRad(this.robotHorizDeg);
-          st.targetHeadPitch = THREE.MathUtils.degToRad(this.robotVertDeg);
-        },
-        _robotSyncViewYaw() {
-          const st = this._robot3d;
-          const THREE = window.__THREE__;
-          if (!st || !st.turntable || !THREE) return;
-          st.turntable.rotation.y = THREE.MathUtils.degToRad(Number(this.robotViewYawDeg) || 0);
-        },
-        _robotDispose3d() {
-          if (this._robotAnimId) {
-            cancelAnimationFrame(this._robotAnimId);
-            this._robotAnimId = null;
-          }
-          if (this._robotResizeObs) {
-            try { this._robotResizeObs.disconnect(); } catch (e) { /* ignore */ }
-            this._robotResizeObs = null;
-          }
-          const st = this._robot3d;
-          if (st && st.renderer) {
-            if (st.faceTexture) {
-              try { st.faceTexture.dispose(); } catch (e) { /* ignore */ }
-            }
-            st.renderer.dispose();
-            if (st.renderer.domElement && st.renderer.domElement.parentNode) {
-              st.renderer.domElement.parentNode.removeChild(st.renderer.domElement);
-            }
-          }
-          this._robot3d = null;
-        },
-        scenePreviewDispose3d() {
-          if (this._scenePreviewAnimId) {
-            cancelAnimationFrame(this._scenePreviewAnimId);
-            this._scenePreviewAnimId = null;
-          }
-          if (this._scenePreviewResizeObs) {
-            try { this._scenePreviewResizeObs.disconnect(); } catch (e) { /* ignore */ }
-            this._scenePreviewResizeObs = null;
-          }
-          const st = this._scenePreview3d;
-          if (st && st.renderer) {
-            if (st.faceTexture) {
-              try { st.faceTexture.dispose(); } catch (e) { /* ignore */ }
-            }
-            st.renderer.dispose();
-            if (st.renderer.domElement && st.renderer.domElement.parentNode) {
-              st.renderer.domElement.parentNode.removeChild(st.renderer.domElement);
-            }
-          }
-          this._scenePreview3d = null;
-        },
-        async scenePreviewInit3d() {
-          this.scenePreviewDispose3d();
-          this.scenePreview3dError = "";
-          const host = this.$refs.scenePreview3dHost;
-          if (!host) return;
-
-          let THREE;
-          try {
-            THREE = await this._ensureThreeLoaded();
-          } catch (e) {
-            this.scenePreview3dError = "Three.js 加载失败";
-            return;
-          }
-
-          let renderer;
-          try {
-            renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
-          } catch (e) {
-            this.scenePreview3dError = "WebGL 不可用";
-            return;
-          }
-
-          const w = Math.max(120, host.clientWidth || 320);
-          const h = Math.max(120, host.clientHeight || 260);
-
-          const scene = new THREE.Scene();
-          scene.background = new THREE.Color(0xeef2f7);
-
-          const camera = new THREE.PerspectiveCamera(38, w / h, 0.08, 50);
-          camera.position.set(0, 0.92, 2.65);
-          camera.lookAt(0, 0.78, 0);
-
-          renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-          renderer.setSize(w, h, false);
-          host.appendChild(renderer.domElement);
-
-          scene.add(new THREE.AmbientLight(0xffffff, 0.62));
-          const key = new THREE.DirectionalLight(0xffffff, 0.88);
-          key.position.set(1.5, 3.5, 2.5);
-          scene.add(key);
-          const rim = new THREE.DirectionalLight(0xcfe0ff, 0.35);
-          rim.position.set(-2, 1.2, -1.5);
-          scene.add(rim);
-          scene.add(new THREE.GridHelper(2.4, 8, 0xc7c7cc, 0xe5e5ea));
-          scene.add(this._robotMakeForwardArrow(THREE));
-
-          const turntable = new THREE.Group();
-          scene.add(turntable);
-
-          const bodyMat = new THREE.MeshStandardMaterial({ color: 0x8e8e93, roughness: 0.55, metalness: 0.12 });
-          const headMat = new THREE.MeshStandardMaterial({ color: 0xf5f5f7, roughness: 0.42, metalness: 0.06 });
-          const neckMat = new THREE.MeshStandardMaterial({ color: 0x0071e3, roughness: 0.38, metalness: 0.18 });
-
-          const base = new THREE.Mesh(
-            new THREE.CylinderGeometry(0.55, 0.62, 0.07, 24),
-            new THREE.MeshStandardMaterial({ color: 0xd1d1d6, roughness: 0.58 }),
-          );
-          base.position.y = -0.02;
-          turntable.add(base);
-
-          const body = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.62, 0.52), bodyMat);
-          body.position.y = 0.28;
-          turntable.add(body);
-
-          const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.12, 0.22, 16), neckMat);
-          neck.position.y = 0.66;
-          turntable.add(neck);
-
-          const headPivot = new THREE.Group();
-          headPivot.position.y = 0.8;
-          turntable.add(headPivot);
-
-          const head = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.5, 0.54), headMat);
-          head.position.y = 0.22;
-          headPivot.add(head);
-
-          const faceCanvas = document.createElement("canvas");
-          faceCanvas.width = FACE_LCD_W;
-          faceCanvas.height = FACE_LCD_H;
-          const faceTexture = new THREE.CanvasTexture(faceCanvas);
-          faceTexture.magFilter = THREE.NearestFilter;
-          faceTexture.minFilter = THREE.NearestFilter;
-          const faceScreen = new THREE.Mesh(
-            new THREE.PlaneGeometry(0.42, 0.42 * FACE_LCD_H / FACE_LCD_W),
-            new THREE.MeshBasicMaterial({ map: faceTexture, toneMapped: false }),
-          );
-          faceScreen.position.set(0, 0.22, 0.272);
-          headPivot.add(faceScreen);
-
-          this._exprDrawAnimOnCanvas(faceCanvas, EXPR_DEFAULT_ANIM);
-          faceTexture.needsUpdate = true;
-
-          this._scenePreview3d = markRaw({
-            scene: markRaw(scene),
-            camera: markRaw(camera),
-            renderer: markRaw(renderer),
-            turntable: markRaw(turntable),
-            headPivot: markRaw(headPivot),
-            faceCanvas,
-            faceTexture: markRaw(faceTexture),
-            faceScreen: markRaw(faceScreen),
-            currentHeadYaw: 0,
-            currentHeadPitch: 0,
-            targetHeadYaw: 0,
-            targetHeadPitch: 0,
-          });
-          this._scenePreviewSyncServo();
-          this._scenePreviewSyncViewYaw();
-
-          const resize = () => {
-            const st = this._scenePreview3d;
-            if (!st || !host) return;
-            const rw = Math.max(120, host.clientWidth || 320);
-            const rh = Math.max(120, host.clientHeight || 260);
-            st.camera.aspect = rw / rh;
-            st.camera.updateProjectionMatrix();
-            st.renderer.setSize(rw, rh, false);
-          };
-          if (typeof ResizeObserver !== "undefined") {
-            this._scenePreviewResizeObs = new ResizeObserver(() => resize());
-            this._scenePreviewResizeObs.observe(host);
-          }
-
-          const tick = () => {
-            const st = this._scenePreview3d;
-            if (!st) return;
-            this._scenePreviewSyncServo();
-            st.currentHeadYaw += (st.targetHeadYaw - st.currentHeadYaw) * 0.2;
-            st.currentHeadPitch += (st.targetHeadPitch - st.currentHeadPitch) * 0.2;
-            st.headPivot.rotation.order = "YXZ";
-            st.headPivot.rotation.y = st.currentHeadYaw;
-            st.headPivot.rotation.x = st.currentHeadPitch;
-            st.renderer.render(st.scene, st.camera);
-            this._scenePreviewAnimId = requestAnimationFrame(tick);
-          };
-          tick();
-        },
-        async robotInit3d() {
-          this._robotDispose3d();
-          this.robot3dError = "";
-          const host = this.$refs.robot3dHost;
-          if (!host) return;
-
-          let THREE;
-          try {
-            THREE = await this._ensureThreeLoaded();
-          } catch (e) {
-            this.robot3dError = "Three.js 加载失败";
-            return;
-          }
-
-          let renderer;
-          try {
-            renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false });
-          } catch (e) {
-            this.robot3dError = "WebGL 不可用";
-            return;
-          }
-
-          const w = Math.max(80, host.clientWidth || ROBOT_HOST_W);
-          const h = Math.max(80, host.clientHeight || ROBOT_HOST_H);
-
-          const scene = new THREE.Scene();
-          scene.background = new THREE.Color(0xeef2f7);
-
-          const camera = new THREE.PerspectiveCamera(38, w / h, 0.08, 50);
-          camera.position.set(0, 0.92, 2.65);
-          camera.lookAt(0, 0.78, 0);
-
-          renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-          renderer.setSize(w, h, false);
-          host.appendChild(renderer.domElement);
-
-          scene.add(new THREE.AmbientLight(0xffffff, 0.62));
-          const key = new THREE.DirectionalLight(0xffffff, 0.88);
-          key.position.set(1.5, 3.5, 2.5);
-          scene.add(key);
-          const rim = new THREE.DirectionalLight(0xcfe0ff, 0.35);
-          rim.position.set(-2, 1.2, -1.5);
-          scene.add(rim);
-
-          scene.add(new THREE.GridHelper(2.4, 8, 0xc7c7cc, 0xe5e5ea));
-
-          const forwardArrow = this._robotMakeForwardArrow(THREE);
-          scene.add(forwardArrow);
-
-          const turntable = new THREE.Group();
-          scene.add(turntable);
-
-          const bodyMat = new THREE.MeshStandardMaterial({ color: 0x8e8e93, roughness: 0.55, metalness: 0.12 });
-          const headMat = new THREE.MeshStandardMaterial({ color: 0xf5f5f7, roughness: 0.42, metalness: 0.06 });
-          const neckMat = new THREE.MeshStandardMaterial({ color: 0x0071e3, roughness: 0.38, metalness: 0.18 });
-
-          const base = new THREE.Mesh(
-            new THREE.CylinderGeometry(0.55, 0.62, 0.07, 24),
-            new THREE.MeshStandardMaterial({ color: 0xd1d1d6, roughness: 0.58 }),
-          );
-          base.position.y = -0.02;
-          turntable.add(base);
-
-          const body = new THREE.Mesh(new THREE.BoxGeometry(0.82, 0.62, 0.52), bodyMat);
-          body.position.y = 0.28;
-          turntable.add(body);
-
-          const neck = new THREE.Mesh(new THREE.CylinderGeometry(0.09, 0.12, 0.22, 16), neckMat);
-          neck.position.y = 0.66;
-          turntable.add(neck);
-
-          const headPivot = new THREE.Group();
-          headPivot.position.y = 0.8;
-          turntable.add(headPivot);
-
-          const head = new THREE.Mesh(new THREE.BoxGeometry(0.62, 0.5, 0.54), headMat);
-          head.position.y = 0.22;
-          headPivot.add(head);
-
-          const faceCanvas = document.createElement("canvas");
-          faceCanvas.width = FACE_LCD_W;
-          faceCanvas.height = FACE_LCD_H;
-          const faceTexture = new THREE.CanvasTexture(faceCanvas);
-          faceTexture.magFilter = THREE.NearestFilter;
-          faceTexture.minFilter = THREE.NearestFilter;
-          const faceScreen = new THREE.Mesh(
-            new THREE.PlaneGeometry(0.42, 0.42 * FACE_LCD_H / FACE_LCD_W),
-            new THREE.MeshBasicMaterial({ map: faceTexture, toneMapped: false }),
-          );
-          faceScreen.position.set(0, 0.22, 0.272);
-          headPivot.add(faceScreen);
-
-          this._exprDrawAnimOnCanvas(faceCanvas, EXPR_DEFAULT_ANIM);
-          faceTexture.needsUpdate = true;
-
-          this._robot3d = markRaw({
-            scene: markRaw(scene),
-            camera: markRaw(camera),
-            renderer: markRaw(renderer),
-            turntable: markRaw(turntable),
-            headPivot: markRaw(headPivot),
-            faceCanvas,
-            faceTexture: markRaw(faceTexture),
-            faceScreen: markRaw(faceScreen),
-            currentHeadYaw: 0,
-            currentHeadPitch: 0,
-            targetHeadYaw: 0,
-            targetHeadPitch: 0,
-          });
-          this._robotSyncServoAngles();
-          this._robotSyncViewYaw();
-
-          const resize = () => {
-            const st = this._robot3d;
-            if (!st || !host) return;
-            const rw = Math.max(80, host.clientWidth || ROBOT_HOST_W);
-            const rh = Math.max(80, host.clientHeight || ROBOT_HOST_H);
-            st.camera.aspect = rw / rh;
-            st.camera.updateProjectionMatrix();
-            st.renderer.setSize(rw, rh, false);
-          };
-          if (typeof ResizeObserver !== "undefined") {
-            this._robotResizeObs = new ResizeObserver(() => resize());
-            this._robotResizeObs.observe(host);
-          }
-
-          const tick = () => {
-            const st = this._robot3d;
-            if (!st) return;
-            st.currentHeadYaw += (st.targetHeadYaw - st.currentHeadYaw) * 0.2;
-            st.currentHeadPitch += (st.targetHeadPitch - st.currentHeadPitch) * 0.2;
-            st.headPivot.rotation.order = "YXZ";
-            st.headPivot.rotation.y = st.currentHeadYaw;
-            st.headPivot.rotation.x = st.currentHeadPitch;
-            st.renderer.render(st.scene, st.camera);
-            this._robotAnimId = requestAnimationFrame(tick);
-          };
-          tick();
-        },
-
         reconnect() {
           this.dpClear();
           this.asrClear();
@@ -6002,19 +5220,13 @@
         pbAckServo: {
           deep: true,
           handler() {
-            this._robotSyncServoAngles();
             if (!this.absPadDragging) this._syncAbsFromPbAck();
           },
         },
-        servoCfgXReverse() { this._robotSyncServoAngles(); this._scenePreviewSyncServo(); },
-        servoCfgYReverse() { this._robotSyncServoAngles(); this._scenePreviewSyncServo(); },
-        robotViewYawDeg() { this._robotSyncViewYaw(); },
-
-        scenePreviewViewYawDeg() { this._scenePreviewSyncViewYaw(); },
         activeTab(tab) {
           if (tab === "scene") {
             void this.exprScenesLoadForPreview();
-            this.$nextTick(() => { void this.scenePreviewInit3d(); });
+            this.$nextTick(() => this._scenePreviewSyncExprFromAnim(EXPR_DEFAULT_ANIM));
           }
         },
       },
@@ -6055,7 +5267,6 @@
         if (this.debugEnabled && this.selected) {
           this.$nextTick(() => this.reconnect());
         }
-        this.ttsLoadHistory();
         this.cvLoadCfg();
         await this.cvLoadCfgFromFile();
         this.servoLoadPresets();
@@ -6069,12 +5280,10 @@
         void this.cvFetchServoAutoMode();
         void this.exprScenesLoadForPreview();
         await this.spLoadFromFile();
-        try {
-          await this._ensureThreeLoaded();
-          this.$nextTick(() => { void this.robotInit3d(); });
-        } catch (e) {
-          this.robot3dError = "Three.js 加载失败";
-        }
+        const face = this.$refs.sceneFacePreview;
+        face.width = FACE_LCD_W;
+        face.height = FACE_LCD_H;
+        this._scenePreviewSyncExprFromAnim(EXPR_DEFAULT_ANIM);
       },
       unmounted() {
         if (this._onGlobalDeviceChange) {
@@ -6089,8 +5298,6 @@
         if (this._cvServoStatusTimer) clearTimeout(this._cvServoStatusTimer);
         if (this._manualServoStatusTimer) clearTimeout(this._manualServoStatusTimer);
         this._spStopPlayback();
-        this.scenePreviewDispose3d();
-        this._robotDispose3d();
         if (this.cvImgUrl) { try { URL.revokeObjectURL(this.cvImgUrl); } catch (e) {} }
       },
     }).mount("#app");

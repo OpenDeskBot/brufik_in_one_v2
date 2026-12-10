@@ -16,7 +16,6 @@ from deskbot_server.client.llm.runtime import (
     _content_from_response,
     _delta_content_from_sse_event,
     _tool_calls_from_response,
-    _usage_from_response,
     _uses_ark_responses_api,
     _validate_api_key,
     build_chat_model,
@@ -40,7 +39,6 @@ async def stream_tool_completion(
     )
     parts: list[str] = []
     calls: dict[Any, dict[str, str]] = {}
-    usage = None
     final_response = None
     finished = False
     ark = _uses_ark_responses_api(cfg.protocol)
@@ -63,6 +61,8 @@ async def stream_tool_completion(
         # Preserve compatibility without retrying an already accepted request.
         if "application/json" in response.headers.get("content-type", ""):
             data = json.loads(await response.aread())
+            if isinstance(data, dict):
+                data.pop("usage", None)
             content = _content_from_response(data, protocol=cfg.protocol)
             return (
                 content,
@@ -71,7 +71,6 @@ async def stream_tool_completion(
                     "model": build_chat_model(cfg.protocol, cfg.model),
                     "source": cfg.source,
                     "display_name": cfg.display_name,
-                    "usage": _usage_from_response(data, protocol=cfg.protocol),
                     "raw_response": data,
                     "streamed": False,
                 },
@@ -105,7 +104,7 @@ async def stream_tool_completion(
                 kind = event.get("type")
                 if kind == "response.completed":
                     final_response = event.get("response") or {}
-                    usage = _usage_from_response(final_response, protocol=cfg.protocol)
+                    final_response.pop("usage", None)
                     finished = True
                 elif (
                     kind in {"response.output_item.added", "response.function_call_arguments.delta"}
@@ -131,8 +130,6 @@ async def stream_tool_completion(
                     if reason not in {"stop", "tool_calls"}:
                         raise RuntimeError(f"LLM 流式回复未完整生成: {reason}")
                     finished = True
-            if event.get("usage"):
-                usage = event["usage"]
     if not finished:
         raise RuntimeError("LLM 流式连接提前结束，未收到完成事件")
     content = "".join(parts)
@@ -160,7 +157,6 @@ async def stream_tool_completion(
                     }
                 }
             ],
-            "usage": usage,
         }
     return (
         content.strip(),
@@ -169,7 +165,6 @@ async def stream_tool_completion(
             "model": build_chat_model(cfg.protocol, cfg.model),
             "source": cfg.source,
             "display_name": cfg.display_name,
-            "usage": usage,
             "raw_response": raw_response,
             "streamed": True,
         },

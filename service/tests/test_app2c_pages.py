@@ -20,10 +20,10 @@ def temp_db(monkeypatch):
         yield db_path
 
 
-PAGES = ["/home", "/lab", "/my/memories", "/my/reminders", "/my/people", "/my/devices", "/advanced", "/robot-settings"]
+PAGES = ["/home", "/my/memories", "/my/reminders", "/my/people", "/my/devices", "/advanced", "/robot-settings"]
 
 # 开发者选项菜单下的页面：仅开发者身份可访问（导航隐藏不是门禁）
-DEV_PAGES = ["/expr", "/quest", "/model-settings"]
+DEV_PAGES = ["/expr", "/quest", "/model-settings", "/agent-roles/connections"]
 
 
 @pytest.mark.parametrize("path", PAGES)
@@ -94,16 +94,19 @@ def test_model_configuration_moves_connection_fields_out_of_robot_settings(temp_
     client.post("/login", data={"email": "model-dev@example.com", "password": "password1234"})
     consumer = client.get("/robot-settings").get_data(as_text=True)
     developer = client.get("/model-settings").get_data(as_text=True)
-    assert 'aria-label="模型选择"' in consumer
+    assert 'id="agent-settings"' in consumer
+    for field in ('id="agent-provider"', 'id="provider-key"', 'id="robot-agent"'):
+        assert field in consumer
     assert 'id="realtime-prompt"' in consumer
     for legacy in ('value="local"', 'id="llm-model"', 'id="tts-voice"', 'id="selected-asr"'):
         assert legacy not in consumer
         assert legacy not in developer
+    connections = client.get("/agent-roles/connections").get_data(as_text=True)
     for field in ('id="flecket-agent"', 'id="flecket-url"', 'id="realtime-key"'):
         assert field not in consumer
-        assert field in developer
+        assert field in connections
     assert 'href="/model-settings"' in developer
-    assert '<h1>模型配置</h1>' in developer
+    assert '<h1>对话角色</h1>' in developer
 
 
 def test_2c_advanced_json_apis(temp_db):
@@ -211,67 +214,7 @@ def test_2c_advanced_is_account_page_without_debug(temp_db):
     assert "/api/debug/reset-account" not in html
 
 
-def test_2c_lab_surfaces_only_realtime_convo(temp_db):
-    """实验台只保留「实时对话」：其余设备控制（舵机/摄像头/场景/PB/流水日志）已移入「家」。"""
-    from tests._auth_compat import create_user
-    from deskbot_server.web.app import create_app
-
-    create_user("lab2c@example.com", "password1234")
-    app = create_app()
-    client = app.test_client()
-    client.post("/login", data={"email": "lab2c@example.com", "password": "password1234"})
-
-    resp = client.get("/lab")
-
-    assert resp.status_code == 200
-    html = resp.get_data(as_text=True)
-    assert "设备实验台" in html
-    # 实时对话数据源与渲染
-    assert "实时对话" in html
-    assert "devicePipelineWsBase" in html
-    assert "/api/pipeline_recent" in html
-    assert "/api/pipeline_audio" in html
-    assert "convoTurns" in html
-    # 已移入「家」的功能在实验台不再出现（含其接口与标签页）
-    assert "舵机控制" not in html
-    assert "场景编排" not in html
-    assert "PB 表情" not in html
-    assert "ASR / 流水日志" not in html
-    assert "/api/servo_config" not in html
-    assert "/api/device_servo" not in html
-    assert "/api/device_pb_scenes" not in html
-    assert "/api/scene_playbooks" not in html
-    assert "/api/camera_servo_auto_mode" not in html
-    assert "/api/asr_auto_reply" not in html
-    # 3D 舵机模拟（Three.js importmap）不再属于实验台
-    assert "cdn.jsdelivr.net/npm/three" not in html
-    assert "cameraViewWsBase" not in html
-
-
-def test_2c_lab_allows_browsing_before_device_selection(temp_db):
-    from tests._auth_compat import create_user
-    from deskbot_server.web.app import create_app
-
-    create_user("lab-browse2c@example.com", "password1234")
-    app = create_app()
-    client = app.test_client()
-    client.post("/login", data={"email": "lab-browse2c@example.com", "password": "password1234"})
-
-    resp = client.get("/lab")
-
-    assert resp.status_code == 200
-    html = resp.get_data(as_text=True)
-    # 页面结构与设备选择照常，连接/加载动作均先校验设备
-    assert "async loadDevices()" in html
-    assert "switchDevice" in html
-    assert "requireDevice(options)" in html
-    assert "请先选择设备" in html
-    assert "ensurePipelineWs" in html
-    assert "loadConvoRecent" in html
-    assert "暂无对话" in html
-
-
-def test_2c_nav_links_to_lab_page(temp_db):
+def test_2c_lab_removed(temp_db):
     from tests._auth_compat import create_user
     from deskbot_server.web.app import create_app
 
@@ -284,8 +227,9 @@ def test_2c_nav_links_to_lab_page(temp_db):
 
     assert resp.status_code == 200
     html = resp.get_data(as_text=True)
-    assert "实验台" in html
-    assert 'href="/lab"' in html
+    assert 'href="/lab"' not in html
+    for path in ("/lab", "/api/pages/lab", "/api/pipeline_audio"):
+        assert client.get(path).status_code == 404
 
 
 def test_2c_expr_basic_face_uses_controls_without_second_canvas(temp_db):
@@ -344,16 +288,17 @@ def test_2c_home_bottom_is_five_quick_entries_without_face_editor(temp_db):
 
     assert resp.status_code == 200
     html = resp.get_data(as_text=True)
-    # 首页底部一行 5 块快捷入口：烧录固件 / 记忆 / 认识的人 / 提醒 / 机器人配置
+    # 首页底部一行 5 块快捷入口：我的设备 / 记忆 / 认识的人 / 提醒 / 机器人设置
     assert "捏表情" not in html
     assert 'class="home-quicknav"' in html
-    assert 'href="/flash"' in html
+    assert 'href="/my/devices"' in html
+    assert 'href="/flash"' not in html
     assert 'href="/my/memories"' in html
     assert 'href="/my/people"' in html
     assert 'href="/my/reminders"' in html
     assert 'href="/robot-settings"' in html
-    assert "烧录固件" in html
-    assert "机器人配置" in html
+    assert "我的设备" in html
+    assert "机器人设置" in html
     # 摄像头仅在左侧 LIVE 面板内联展示，不再深链实验台标签页
     assert 'class="browse-shortcut camera-browse"' not in html
     assert "摄像头浏览" not in html
@@ -376,7 +321,7 @@ def test_2c_home_embeds_live_camera_view_under_stage(temp_db):
     assert 'class="stage home-console"' in html
     assert 'class="home-media"' in html
     assert 'class="media-tile"' in html
-    assert "CAMERA · LIVE" in html
+    assert '@click="toggleTvPower"' in html
     assert 'class="media-stage"' in html
     assert "摄像头画面" in html
     assert "cameraViewWsBase" in html
@@ -384,7 +329,7 @@ def test_2c_home_embeds_live_camera_view_under_stage(temp_db):
     assert "closeHomeCamera()" in html
 
 
-def test_2c_home_integrates_robot_motion_preview(temp_db):
+def test_2c_home_shows_face_and_camera_without_3d(temp_db):
     from tests._auth_compat import create_user
     from deskbot_server.web.app import create_app
 
@@ -397,25 +342,11 @@ def test_2c_home_integrates_robot_motion_preview(temp_db):
 
     assert resp.status_code == 200
     html = resp.get_data(as_text=True)
-    assert '"three": "https://cdn.jsdelivr.net/npm/three@0.170.0/build/three.module.js"' in html
-    assert "window.__HOME_FACE__" in html
-    assert "3D 小歪" in html
-    assert 'class="home-robot-host"' in html
-    assert 'ref="homeRobot3dHost"' in html
-    assert "homeRobotInit3d" in html
-    assert "animateHomeRobotServo" in html
-    # 3D 预览在首页内完成，不再深链实验台舵机标签页
-    assert "/lab?tab=" not in html
-    # 3D 模型屏幕上的表情与「表情 · 当前」卡片同源，保持一致
-    assert "updateHomeRobotFace" in html
-
-    css = (
-        Path(__file__).resolve().parents[1] / "src" / "deskbot_server" / "public" / "shared" / "theme_2c.css"
-    ).read_text(encoding="utf-8")
-    assert ".home-media" in css
-    assert ".home-robot-host" in css
-    assert ".home-deck-actions" in css
-    assert ".media-stage" in css
+    assert html.count('class="media-tile"') == 2
+    assert 'aria-label="表情预览"' in html
+    assert 'v-html="homeFaceSvg"' in html
+    assert "three.module.js" not in html
+    assert "homeRobotInit3d" not in html
 
 
 def test_2c_home_has_quick_send_panels_and_no_old_bottom_sections(temp_db):
@@ -436,87 +367,18 @@ def test_2c_home_has_quick_send_panels_and_no_old_bottom_sections(temp_db):
     assert 'class="home-recent"' not in html
     assert "setupIncomplete" not in html
     assert "recentMemories" not in html
-    # 快捷下发三面板：舵机控制（仅预置动作）/ PB 表情（仅预置表情）/ TTS 下发（指定文字）
+    assert html.count('class="home-quick-panel"') == 2
     assert 'class="home-quick"' in html
-    assert "舵机控制" in html
+    assert "做个动作" in html
     assert "仅下发预置动作" in html
-    assert "PB 表情" in html
+    assert "换个表情" in html
     assert "仅下发预置表情" in html
-    assert "TTS 下发" in html
-    assert "下发指定文字" in html
+    assert "TTS 下发" not in html
+    assert "/api/device_tts" not in html
     assert "loadQuickControls" in html
     assert "runQuickServoPreset" in html
     assert "sendQuickPbScene" in html
-    assert "sendQuickTts" in html
-
-
-def test_2c_lab_ignores_legacy_tab_query(temp_db):
-    """实验台已无标签页（仅实时对话），?tab= 历史深链参数被忽略、页面照常 200。"""
-    from tests._auth_compat import create_user
-    from deskbot_server.web.app import create_app
-
-    create_user("lab-query2c@example.com", "password1234")
-    app = create_app()
-    client = app.test_client()
-    client.post("/login", data={"email": "lab-query2c@example.com", "password": "password1234"})
-
-    resp = client.get("/lab?tab=camera")
-
-    assert resp.status_code == 200
-    html = resp.get_data(as_text=True)
-    assert "initialLabTab()" not in html
-    assert "实时对话" in html
-
-
-def test_2c_lab_convo_realtime_markers(temp_db):
-    """实时对话：复用流水日志（/api/pipeline_recent + WS），不落库（无 device_turns / 记录开关）。"""
-    from tests._auth_compat import create_user
-    from deskbot_server.web.app import create_app
-
-    create_user("lab-convo2c@example.com", "password1234")
-    app = create_app()
-    client = app.test_client()
-    client.post("/login", data={"email": "lab-convo2c@example.com", "password": "password1234"})
-
-    html = client.get("/lab").get_data(as_text=True)
-
-    # 实时数据源：pipeline_recent 初始加载 + WS 订阅
-    assert "实时对话" in html
-    assert "loadConvoRecent" in html
-    assert "/api/pipeline_recent" in html
-    assert "ensurePipelineWs" in html
-    assert "applyStage" in html
-    assert "applyPipeEvent" in html
-    assert "onPipelineSnapshot" in html
-    assert "convoTurns" in html
-    assert "进行中…" in html
-    # 落库链路已移除：无 device_turns 接口、无调试记录开关
-    assert "/api/device_turns" not in html
-    assert "record_history" not in html
-    assert "toggleRecordHistory" not in html
-    # 耗时/模型展示：ASR / LLM（逐次调用）/ TTS / 总耗时 + 音频回放
-    assert "🎤 ASR" in html
-    assert "🤖 LLM #" in html
-    assert "🔊 TTS" in html
-    assert "总耗时" in html
-    assert "/api/pipeline_audio" in html
-    assert "mediaSrc" in html
-    assert "onAudioFail" in html
-    assert "llmCalls" in html or "llm_calls" in html
-    # 用户气泡输入侧调试：system prompt（折叠）+ 人脸画面/图像识别（直接展示）
-    assert "system_prompt" in html
-    assert "face_sight" in html
-    assert "face_img" in html
-    assert "🧑 视觉" in html
-    assert "System Prompt" in html
-    assert "imgFail" in html
-    # 新对话自动滚动到底部（上翻查看历史时暂停跟随）
-    assert "convoFollowBottom" in html
-    assert "scrollHistToBottom" in html
-    assert "onHistScroll" in html
-    # 对话窗口高度延伸到窗口底部（随视口自适应）
-    assert "resizeConvo" in html
-    assert "onWinResize" in html
+    assert "sendQuickTts" not in html
 
 
 def test_2c_scene_playbook_export_plan_requires_developer(temp_db):
@@ -725,7 +587,7 @@ def test_2c_expr_keeps_svg_library_features_global_above_left_preview(temp_db):
     assert resp.status_code == 200
     html = resp.get_data(as_text=True)
     assert "SVG 库" in html
-    assert "保存表情 / SVG" in html
+    assert "收藏到本机素材库" in html
     assert 'class="expr-left-column"' in html
     assert 'class="expr-global-svg-library"' in html
     global_library = html.index('class="expr-global-svg-library"')
@@ -996,7 +858,6 @@ def test_2c_advanced_keeps_account_forms_visible(temp_db):
     assert "收起配置" not in html
     assert "/api/tts/phoneme_tts" not in html
     assert "/api/paddlespeech/phoneme_tts" not in html
-    # 用量看板导航项不得回归（「用量」二字本身会出现在设备清除数据的确认清单里，故按标签精确匹配）
     assert "用量看板" not in html
     assert "生成新 Key" not in html
 
@@ -1239,7 +1100,7 @@ def test_old_app_pages_removed_but_apis_kept(temp_db):
 
 
 def test_2c_device_manage_has_clear_data_button_and_confirm_modal(temp_db):
-    """顶栏设备管理弹窗：「删除」右侧有「清除数据」，二次确认弹窗逐条列出删除项。"""
+    """设备页提供独立的清除确认，并把初始焦点放在取消按钮。"""
     from tests._auth_compat import create_user
     from deskbot_server.web.app import create_app
 
@@ -1248,19 +1109,12 @@ def test_2c_device_manage_has_clear_data_button_and_confirm_modal(temp_db):
     client = app.test_client()
     client.post("/login", data={"email": "wipe-ui@example.com", "password": "password1234"})
 
-    html = client.get("/home").text
-
-    # 按钮在「删除」右侧，且走独立的 data-wipe 钩子（同一 <td> 内，先删后清）
-    assert ">清除数据</button>" in html
-    assert 'data-wipe="\'+esc(d.device_id)+\'"' in html
-    del_at = html.index("data-del")
-    wipe_at = html.index("data-wipe")
-    assert del_at < wipe_at, "「清除数据」必须渲染在「删除」右侧"
-
-    # 二次确认弹窗与危险按钮
-    for marker in ("tbWipeModal", "tbWipeId", "tbWipeMsg", "tbWipeCancel", "tbWipeOk", ">确认清除</button>"):
-        assert marker in html, marker
-
+    html = client.get("/my/devices").text
+    assert '@click="openWipe(d)"' in html
+    assert 'ref="wipeDialog"' in html
+    assert 'this.$refs.wipeCancel.focus()' in html
+    assert '>确认清除</button>' in html
+    assert '@click="clearDeviceData"' in html
     # 删除项清单
     for item in (
         "长期记忆与对话记录",
@@ -1269,9 +1123,8 @@ def test_2c_device_manage_has_clear_data_button_and_confirm_modal(temp_db):
         "剧本任务进度",
         "米家绑定与授权",
         "设备配置文件（舵机/场景等）",
-        "用量统计",
     ):
         assert item in html, item
 
     # 危险操作不绑 Enter 提交，避免误触回车毁数据
-    assert "wipeModal.addEventListener('keydown'" not in html
+    assert '@keyup.enter="clearDeviceData"' not in html

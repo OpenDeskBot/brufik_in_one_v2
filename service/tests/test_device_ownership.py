@@ -1,5 +1,4 @@
 """设备归属：隔离、换绑、数据库约束及旧库迁移。"""
-from datetime import date
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -10,7 +9,7 @@ from sqlalchemy.exc import IntegrityError
 from deskbot_server.dao import device_mapper
 from deskbot_server.db.device_ownership import DEVICE_DATA_TABLES, migrate_device_ownership
 from deskbot_server.db.engine import init_engine, reset_engine
-from deskbot_server.db.models import Base, Device, DeviceUsage, QuestInstance, ScheduledTask, User
+from deskbot_server.db.models import Base, Device, QuestInstance, ScheduledTask, User
 from deskbot_server.service import face_profile_service as face
 from deskbot_server.service import memory_service as memory
 from deskbot_server.service import scheduled_task_service as reminder
@@ -33,7 +32,6 @@ def _seed(device_id):
     sessions.append_turn(device_id, session["session_id"], "你好", "你好呀")
     task = reminder.create_scheduled_task(device_id, "喝水", delay_minutes=10, session_id=session["session_id"])
     with init_engine().begin() as conn:
-        conn.execute(DeviceUsage.__table__.insert().values(device_id=device_id, date=date(2026, 11, 18)))
         conn.execute(QuestInstance.__table__.insert().values(device_id=device_id, playbook="demo", task_id="t1"))
     ddir = safe_device_data_dir(device_id)
     ddir.mkdir(parents=True, exist_ok=True)
@@ -116,7 +114,7 @@ def test_database_rejects_unregistered_device(table):
         "device_profile_voice": dict(name="小明", descriptor="[]"),
         "device_session": dict(title="对话"),
         "scheduled_tasks": dict(description="提醒", next_run_at=reminder.cst_now()),
-        "device_usage": dict(date=date(2026, 11, 18)), "quest_instance": dict(playbook="demo", task_id="t1"),
+        "quest_instance": dict(playbook="demo", task_id="t1"),
     }[table]
     for device_id in ("", "missing"):
         with pytest.raises(IntegrityError), init_engine().begin() as conn:
@@ -335,3 +333,34 @@ def test_legacy_json_import_registers_device_without_claiming_a_user(tmp_path, m
     assert [profile["name"] for profile in face.list_face_profiles_summary(device_id=DID)] == ["小明"]
     with init_engine().connect() as conn:
         assert not conn.exec_driver_sql("PRAGMA foreign_key_check").all()
+
+
+def test_database_upgrade_removes_only_retired_usage_tables(tmp_path, monkeypatch):
+    from sqlalchemy import inspect
+    from deskbot_server.db import init_database
+    from deskbot_server.utils import paths
+
+    monkeypatch.setattr(paths, "DATA_DIR", tmp_path)
+    engine = init_engine()
+    _accounts()
+    _seed(DID)
+    tables = set(inspect(engine).get_table_names())
+    retired = {"device_token_entry", "device_usage", "usage_daily_device", "usage_daily", "settings_test_daily"}
+    assert tables.isdisjoint(retired)
+    with engine.begin() as conn:
+        conn.exec_driver_sql("CREATE TABLE api_keys (id INTEGER PRIMARY KEY, key_hash TEXT, is_free BOOLEAN, daily_quota_bytes INTEGER)")
+        conn.exec_driver_sql("INSERT INTO api_keys VALUES (1, 'test-hash', 1, 500)")
+        for table in retired:
+            conn.exec_driver_sql(f"CREATE TABLE {table} (device_id TEXT, amount INTEGER)")
+            conn.exec_driver_sql(f"INSERT INTO {table} VALUES (?, 5)", (DID,))
+        conn.exec_driver_sql("UPDATE devices SET conversation_param=? WHERE device_id=?", ('{"camera":true}', DID))
+        owner = conn.exec_driver_sql("SELECT owner_user_id FROM devices WHERE device_id=?", (DID,)).scalar_one()
+    for _ in range(2):
+        init_database()
+        assert set(inspect(engine).get_table_names()) == tables | {"api_keys"}
+        with engine.connect() as conn:
+            assert conn.exec_driver_sql("SELECT * FROM api_keys").one() == (1, "test-hash")
+            assert conn.exec_driver_sql("SELECT owner_user_id, conversation_param FROM devices WHERE device_id=?",
+                                        (DID,)).one() == (owner, '{"camera":true}')
+            assert conn.exec_driver_sql("SELECT COUNT(*) FROM device_session WHERE device_id=?", (DID,)).scalar() > 0
+            assert not conn.exec_driver_sql("PRAGMA foreign_key_check").all()

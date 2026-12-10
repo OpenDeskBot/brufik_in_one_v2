@@ -23,7 +23,7 @@
 <div id="app">
   <div class="pagehd">
     <div>
-      <div class="eyebrow">MIJIA · SMART HOME</div>
+
       <h1>米家</h1>
       <p>绑定小米账号后，可用语音控制家里的灯、空调与场景。</p>
     </div>
@@ -37,11 +37,11 @@
     <!-- 未绑定 -->
     <div v-if="!status.bound">
       <div class="note">
-        <span class="memtag">BIND</span>
+
         <p>三步完成授权，大约一分钟。</p>
         <div class="miot-steps">
           <div class="miot-step"><span class="n">1</span><p>点击「开始绑定」，在新标签页用小米账号登录并同意授权。</p></div>
-          <div class="miot-step"><span class="n">2</span><p>授权成功后会进入<strong>「小米账号授权完成」</strong>页面（不是打不开的 127.0.0.1）。点击页面上的<strong>「复制授权码」</strong>。</p></div>
+          <div class="miot-step"><span class="n">2</span><p>授权成功后会进入<strong>「小米账号授权完成」</strong>页面。点击页面上的<strong>「复制授权码」</strong>。</p></div>
           <div class="miot-step"><span class="n">3</span><p>回到本页粘贴授权码（或完整 URL），点「完成绑定」。系统会自动拉取家庭与设备。</p></div>
         </div>
         <div class="btngroup" style="margin-bottom:14px">
@@ -61,29 +61,11 @@
     <!-- 已绑定 -->
     <div v-else>
       <div class="note">
-        <span class="memtag">ACCOUNT</span>
+
         <p>已绑定[[ status.nickname ? ' · ' + status.nickname : '' ]]</p>
-        <div class="miot-meta">
-          <div class="note" style="box-shadow:none">
-            <span class="memtag">LAST REFRESH</span>
-            <b>[[ status.last_refreshed_at_fmt || '—' ]]</b>
-            <small>上次续期时间</small>
-          </div>
-          <div class="note" style="box-shadow:none">
-            <span class="memtag">VALID UNTIL</span>
-            <b>[[ status.expires_ts_fmt || '—' ]]</b>
-            <small>有效至 · 剩余 [[ status.expires_in_human || '—' ]]</small>
-          </div>
-          <div class="note" style="box-shadow:none">
-            <span class="memtag">NEXT REFRESH</span>
-            <b>[[ status.next_refresh_at_fmt || '—' ]]</b>
-            <small>下次自动续期约此时</small>
-          </div>
-        </div>
+        <p class="miot-warn" v-if="status.expires_in_sec != null && status.expires_in_sec <= 0">授权已到期，请续期或重新绑定。</p>
         <div class="btngroup">
           <button class="btn primary" @click="doSync" :disabled="busy">刷新设备列表</button>
-          <button class="btn ghost" @click="doRefreshToken" :disabled="busy">立即续期</button>
-          <button class="btn ghost" @click="doUnbind" :disabled="busy">解除绑定</button>
         </div>
         <small style="margin-top:12px;display:block">
           上次同步设备：[[ status.last_synced_at_fmt || '—' ]] ·
@@ -92,9 +74,9 @@
       </div>
 
       <div style="margin-top:22px" v-if="homesList.length">
-        <div class="eyebrow" style="margin-bottom:12px">HOME TREE</div>
+        <div class="eyebrow" style="margin-bottom:12px">家庭与房间</div>
         <div v-for="h in homesList" :key="h.home_name" class="note" style="margin-bottom:12px">
-          <span class="memtag">HOME</span>
+
           <p style="margin-bottom:10px">[[ h.home_name ]]</p>
           <div class="miot-room" v-for="r in h.rooms" :key="r.room_name">
             <h3>[[ r.room_name ]]</h3>
@@ -108,11 +90,31 @@
       </div>
 
       <div style="margin-top:18px" v-if="scenes.length">
-        <div class="eyebrow" style="margin-bottom:12px">SCENES</div>
+        <div class="eyebrow" style="margin-bottom:12px">场景</div>
         <div class="miot-devs">
           <span class="miot-chip" v-for="s in scenes" :key="s.scene_id">[[ s.scene_name ]]</span>
         </div>
       </div>
+      <details class="console-details"><summary>授权详情</summary>
+        <div class="miot-meta">
+          <div class="note" style="box-shadow:none">
+            <b>[[ status.last_refreshed_at_fmt || '—' ]]</b>
+            <small>上次续期时间</small>
+          </div>
+          <div class="note" style="box-shadow:none">
+            <b>[[ status.expires_ts_fmt || '—' ]]</b>
+            <small>有效至 · 剩余 [[ status.expires_in_human || '—' ]]</small>
+          </div>
+          <div class="note" style="box-shadow:none">
+            <b>[[ status.next_refresh_at_fmt || '—' ]]</b>
+            <small>下次自动续期约此时</small>
+          </div>
+        </div>
+        <div class="btngroup">
+          <button class="btn ghost" @click="doRefreshToken" :disabled="busy">立即续期</button>
+          <button class="btn ghost" @click="doUnbind" :disabled="busy">解除绑定</button>
+        </div>
+      </details>
     </div>
   </template>
 </div>

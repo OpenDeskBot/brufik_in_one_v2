@@ -65,6 +65,7 @@ static QueueHandle_t s_control_q = nullptr;
 static TaskHandle_t s_task = nullptr;
 static std::atomic<bool> s_disconnect_requested{false};
 static bool s_boot_connect_sent = false;
+static bool s_session_was_connected = false;
 static unsigned long s_connect_attempt_ms = 0;
 static unsigned long s_last_reconnect_ms = 0;
 static uint8_t s_connect_fail_count = 0;
@@ -168,6 +169,7 @@ bool setup_ws_transport(void) {
   if (!s_tx_q || !s_control_q) return false;
   ws_client.onEvent([](WStype_t type, uint8_t* payload, size_t length) {
     if (type == WStype_CONNECTED) {
+      s_session_was_connected = true;
       reset_media_caps();
       s_raw_preview_supported.store(false, std::memory_order_release);
       s_server_hello_seen = false;
@@ -404,9 +406,13 @@ void ws_transport_new_session(void) {
   clear_tx_queue();
   s_app_ready.store(false, std::memory_order_release);
   mic_set_ws_state(kMicWsError);
-  pb_runtime_abort_session();
-  log_info("[WS_TRANSPORT] new session=%u (PB runtime abort requested)",
-           (unsigned)s_ws_session.load());
+  // The first connection has no previous playback to retire. A queued abort
+  // here would be consumed just as the renderer starts the local boot face.
+  if (s_session_was_connected) {
+    pb_runtime_abort_session();
+    s_session_was_connected = false;
+  }
+  log_info("[WS_TRANSPORT] new session=%u", (unsigned)s_ws_session.load());
 }
 
 bool ws_transport_enqueue_state(const char* json) {

@@ -19,7 +19,11 @@
       const response = await fetch(target, { method: "POST", body: new FormData(form), credentials: "same-origin",
         headers: { Accept: "application/json" } });
       const payload = await response.json();
-      if (payload.redirect) { location.assign(payload.redirect); return; }
+      if (payload.redirect) {
+        if (target.pathname === '/logout') { location.replace(payload.redirect); return; }
+        await DeskbotUI.navigate(payload.redirect, {initial:true, replace:true, approved:true});
+        return;
+      }
       const message = document.getElementById("form-status") || document.createElement("p");
       message.id = "form-status";
       message.setAttribute("role", "alert");

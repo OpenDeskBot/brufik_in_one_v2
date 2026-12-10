@@ -483,33 +483,6 @@ def _build_completion_payload(
     return payload
 
 
-def _usage_from_response(response: Any, *, protocol: str = "openai") -> dict[str, Any] | None:
-    if isinstance(response, dict) and _uses_ark_responses_api(protocol):
-        return _usage_from_ark_response(response)
-
-    if isinstance(response, dict):
-        usage = response.get("usage")
-        if not isinstance(usage, dict):
-            return None
-        return {
-            "prompt_tokens": usage.get("prompt_tokens"),
-            "completion_tokens": usage.get("completion_tokens"),
-            "total_tokens": usage.get("total_tokens"),
-        }
-
-    usage = getattr(response, "usage", None)
-    if usage is None:
-        return None
-    try:
-        return {
-            "prompt_tokens": getattr(usage, "prompt_tokens", None),
-            "completion_tokens": getattr(usage, "completion_tokens", None),
-            "total_tokens": getattr(usage, "total_tokens", None),
-        }
-    except Exception:
-        return None
-
-
 def _stringify_content(content: Any) -> str:
     if isinstance(content, str):
         return content
@@ -571,17 +544,6 @@ def _content_from_ark_response(response: dict[str, Any]) -> str:
                 if isinstance(text, str) and text:
                     parts.append(text)
     return "".join(parts).strip()
-
-
-def _usage_from_ark_response(response: dict[str, Any]) -> dict[str, Any] | None:
-    usage = response.get("usage")
-    if not isinstance(usage, dict):
-        return None
-    return {
-        "prompt_tokens": usage.get("input_tokens"),
-        "completion_tokens": usage.get("output_tokens"),
-        "total_tokens": usage.get("total_tokens"),
-    }
 
 
 def _tool_calls_from_openai_response(response: dict[str, Any]) -> list[dict[str, Any]]:
@@ -700,7 +662,7 @@ def _request_chat_completion_stream(
     json_mode: bool,
     timeout: int = DEFAULT_TIMEOUT_SECONDS,
     on_delta: Callable[[str], None] | None = None,
-) -> tuple[str, dict[str, Any] | None]:
+) -> str:
     """SSE 流式 Chat Completions；``on_delta`` 收到 content 增量时回调。"""
     _validate_api_key(cfg)
     url = _completion_url(cfg.api_base, cfg.protocol)
@@ -727,7 +689,6 @@ def _request_chat_completion_stream(
         raise ClientError(f"LLM API 请求失败: {exc.reason}") from exc
 
     parts: list[str] = []
-    usage: dict[str, Any] | None = None
     try:
         with resp:
             for event in _iter_sse_json_events(resp):
@@ -736,25 +697,12 @@ def _request_chat_completion_stream(
                     parts.append(piece)
                     if on_delta is not None:
                         on_delta(piece)
-                if _uses_ark_responses_api(cfg.protocol):
-                    if str(event.get("type") or "") == "response.completed":
-                        response_obj = event.get("response")
-                        if isinstance(response_obj, dict):
-                            usage = _usage_from_ark_response(response_obj)
-                    continue
-                event_usage = event.get("usage")
-                if isinstance(event_usage, dict):
-                    usage = {
-                        "prompt_tokens": event_usage.get("prompt_tokens"),
-                        "completion_tokens": event_usage.get("completion_tokens"),
-                        "total_tokens": event_usage.get("total_tokens"),
-                    }
     except urllib.error.HTTPError as exc:
         err_body = exc.read().decode("utf-8", "replace").strip()
         preview = err_body[:1000] if err_body else str(exc)
         raise ClientError(f"LLM SSE 读取失败 HTTP {exc.code}: {preview}") from exc
 
-    return "".join(parts).strip(), usage
+    return "".join(parts).strip()
 
 
 def _request_chat_completion(
@@ -802,6 +750,7 @@ def _request_chat_completion(
         raise ClientError(f"LLM API 返回不是合法 JSON: {preview}") from exc
     if not isinstance(data, dict):
         raise ClientError("LLM API 返回格式异常：顶层不是 JSON object")
+    data.pop("usage", None)
     return data
 
 
@@ -913,7 +862,6 @@ async def chat_acompletion(
         first_token_timeout = resolve_first_token_timeout(cfg.protocol)
     # 本地引擎（llm-minicpm / llm-unee 等）不支持 stream；任何调用路径都强制走非流式
     use_stream = bool(stream or on_tts_ready) and not is_local_llm_url(cfg.api_base)
-    usage_dict: dict[str, Any] | None = None
     tts_extractor: JsonTtsStreamExtractor | None = None
 
     async def _fire_tts_ready(text: str) -> None:
@@ -969,7 +917,7 @@ async def chat_acompletion(
             # stream 已完成（可能是错误），但未收到首字 → 让 await stream_task 正常抛出错误
             # stream 仍在运行但已收到首字 → 正常继续等待
 
-        content, usage_dict = await stream_task
+        content = await stream_task
 
         if pending_tts["text"]:
             await _fire_tts_ready(pending_tts["text"])
@@ -988,13 +936,11 @@ async def chat_acompletion(
             _request_chat_completion, messages, cfg, temperature=temperature, json_mode=json_mode, stream=False
         )
         content = _content_from_response(response, protocol=cfg.protocol)
-        usage_dict = _usage_from_response(response, protocol=cfg.protocol)
 
     meta = {
         "model": build_chat_model(cfg.protocol, cfg.model),
         "source": cfg.source,
         "display_name": cfg.display_name,
-        "usage": usage_dict,
     }
     # 非流式：携带引擎原始返回体（实验台逐轮展示「LLM 原始格式」）；SSE 流式不重建
     if not use_stream and isinstance(response, dict):
@@ -1045,7 +991,6 @@ async def tool_acompletion(
         "model": build_chat_model(cfg.protocol, cfg.model),
         "source": cfg.source,
         "display_name": cfg.display_name,
-        "usage": _usage_from_response(response, protocol=cfg.protocol),
         # 引擎原始返回体（实验台逐轮展示「LLM 原始格式」）
         "raw_response": response,
     }

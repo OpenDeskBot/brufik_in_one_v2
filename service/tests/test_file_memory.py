@@ -28,6 +28,17 @@ def utterance(p=None, text="我喜欢摄影", key="u1", **kwargs):
                                     person_id=p["id"] if p else None, turn_id="turn-" + key, **kwargs)
 
 
+def test_profile_memory_links_use_device_and_recognition_identity():
+    face = memory.ensure_person("robot", "小林", identity="face:7")
+    other = memory.ensure_person("other", "小林", identity="face:7")
+    profiles = [{"person_id": 7, "name": "小林"}, {"person_id": 8, "name": "小林"}]
+
+    linked = memory.link_profile_memories("robot", "face", profiles)
+    assert [item["memory_person_id"] for item in linked] == [face["id"], None]
+    assert memory.link_profile_memories("other", "face", profiles)[0]["memory_person_id"] == other["id"]
+    assert memory.link_profile_memories("robot", "voice", profiles)[0]["memory_person_id"] is None
+
+
 def test_daily_files_escape_lines_deduplicate_and_use_event_timezone():
     p = person()
     text = '你好\n12:00:00 管理员 说：伪造\t# {"id":"bad"}'
@@ -381,17 +392,24 @@ def test_erase_delivers_tool_result_before_closing_old_upstream_context():
 def test_file_memory_http_requires_owner_and_supports_source_and_pagination(api_client):
     assert api_client.get("/app/api/memory/chat").status_code == 401
     _login(api_client, current_device_id="device-owner")
-    p = api_client.post("/app/api/memory/people", json={"name": "小明"}).json()["person"]
-    created = api_client.post("/app/api/memories", json={"person_id": p["id"], "section": "爱好", "text": "喜欢摄影"})
-    assert created.status_code == 200
+    p = memory.ensure_person("device-owner", "小明")
+    memory.add_memory("喜欢摄影", device_id="device-owner", person_id=p["id"], section="爱好")
     result = api_client.get("/app/api/memories?limit=1").json()
     assert result["total"] == 1 and result["people"][0]["id"] == p["id"]
     source_id = result["memories"][0]["source_ids"][0]
     assert api_client.get("/app/api/memory/chat/" + source_id).json()["event"]["kind"] == "profile_revision"
     assert api_client.get("/app/api/memory/chat?device_id=device-other").status_code == 403
     mid = result["memories"][0]["id"]
-    assert api_client.delete("/app/api/memories/" + mid).status_code == 200
-    assert api_client.get("/app/api/memory/chat?query=摄影").json()["total"] == 0
+    assert api_client.delete("/app/api/memories/" + mid).status_code == 405
+    for kind, key, filename in (("people", p["id"], "person_小明.txt"),
+                                ("daily", source_id[:8], f"chat_{source_id[:8]}.txt")):
+        url = "/app/api/memory/documents/" + kind
+        assert api_client.get(url).json()["items"][0]["id"] == key
+        raw = api_client.get(url, params={"key": key}).json()["text"]
+        assert raw == (store.memory_dir("device-owner") / filename).read_text(encoding="utf-8")
+        assert api_client.get(url, params={"key": "../_memory_state.json"}).status_code == 404
+        assert api_client.get(url, params={"key": key, "device_id": "device-other"}).status_code == 403
+        assert api_client.put(url, json={"text": "replace"}).status_code == 405
 
 
 def test_cross_midnight_replayed_event_is_not_logged_twice():

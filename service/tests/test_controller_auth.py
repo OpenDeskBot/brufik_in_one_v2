@@ -299,3 +299,32 @@ def test_device_access_check_rejects_anonymous_user():
 
 def test_health_remains_public(api_client):
     assert api_client.get("/health").status_code == 200
+
+
+@pytest.mark.parametrize("count,types", [(10, ["pb_single"]), (65, ["pb_start", "pb_chunk", "pb_end"])])
+def test_home_servo_preset_sent_as_one_sequence(api_client, monkeypatch, count, types):
+    _login(api_client)
+    steps = [{"x": 150, "y": -120, "xm": 0, "ym": 1, "ms": 100 + i} for i in range(count)]
+    cfg = {"xMin": 40, "xMax": 140, "yMin": 70, "yMax": 110, "xReverse": 1,
+           "presets": [{"id": "circle", "steps": steps}]}
+    read = Mock(return_value=cfg)
+    monkeypatch.setattr(web_controller, "load_servo_cfg_file", read)
+    send = runtime.get_runtime().device_ws.send = AsyncMock(return_value=1)
+    params = {"device_id": "device-other", "preset_id": "circle"}
+    assert api_client.post("/api/device_servo/preset", params=params).status_code == 403
+    read.assert_not_called()
+    params["device_id"] = "device-owner"
+    response = api_client.post("/api/device_servo/preset", params=params)
+    assert response.status_code == 200
+    send.assert_awaited_once()
+    dev, seq = send.call_args.args
+    assert dev == params["device_id"] and seq.req == response.json()["req"]
+    assert [b.type.wire for b in seq.entries] == types
+    assert all(len(b.servo) <= 32 and b.chunk_ms == sum(f.ms for f in b.servo) for b in seq.entries)
+    assert [f.to_wire() for b in seq.entries for f in b.servo] == response.json()["steps"] == [
+        {**step, "x": 40, "y": -90} for step in steps
+    ]
+    send.return_value = 0
+    assert api_client.post("/api/device_servo/preset", params=params).status_code == 503
+    params["preset_id"] = "missing"
+    assert api_client.post("/api/device_servo/preset", params=params).status_code == 404

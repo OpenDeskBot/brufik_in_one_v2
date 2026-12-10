@@ -9,7 +9,6 @@ from __future__ import annotations
 
 import json
 import tempfile
-from datetime import date
 from pathlib import Path
 
 import pytest
@@ -88,7 +87,7 @@ def _owner(email: str = "wipe@example.com"):
 
 
 def _seed_all_tables(device_id: str = DID) -> dict[str, int]:
-    """给 9 张表各播一批该设备的行，返回期望删除数。"""
+    """为各表插入该设备的行，返回期望删除数。"""
     from deskbot_server.dao import (
         device_memory_mapper,
         device_profile_face_mapper,
@@ -96,8 +95,7 @@ def _seed_all_tables(device_id: str = DID) -> dict[str, int]:
         quest_mapper,
     )
     from deskbot_server.dao import device_session_mapper as session_mapper
-    from deskbot_server.db.engine import get_session
-    from deskbot_server.db.models import DeviceUsage, _new_id
+    from deskbot_server.db.models import _new_id
     from deskbot_server.service.device_identity_service import ensure_device_identity
     from deskbot_server.service.scheduled_task_service import create_scheduled_task
 
@@ -119,11 +117,6 @@ def _seed_all_tables(device_id: str = DID) -> dict[str, int]:
 
     create_scheduled_task(device_id, "喝水提醒", delay_minutes=10)
 
-    # device_usage 无 mapper，时间列靠 ORM default，故走模型插入
-    session = get_session()
-    session.add(DeviceUsage(id=_new_id(), date=date(2026, 9, 10), device_id=device_id))
-    session.commit()
-
     return {
         "memory": 2,
         "face_profiles": 1,
@@ -132,18 +125,7 @@ def _seed_all_tables(device_id: str = DID) -> dict[str, int]:
         "sessions": 1,
         "quest_instances": 1,
         "scheduled_tasks": 1,
-        "usage_rows": 1,
     }
-
-
-def _table_names() -> set[str]:
-    from sqlalchemy import inspect
-
-    from deskbot_server.db.engine import get_session
-
-    session = get_session()
-    bind = session.get_bind()
-    return set(inspect(bind).get_table_names()) if bind is not None else set()
 
 
 def _count(device_id: str) -> dict[str, int]:
@@ -165,11 +147,7 @@ def _count(device_id: str) -> dict[str, int]:
         ),
         ("quest_instances", "SELECT COUNT(*) FROM quest_instance WHERE device_id = :d"),
         ("scheduled_tasks", "SELECT COUNT(*) FROM scheduled_tasks WHERE device_id = :d"),
-        ("usage_rows", "SELECT COUNT(*) FROM device_usage WHERE device_id = :d"),
-        ("legacy_usage_rows", "SELECT COUNT(*) FROM usage_daily_device WHERE device_id = :d"),
     ):
-        if label == "legacy_usage_rows" and "usage_daily_device" not in _table_names():
-            continue
         out[label] = int(session.execute(text(sql), {"d": device_id}).scalar() or 0)
     return out
 
@@ -257,69 +235,6 @@ def test_clear_device_data_preserves_shared_and_other_devices(temp_db, data_root
     assert (data_root / "device" / OTHER / "audio" / "req_bot.wav").is_file()
 
 
-def _create_legacy_usage_table() -> None:
-    """建出历史表 ``usage_daily_device``——新库由 create_all 生成，没有这张表。"""
-    from sqlalchemy import text
-
-    from deskbot_server.db.engine import get_session
-
-    get_session().execute(
-        text(
-            "CREATE TABLE usage_daily_device ("
-            "id VARCHAR(36) NOT NULL PRIMARY KEY, api_key_id VARCHAR(36) NOT NULL, "
-            "device_id VARCHAR(128) NOT NULL, usage_date DATE NOT NULL, asr_bytes BIGINT NOT NULL, "
-            "face_bytes BIGINT NOT NULL, llm_bytes BIGINT NOT NULL, tts_bytes BIGINT NOT NULL)"
-        )
-    )
-    get_session().commit()
-
-
-def test_clear_device_data_clears_legacy_usage_table(temp_db, data_root):
-    """历史用量表带 device_id 且仍有数据，须一并清除。"""
-    from sqlalchemy import text
-
-    from deskbot_server.db.engine import get_session
-    from deskbot_server.service.device_data_service import clear_device_data
-
-    _create_legacy_usage_table()
-    session = get_session()
-    session.execute(
-        text(
-            "INSERT INTO usage_daily_device "
-            "(id, api_key_id, device_id, usage_date, asr_bytes, face_bytes, llm_bytes, tts_bytes) "
-            "VALUES ('ud1', 'k1', :did, '2026-09-10', 1, 2, 3, 4)"
-        ),
-        {"did": DID},
-    )
-    session.execute(
-        text(
-            "INSERT INTO usage_daily_device "
-            "(id, api_key_id, device_id, usage_date, asr_bytes, face_bytes, llm_bytes, tts_bytes) "
-            "VALUES ('ud2', 'k1', :did, '2026-09-11', 1, 2, 3, 4)"
-        ),
-        {"did": OTHER},
-    )
-    session.commit()
-
-    result = clear_device_data(DID)
-
-    assert result["errors"] == []
-    assert result["deleted"]["legacy_usage_rows"] == 1
-    assert _count(DID)["legacy_usage_rows"] == 0
-    assert _count(OTHER)["legacy_usage_rows"] == 1, "别的设备不许被误删"
-
-
-def test_clear_device_data_skips_absent_legacy_table(temp_db, data_root):
-    """新库没有 usage_daily_device：守卫须静默跳过而非抛 OperationalError。"""
-    from deskbot_server.service.device_data_service import clear_device_data
-
-    assert "usage_daily_device" not in _table_names()
-    result = clear_device_data(DID)
-
-    assert result["errors"] == []
-    assert result["deleted"]["legacy_usage_rows"] == 0
-
-
 def test_clear_device_data_is_idempotent(temp_db, data_root):
     _seed_all_tables()
     _seed_device_dir(data_root)
@@ -381,7 +296,6 @@ def test_clear_device_data_api_keeps_device_listed(temp_db, data_root):
 def test_clear_device_data_clears_caches_and_bumps_versions(temp_db, data_root):
     from deskbot_server.service import face_profile_service, voice_profile_service
     from deskbot_server.service.application import face_snapshot_cache, interaction_feedback, voice_snapshot_cache
-    from deskbot_server.service.application.convo_audio_store import ConvoAudioStore
     from deskbot_server.service.device_data_service import clear_device_data
 
     _seed_all_tables()
@@ -389,7 +303,6 @@ def test_clear_device_data_clears_caches_and_bumps_versions(temp_db, data_root):
     voice_snapshot_cache.store_voice_sample(DID, "r1", [0.1, 0.2, 0.3, 0.4])
     face_snapshot_cache.update_device_faces(DID, [{"face_id": 1, "person_name": "小明"}], detect_ms=42)
     interaction_feedback.note_face_analysis(DID, {"landmarks": [[0.0, 0.0]]})
-    ConvoAudioStore().put_raw(DID, "r1", "face", b"jpeg")
 
     face_v0 = face_profile_service.get_version()
     voice_v0 = voice_profile_service.get_version()
@@ -400,7 +313,6 @@ def test_clear_device_data_clears_caches_and_bumps_versions(temp_db, data_root):
     assert face_snapshot_cache.list_device_faces(DID) == {}
     assert face_snapshot_cache.face_snapshot_ts(DID) is None
     assert interaction_feedback.get_valid_face_analysis(DID) is None
-    assert ConvoAudioStore().get(DID, "r1", "face") is None
     assert face_profile_service.get_version() > face_v0
     assert voice_profile_service.get_version() > voice_v0
 

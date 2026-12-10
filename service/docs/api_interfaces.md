@@ -71,7 +71,6 @@
 | GET | `/app/face-profiles` | 人脸档案 |
 | GET | `/app/memories` | 长期记忆 |
 | GET | `/app/llm-models` | LLM 模型配置 |
-| GET | `/app/usage` | 用量看板 |
 | GET | `/app/settings` | 账号设置（资料、密码、LLM 模型配置） |
 | POST | `/app/settings/profile` | 更新显示名 | form: `display_name` |
 | POST | `/app/settings/password` | 修改密码 | form: `old_password`, `new_password`, `confirm_password` |
@@ -111,11 +110,9 @@
 | GET | `/app/api/face-profiles` | 查询人脸档案摘要 | query: `device_id` 可选 |
 | PUT/PATCH | `/app/api/face-profiles/{person_id}` | 更新人脸名称 | JSON: `name`, query: `device_id` 可选 |
 | DELETE | `/app/api/face-profiles/{person_id}` | 删除人脸档案 | path: `person_id`, query: `device_id` 可选 |
+| GET | `/app/api/memory/documents/{kind}` | 列出人物或日期，携带 key 时读取文件原文 | kind 取 people 或 daily，key 取人物 ID 或 YYYYMMDD |
 | GET | `/app/api/memories` | 查询长期记忆 | query: `device_id` 可选 |
-| POST | `/app/api/memories` | 新增长期记忆 | JSON/form: `text` |
 | GET | `/app/api/memories/{entry_id}` | 查询单条记忆 | path: `entry_id` |
-| PUT/PATCH | `/app/api/memories/{entry_id}` | 更新记忆文本 | JSON: `text` |
-| DELETE | `/app/api/memories/{entry_id}` | 删除记忆 | path: `entry_id` |
 | GET | `/app/api/llm-models` | 查询设备 LLM 模型列表与当前生效配置 | query: `device_id` 可选 |
 | POST | `/app/api/llm-models` | 新增设备 LLM 模型 | JSON: `name`, `model_name`, `protocol`, `base_url`, `api_key` |
 | PUT | `/app/api/llm-models/{model_id}` | 更新设备 LLM 模型 | JSON: `name`, `model_name`, `protocol`, `base_url`, `api_key` 可选 |
@@ -123,6 +120,18 @@
 | POST | `/app/api/llm-models/select` | 选择/清空当前 LLM 模型 | JSON: `model_id`，可为 `null` |
 
 这些接口均会校验当前用户是否拥有目标 `device_id`。未选设备返回 `400`，设备不属于当前用户返回 `403`。
+
+### Agent 角色 API
+
+开发者在当前绑定设备下管理角色。每台设备可启动一个角色，禁用或删除当前角色后恢复设备默认会话配置。
+
+| 方法 | 路径 | 用途 |
+|------|------|------|
+| GET | `/api/agent-roles` | 角色列表与可选外部模型 |
+| POST | `/api/agent-roles` | 创建角色，字段为 name、description、prompt、model |
+| PUT | `/api/agent-roles/{id}` | 修改角色，字段同创建 |
+| PATCH | `/api/agent-roles/{id}` | 使用布尔字段 enabled 启动或禁用角色 |
+| DELETE | `/api/agent-roles/{id}` | 删除角色 |
 
 ### 机器人设置 API（机器人配置页；TTS 为设备级配置）
 

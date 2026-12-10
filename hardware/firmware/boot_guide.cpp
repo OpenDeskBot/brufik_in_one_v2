@@ -158,9 +158,9 @@ void boot_guide_provision_show(const char* ap_ssid, const char* portal_url, int 
 
   char line_buf[96];
   if (countdown_sec >= 0) {
-    snprintf(line_buf, sizeof(line_buf), "进入启动模式，需要(%d):", countdown_sec);
+    snprintf(line_buf, sizeof(line_buf), "启动前，你有%d秒时间进入配置页面", countdown_sec);
   } else {
-    snprintf(line_buf, sizeof(line_buf), "进入启动模式，需要(已连接，暂停):");
+    snprintf(line_buf, sizeof(line_buf), "手机已连接，可开始配置");
   }
   display_text_draw(target, x0, y, line_buf, kBodySize, DESKBOT_DISPLAY_COLOR_WHITE);
   y += body_h + kBodyGap;
@@ -169,7 +169,9 @@ void boot_guide_provision_show(const char* ap_ssid, const char* portal_url, int 
   display_text_draw(target, x0, y, line_buf, kBodySize, DESKBOT_DISPLAY_COLOR_YELLOW);
   y += body_h + kBodyGap;
 
-  snprintf(line_buf, sizeof(line_buf), "(2)访问后台：%s", portal_url);
+  display_text_draw(target, x0, y, "(2)打开手机的网络登录提示", kBodySize, DESKBOT_DISPLAY_COLOR_WHITE);
+  y += body_h + kBodyGap;
+  snprintf(line_buf, sizeof(line_buf), "未弹出可扫码或访问 %s", portal_url);
   display_text_draw(target, x0, y, line_buf, kBodySize, DESKBOT_DISPLAY_COLOR_WHITE);
   y += body_h + kBodyGap;
 
@@ -268,9 +270,11 @@ void boot_guide_server_result(bool ok, const char* detail) {
   phase_draw_lines(line2, line3, nullptr, nullptr);
 }
 
-void boot_guide_show_ready() {
+void boot_guide_show_eyes() {
   Adafruit_GFX* target = display_guide_target_begin(true);
-  (void)target;
+  // 与内置 wake 首帧的双眼位置、半径和颜色一致。
+  target->fillEllipse(104, 97, 11, 2, 0x07FF);
+  target->fillEllipse(180, 97, 11, 2, 0x07FF);
   display_guide_target_end();
 }
 

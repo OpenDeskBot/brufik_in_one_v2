@@ -76,7 +76,7 @@ with (folder/'server.log').open('w+') as log:
         body=urllib.parse.urlencode({'email':'browser-memory@example.com','password':'browser-password-123'}).encode()
         with opener.open(urllib.request.Request(base+'/login',data=body,headers={'Accept':'application/json'})) as response:
             assert json.load(response)['redirect']=='/home'
-        with opener.open(base+'/app/api/memories?device_id=memory-browser-device&query='+urllib.parse.quote('重试验证')) as response:
+        with opener.open(base+'/app/api/memories?device_id=memory-browser-device&query='+urllib.parse.quote('分页资料54')) as response:
             assert json.load(response)['total']==1
         print('PASS real HTTP startup, graceful stop, restart, login and persisted file fact')
         print('Browser evidence directory:',folder)

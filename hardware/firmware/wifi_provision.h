@@ -14,6 +14,9 @@ void wifi_provision_config_portal();
 /** 连接 WiFi：ap_offer → STA → 失败则配网门户（兼容旧调用）。 */
 bool wifi_provision_connect();
 
+/** 开机等待联网：连接失败时开放配网门户，退出门户后自动重试。 */
+void wifi_provision_wait_for_connection();
+
 /** 注册链路回调：WiFi 断线 / 恢复时在主循环上下文触发（供 WS 等上层同步）。 */
 void wifi_provision_set_link_handlers(WifiLinkHandler on_down, WifiLinkHandler on_up);
 

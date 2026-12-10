@@ -13,6 +13,13 @@ JsonObjectConst face_assets_idle();
 bool face_assets_load(const char* id, pb_anim_frame*& frames, size_t& count,
                       uint32_t& duration_ms, const char*& error);
 
+// Autonomous standby also works with the previous factory pack cached offline.
+bool face_assets_load_idle_clip(const char* id, pb_anim_frame*& frames, size_t& count,
+                                uint32_t& duration_ms, const char*& error);
+
+// Built-in boot animation, safe during package discovery. Caller owns the frames.
+bool face_assets_load_boot_wake(pb_anim_frame*& frames, size_t& count, const char*& error);
+
 // Select a local keyframe for a timed audio overlay; never restart the full clip.
 bool face_assets_load_frame(const char* id, unsigned index, uint32_t ms,
                            pb_anim_frame*& frames, size_t& count, const char*& error);

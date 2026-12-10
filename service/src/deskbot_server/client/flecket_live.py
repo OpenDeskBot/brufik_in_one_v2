@@ -16,14 +16,14 @@ from websockets.asyncio.client import connect
 
 from deskbot_server.model.errors import ClientError
 from deskbot_server.model.memory import now_iso
-from deskbot_server.model.realtime import FlecketConfig, RealtimeEvent
+from deskbot_server.model.realtime import FLECKET_CLOUD_URL, FlecketConfig, RealtimeEvent
 from deskbot_server.model.robot_performance import ROBOT_TOOL_NAME
 from deskbot_server.model.system_event import SYSTEM_EVENT_INSTRUCTIONS, SystemEvent, current_time_context
 
 logger = logging.getLogger("deskbot-server")
 
 
-def realtime_url(base: str) -> str:
+def realtime_url(base: str, *, voice: str = "", device_id: str = "") -> str:
     url = urlsplit(base.strip())
     if url.scheme not in {"http", "https", "ws", "wss"} or not url.hostname or url.username or url.password:
         raise ValueError("flecket 地址必须为不含凭证的 HTTP/WebSocket 地址")
@@ -41,9 +41,19 @@ def realtime_url(base: str) -> str:
     if not path.endswith("/realtime"):
         path += "/realtime" if path.endswith("/v1") else "/v1/realtime"
     query["model"] = model
+    if voice:
+        query["voice"] = voice
+    if device_id:
+        query["deviceId"] = device_id
     return urlunsplit(
         ({"http": "ws", "https": "wss"}.get(url.scheme, url.scheme), url.netloc, path, urlencode(query), "")
     )
+
+
+def is_cloud_endpoint(base: str) -> bool:
+    url = urlsplit(realtime_url(base))
+    cloud = urlsplit(FLECKET_CLOUD_URL)
+    return (url.scheme, url.hostname, url.port or 443, url.path) == (cloud.scheme, cloud.hostname, 443, cloud.path)
 
 
 @dataclass
@@ -136,7 +146,7 @@ class FlecketLiveClient:
             raise ClientError("请配置 flecket API Key 或服务端 FLECKET_API_KEY", provider=self.provider)
         try:
             self.ws = await connect(
-                realtime_url(self.config.url),
+                realtime_url(self.config.url, voice=self.config.voice, device_id=self.config.device_id),
                 additional_headers={"Authorization": f"Bearer {self.config.api_key}"},
                 open_timeout=10,
                 close_timeout=2,
@@ -186,7 +196,7 @@ class FlecketLiveClient:
                     session["instructions"] = instructions
                 if self.config.prompt and not own_tools and self.system_event_provider is None:
                     session["instructions"] = self.config.prompt
-                if self.config.voice:
+                if self.config.voice and not is_cloud_endpoint(self.config.url):
                     session["audio"]["output"]["voice"] = self.config.voice
                 self._session_instructions = session.get("instructions", saved.get("instructions", ""))
                 await self._send({"type": "session.update", "session": session})

@@ -5,11 +5,12 @@
   } else root.DeskbotPages = factory(root.nunjucks);
 })(typeof globalThis !== "undefined" ? globalThis : this, function (nunjucks) {
   "use strict";
-  function environment(views, payload) {
+  const environments = new WeakMap();
+  function environment(views) {
     const Loader = nunjucks.Loader.extend({
       getSource(name) {
         if (!Object.prototype.hasOwnProperty.call(views, name)) return null;
-        return { src: views[name], path: name, noCache: true };
+        return { src: views[name], path: name, noCache: false };
       },
     });
     const env = new nunjucks.Environment(new Loader(), { autoescape: true });
@@ -20,7 +21,10 @@
       return new nunjucks.runtime.SafeString(json);
     });
     env.addFilter("displaydate", (value) => value ? String(value).replace("T", " ").slice(0, 16) : "—");
-    env.addGlobal("url_for", function (name, values) {
+    return env;
+  }
+  function helpers(payload) {
+    function url_for(name, values) {
       values = Object.assign({}, values || {});
       delete values.__keywords;
       if (name === "static") return "/static/" + String(values.filename || "").replace(/^\/+/, "");
@@ -32,13 +36,13 @@
         else if (value !== null && value !== undefined) query.set(key, value);
       });
       return path + (query.size ? "?" + query : "");
-    });
-    env.addGlobal("get_flashed_messages", () => payload.context.flashes || []);
-    return env;
+    }
+    return { url_for, get_flashed_messages: () => payload.context.flashes || [] };
   }
   function render(views, payload) {
     if (!payload || !payload.template || !payload.context) throw new Error("Invalid page response");
-    const html = environment(views, payload).render(payload.template, payload.context);
+    if (!environments.has(views)) environments.set(views, environment(views));
+    const html = environments.get(views).render(payload.template, {...payload.context, ...helpers(payload)});
     return html.replace(/<\/body>/i, '<script src="/static/page-forms.js"></script></body>');
   }
   return { render };

@@ -91,6 +91,8 @@ def page_data(request, name, context):
     context.setdefault("nav_is_developer", bool(user and user.is_developer))
     context["flashes"] = get_flashed_messages(request, with_categories=True)
     return JSONResponse(
-        {"template": name, "context": _json_value(context), "endpoints": dict(_endpoint_map)},
+        {"template": name, "context": _json_value(context), "endpoints": dict(_endpoint_map),
+         "page_paths": [path.removeprefix("/api/pages") for method, path in request.app.state.registered_routes
+                        if method == "GET" and path.startswith("/api/pages/")]},
         headers={"Cache-Control": "no-store"},
     )
