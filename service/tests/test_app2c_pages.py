@@ -94,7 +94,8 @@ def test_model_configuration_moves_connection_fields_out_of_robot_settings(temp_
     client.post("/login", data={"email": "model-dev@example.com", "password": "password1234"})
     consumer = client.get("/robot-settings").get_data(as_text=True)
     developer = client.get("/model-settings").get_data(as_text=True)
-    assert 'aria-label="模型选择"' in consumer
+    for field in ("agent-provider", "provider-key", "robot-agent"):
+        assert f'id="{field}"' in consumer
     assert 'id="realtime-prompt"' in consumer
     for legacy in ('value="local"', 'id="llm-model"', 'id="tts-voice"', 'id="selected-asr"'):
         assert legacy not in consumer

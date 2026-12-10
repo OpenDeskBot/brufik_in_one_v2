@@ -223,3 +223,52 @@ def test_agent_catalog_cannot_expose_credentials():
         validate_config({"conversation": {"flecket": {"agents": [
             {"name": "Saved", "model": "agent_saved", "api_key": "private"},
         ]}}})
+
+
+def test_public_catalog_and_device_bound_usage(api_client, monkeypatch):
+    import httpx
+    from deskbot_server.client import flecket_catalog
+    from deskbot_server.service.conversation_service import flecket_config
+
+    calls = []
+    model = {"id": "model+A", "name": "问答", "description": "实时语音",
+             "voices": [{"id": "voice/B", "label": "自然"}], "default_voice": "voice/B",
+             "input_price_yuan_per_million": None, "output_price_yuan_per_million": None}
+    usage = {"spent_yuan": "1.12345678", "remaining_yuan": "0.00000000", "expires_at": None,
+             "input_tokens": 502, "output_tokens": 0}
+
+    def upstream(request):
+        calls.append(request.url.path)
+        assert request.url.host == "flecket.cn" and request.url.scheme == "https"
+        if request.url.path == "/v1/models":
+            assert not request.url.query and "authorization" not in request.headers
+            return httpx.Response(200, json={"data": [model]})
+        assert request.url.path == "/v1/usage" and dict(request.url.params) == {"deviceId": "device-owner"}
+        if request.headers["Authorization"] != "Bearer replacement-key":
+            return httpx.Response(403, json={"error": "first-key"})
+        return httpx.Response(200, json={"data": usage})
+
+    client = httpx.AsyncClient
+    monkeypatch.setattr(flecket_catalog.httpx, "AsyncClient",
+                        lambda **kwargs: client(transport=httpx.MockTransport(upstream), **kwargs))
+    base = "/api/robot-settings/"
+    _login(api_client, current_device_id="device-owner")
+    assert api_client.get(base+"flecket-models", headers={"X-Deskbot-Device": "__none__"}).json()["models"] == [model]
+    api_client.post(base+"conversation", json={"provider": "moss-live", "api_key": "moss-key"})
+    for key in ("first-key", "replacement-key"):
+        result = api_client.put(base+"provider-key", json={"provider": "flecket", "api_key": key})
+        assert result.status_code == 200 and key not in result.text
+        assert result.json()["conversation"]["default_provider"] == "moss-live"
+        result = api_client.get(base+"flecket-usage")
+        if key == "first-key":
+            assert result.status_code == 400 and key not in result.text
+            assert api_client.get(base+"flecket-models").json()["models"] == [model]
+        else:
+            assert result.json() == usage
+    result = api_client.post(base+"conversation", json={"provider": "flecket", "model": "model+A", "voice": "voice/B"})
+    assert result.status_code == 200 and "replacement-key" not in result.text
+    config = flecket_config("device-owner")
+    assert config.url == "wss://flecket.cn/v1/realtime?model=model%2BA"
+    assert (config.device_id, config.voice, config.api_key) == ("device-owner", "voice/B", "replacement-key")
+    assert api_client.get(base+"flecket-usage", headers={"X-Deskbot-Device": "device-other"}).status_code == 403
+    assert calls == ["/v1/models", "/v1/usage", "/v1/models", "/v1/usage"]

@@ -11,3 +11,11 @@ def get_conversation(device_id: str) -> dict | None:
 @update("UPDATE devices SET conversation_provider=:provider, conversation_param=:params WHERE device_id=:device_id")
 def set_conversation(device_id: str, provider: str, params: str) -> int:
     """Atomically replace selection and parameters."""
+
+
+@update("""
+    UPDATE devices SET conversation_provider=:provider, conversation_param=:params
+    WHERE device_id=:device_id AND conversation_param IS :previous AND conversation_provider IS :old_provider
+""")
+def update_conversation(device_id: str, provider: str, params: str, previous: str | None, old_provider: str) -> int:
+    """Reject simultaneous edits to either provider's settings."""

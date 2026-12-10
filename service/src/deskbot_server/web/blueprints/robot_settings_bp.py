@@ -8,11 +8,13 @@ from deskbot_server.auth.permissions import RequireDeveloper
 from deskbot_server.controller.decorators import access
 from deskbot_server.dao.device_mapper import (
     get_auto_reply,
+    get_by_device_id,
     get_camera_servo_auto_mode,
     normalize_camera_servo_auto_mode,
     set_auto_reply,
     set_camera_servo_auto_mode,
 )
+from deskbot_server.service.device_ws_service import DeviceWsService
 from deskbot_server.service.robot_capability import CapabilityError, RobotCapabilityService
 from deskbot_server.web.deps import RequireUser
 from deskbot_server.web.pages import page
@@ -113,6 +115,52 @@ async def api_robot_settings_conversation(request: Request, user: RequireUser):
     try:
         status = await save_conversation(get_current_device_id(request), get_json(request) or {})
         return jsonify({"ok": True, "conversation": status})
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+
+
+@router.get("/api/robot-settings/speaker")
+@access('user')
+def api_speaker_status(request: Request, user: RequireUser):
+    device_id = get_current_device_id(request)
+    device = get_by_device_id(device_id) if device_id else None
+    hub = DeviceWsService.instance()
+    entry = hub._devices.get(device_id) if hub and device else None
+    online = bool(entry and entry.ws is not None and not entry.stopped)
+    return jsonify({
+        "online": online,
+        "ready": online and "rom_tools_v1" in entry.capabilities,
+        "volume": device.volume if device else None,
+    })
+
+
+@router.put("/api/robot-settings/provider-key")
+@access('user')
+async def api_provider_key(request: Request, user: RequireUser):
+    from deskbot_server.service.conversation_service import save_conversation
+    try:
+        status = await save_conversation(get_current_device_id(request), get_json(request) or {}, key_only=True)
+        return jsonify({"ok": True, "conversation": status})
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+
+
+@router.get("/api/robot-settings/flecket-models")
+@access('user')
+async def api_flecket_models(user: RequireUser):
+    from deskbot_server.client.flecket_catalog import load_models
+    try:
+        return jsonify({"models": await load_models()})
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 502
+
+
+@router.get("/api/robot-settings/flecket-usage")
+@access('user')
+async def api_flecket_usage(request: Request, user: RequireUser):
+    from deskbot_server.service.conversation_service import flecket_usage
+    try:
+        return jsonify(await flecket_usage(get_current_device_id(request)))
     except ValueError as exc:
         return jsonify({"ok": False, "error": str(exc)}), 400
 

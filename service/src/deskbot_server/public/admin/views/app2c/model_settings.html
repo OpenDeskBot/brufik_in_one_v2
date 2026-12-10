@@ -78,6 +78,10 @@
 .ctl-switch.on i::after{left:20px;background:var(--accent)}
 .ctl-switch input:disabled{cursor:not-allowed}
 .ctl-switch input:disabled ~ i{opacity:.45}
+.agent-provider-row{display:flex;flex-wrap:wrap;gap:12px 20px;align-items:center}
+.agent-provider-row .rts-field{margin:0}
+.agent-provider-row .ctl-btns{flex-wrap:nowrap}
+.agent-provider-row input{width:min(48vw,240px)}
 </style>
 {% endblock %}
 {% block content %}
@@ -155,14 +159,31 @@ createApp({
     return {
       status:null, isModelConfiguration:{{ model_configuration|tojson }},
       conversationDraft:{provider:'flecket',api_key:'',voice:'',prompt:'',camera:false,url:'',allow_barge_in:false},
-      conversationLoaded:false, conversationBusy:false,
+      conversationLoaded:false, conversationBusy:false, keyBusy:false,
+      models:null, catalogError:'', catalogLoading:false, catalogRequest:0,
+      usage:null, usageError:'', usageRequest:0,
       selected:{face:null,voiceprint:null}, perceptionBusy:false, behaviorBusy:false,
+      speaker:null, volume:null, volumeBusy:false, speakerTimer:null,
       err:'',msg:'',
     };
   },
   computed:{
     conversation(){ return this.status?.conversation || {provider:'flecket',configured:false,profiles:{}}; },
     conversationProfile(){ return this.conversation.profiles?.[this.conversationDraft.provider] || this.conversation; },
+    isFlecket(){ return this.conversationDraft.provider==='flecket'; },
+    robotModel(){
+      if(!this.isFlecket) return 'moss-live-1.1';
+      try{ return new URL(this.conversationDraft.url).searchParams.get('model') || 'flecket'; }
+      catch{ return ''; }
+    },
+    providerConfigured(){ return this.isFlecket ? this.conversationProfile.cloud_configured : this.conversationProfile.configured; },
+    agentOptions(){ return this.models || []; },
+    selectedAgent(){ return this.agentOptions.find(agent=>agent.id===this.robotModel); },
+    agentVoices(){ return this.selectedAgent?.voices || []; },
+    defaultVoiceLabel(){
+      const id=this.selectedAgent?.default_voice;
+      return this.agentVoices.find(voice=>voice.id===id)?.label || id || '';
+    },
     conversationAgentModel(){
       try{
         const model=new URL(this.conversationDraft.url).searchParams.get('model');
@@ -170,6 +191,13 @@ createApp({
       }catch(e){ return ''; }
     },
     noDevice(){ return !this.status?.device_id; },
+    speakerReady(){ return !!this.speaker?.ready; },
+    speakerHint(){
+      if(this.noDevice) return '请先在顶栏选择设备。';
+      if(!this.speaker) return '正在获取设备状态…';
+      if(!this.speaker.online) return '设备离线，连接后可调节音量。';
+      return this.speakerReady ? '' : '请升级设备固件以调节音量。';
+    },
     behavior(){ return this.status?.behavior || {auto_reply:true}; },
     autoReplyOn(){ return !!this.behavior.auto_reply; },
   },
@@ -185,14 +213,87 @@ createApp({
       this.err=''; this.msg='';
       try{
         this.status=await this.api('/api/robot-settings');
+        if(!this.isModelConfiguration) await this.refreshSpeaker();
         if(!this.conversationLoaded){
-          Object.assign(this.conversationDraft,this.conversation,{api_key:''});
+          this.resetConversationDraft();
           this.conversationLoaded=true;
-        }
+        }else if(!this.isModelConfiguration){ this.refreshCatalog(); this.refreshUsage(); }
         for(const kind of ['face','voiceprint']){
           if(this.selected[kind]===null) this.selected[kind]=this.capability(kind).current;
         }
       }catch(e){ this.err='加载失败：'+e.message; }
+    },
+    async refreshSpeaker(){
+      if(this.noDevice) return;
+      try{
+        const state=await this.api('/api/robot-settings/speaker');
+        this.speaker=state;
+        if(this.volume===null) this.volume=state.volume;
+      }catch(e){ this.speaker=null; this.err=e.message; }
+    },
+    async controlVolume(action){
+      if(!this.speakerReady || this.volumeBusy) return;
+      this.volumeBusy=true; this.err=''; this.msg='';
+      try{
+        const args=action==='set' ? {action,value:this.volume} : {action};
+        const result=await this.api('/api/device-media/control',{method:'POST',
+          headers:{'Content-Type':'application/json'},body:JSON.stringify({tool:'rom_volume',arguments:args})});
+        this.volume=result.volume;
+        this.msg='设备音量：'+result.volume+'%';
+      }catch(e){ this.err=e.message; }
+      finally{ this.volumeBusy=false; }
+    },
+    displayYuan(value){
+      const [whole, fraction='']=String(value).split('.');
+      const digits=fraction.replace(/0+$/, '').padEnd(2,'0');
+      return whole+'.'+digits;
+    },
+    async refreshCatalog(){
+      const request=++this.catalogRequest;
+      this.models=null;
+      this.catalogLoading=false;
+      this.catalogError='';
+      if(this.isModelConfiguration || !this.isFlecket) return;
+      this.catalogLoading=true;
+      try{
+        const data=await this.api('/api/robot-settings/flecket-models');
+        if(request===this.catalogRequest){
+          this.models=data.models;
+          if(this.selectedAgent && !this.agentVoices.some(v=>v.id===this.conversationDraft.voice)) this.conversationDraft.voice='';
+        }
+      }catch(e){ if(request===this.catalogRequest) this.catalogError=e.message; }
+      finally{ if(request===this.catalogRequest) this.catalogLoading=false; }
+    },
+    async refreshUsage(){
+      const request=++this.usageRequest;
+      this.usage=null;
+      this.usageError='';
+      if(this.isModelConfiguration || !this.isFlecket || this.noDevice || !this.conversationProfile.cloud_device_key) return;
+      try{
+        const usage=await this.api('/api/robot-settings/flecket-usage');
+        if(request===this.usageRequest) this.usage=usage;
+      }catch(e){ if(request===this.usageRequest) this.usageError=e.message; }
+    },
+    async applyProviderKey(){
+      const draft=this.conversationDraft;
+      if(this.noDevice || this.conversationBusy || this.keyBusy || !draft.api_key.trim()) return;
+      this.keyBusy=true; this.err=''; this.msg='';
+      try{
+        const result=await this.api('/api/robot-settings/provider-key',{method:'PUT',
+          headers:{'Content-Type':'application/json'},body:JSON.stringify({provider:draft.provider,api_key:draft.api_key.trim()})});
+        draft.api_key='';
+        this.status.conversation=result.conversation;
+        this.msg='API Key 已保存';
+        await this.refreshUsage();
+      }catch(e){ this.err=e.message; }
+      finally{ this.keyBusy=false; }
+    },
+    chooseRobotAgent(model){
+      if(!this.agentOptions.some(agent=>agent.id===model)) return;
+      const url=new URL(this.conversationDraft.url);
+      url.searchParams.set('model',model);
+      this.conversationDraft.url=url.toString();
+      this.conversationDraft.voice='';
     },
     selectAgent(model){
       if(!model) return;
@@ -202,15 +303,21 @@ createApp({
         Object.assign(this.conversationDraft,{url:url.toString(),voice:'',prompt:''});
       }catch(e){ this.err='请先填写有效的 Agent 服务地址'; }
     },
+    resetConversationDraft(){
+      this.conversationDraft.provider=this.conversation.default_provider;
+      this.changeConversationProvider();
+    },
     changeConversationProvider(){
       const provider=this.conversationDraft.provider;
       const profile=this.conversation.profiles?.[provider] || {};
       this.conversationDraft={provider,voice:'',prompt:'',camera:false,url:'',allow_barge_in:false,...profile,api_key:''};
+      this.refreshCatalog();
+      this.refreshUsage();
     },
     conversationPayload(){
       const d=this.conversationDraft;
       if(this.isModelConfiguration) return d;
-      return {provider:d.provider,voice:d.voice,prompt:d.prompt,camera:d.camera,allow_barge_in:d.allow_barge_in};
+      return {provider:d.provider,model:this.robotModel,voice:this.isFlecket && this.agentVoices.length===1 ? '' : d.voice,prompt:d.prompt,camera:d.camera,allow_barge_in:d.allow_barge_in};
     },
     async saveConversation(){
       if(this.noDevice || this.conversationBusy) return;
@@ -219,7 +326,7 @@ createApp({
         const d=await this.api('/api/robot-settings/conversation',{method:'POST',
           headers:{'Content-Type':'application/json'},body:JSON.stringify(this.conversationPayload())});
         this.status.conversation=d.conversation;
-        Object.assign(this.conversationDraft,d.conversation,{api_key:''});
+        this.resetConversationDraft();
         this.msg='模型选择已保存，机器人将自动重连';
       }catch(e){ this.err='保存失败：'+e.message; }
       finally{ this.conversationBusy=false; }
@@ -247,7 +354,11 @@ createApp({
       finally{ this.perceptionBusy=false; }
     },
   },
-  mounted(){ this.load(); },
+  mounted(){
+    this.load();
+    if(!this.isModelConfiguration) this.speakerTimer=setInterval(()=>this.refreshSpeaker(),4000);
+  },
+  beforeUnmount(){ clearInterval(this.speakerTimer); },
 }).mount('#robotApp');
 </script>
 {% endblock %}
