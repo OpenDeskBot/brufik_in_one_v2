@@ -245,12 +245,12 @@ def load_face_expr_scenes_file(
         ensure_face_design_file,
     )
 
-    if seed_if_missing:
-        ensure_face_design_file(device_id=device_id)
     design = _load_face_design_cached(device_id=device_id)
+    if design is None and seed_if_missing:
+        design = ensure_face_design_file(device_id=device_id)
     if not isinstance(design, dict):
         return None if not seed_if_missing else []
-    return emotions_as_scenes(design)
+    return emotions_as_scenes(design, device_id=device_id)
 
 
 def save_face_expr_scenes_file(rows: list[dict[str, Any]], *, device_id: str | None = None) -> list[dict[str, Any]]:

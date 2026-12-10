@@ -37,8 +37,11 @@ def load_face_asset_library() -> dict[str, Any]:
     return _read_catalog(str(path), path.stat().st_mtime_ns)["library"]
 
 
-def find_face_asset(name: str) -> tuple[dict[str, Any], str] | None:
-    doc = load_face_asset_catalog()
+def find_face_asset(name: str, device_id: str | None = None) -> tuple[dict[str, Any], str] | None:
+    from deskbot_server.dao.face_install_store import installed
+
+    pack = installed(device_id)
+    doc = pack.library if pack else load_face_asset_catalog()
     want = str(name).strip().lower()
     for entry in doc["assets"]:
         if want in [entry["id"], *entry["aliases"]]:

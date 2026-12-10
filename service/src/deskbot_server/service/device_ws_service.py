@@ -437,7 +437,9 @@ class DeviceWsService(metaclass=SingletonMeta):
             return {"ok": False, "error": "当前 ROM 不支持设备工具，请升级固件"}
         if op == "image" and "image_rgb565_v1" not in entry.capabilities:
             return {"ok": False, "error": "当前 ROM 不支持图片显示，请升级固件"}
-        if op not in {"volume", "image", "stop_image"} or len(entry.rom_waiters) >= 8:
+        if op == "reload_face_pack" and "face_pack_restart_v1" not in entry.capabilities:
+            return {"ok": False, "error": "资源已分配，请手动重启当前设备以安装"}
+        if op not in {"volume", "image", "stop_image", "reload_face_pack"} or len(entry.rom_waiters) >= 8:
             return {"ok": False, "error": "设备指令无效或过于繁忙"}
         command_id = uuid.uuid4().hex
         future = asyncio.get_running_loop().create_future()

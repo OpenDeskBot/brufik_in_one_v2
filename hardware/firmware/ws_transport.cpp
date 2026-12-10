@@ -180,7 +180,7 @@ bool setup_ws_transport(void) {
       s_connect_attempt_ms = 0;
       char hello[512];
       snprintf(hello, sizeof(hello),
-               "{\"type\":\"device_hello\",\"capabilities\":[\"pb_stream_v1\",\"pb_epoch_v1\",\"pb_playback_progress_v1\",\"raw_preview_pcm_v1\",\"anim_id_v1\",\"phoneme_id_v1\",\"anim_frame_id_v1\",\"pcm_lipsync_v1\",\"local_face_pack_v1\",\"local_idle_v1\",\"pb_compact_v1\",\"audio_bin_v1\",\"ack_bin_v1\",\"rom_tools_v1\",\"image_rgb565_v1\"],\"anim_version\":\"%s\"}",
+               "{\"type\":\"device_hello\",\"capabilities\":[\"pb_stream_v1\",\"pb_epoch_v1\",\"pb_playback_progress_v1\",\"raw_preview_pcm_v1\",\"anim_id_v1\",\"phoneme_id_v1\",\"anim_frame_id_v1\",\"pcm_lipsync_v1\",\"local_face_pack_v1\",\"face_pack_restart_v1\",\"local_idle_v1\",\"pb_compact_v1\",\"audio_bin_v1\",\"ack_bin_v1\",\"rom_tools_v1\",\"image_rgb565_v1\"],\"anim_version\":\"%s\"}",
                face_assets_version());
       (void)ws_transport_enqueue_state(hello);
       mic_set_ws_state(kMicWsOk);

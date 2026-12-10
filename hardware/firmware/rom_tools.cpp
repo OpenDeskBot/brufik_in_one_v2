@@ -1,5 +1,7 @@
 #include "rom_tools.h"
 #include "rom_control.h"
+#include "face_assets.h"
+#include <esp_system.h>
 #include "display.h"
 #include "speaker.h"
 #include "ws_transport.h"
@@ -56,6 +58,23 @@ bool rom_tools_handle_frame(uint8_t* data,size_t length) {
       rom_tools_report(id,false,"error","invalid_volume_value");return true;
     }
     speaker_set_volume(target);rom_tools_report(id,true,"completed",nullptr,speaker_get_volume());return true;
+  }
+  if (strcmp(op, "reload_face_pack") == 0 && frame.bin_len == 0) {
+    const char* version = args["version"] | "";
+    if (strlen(version) != 16 || strspn(version, "0123456789abcdef") != 16) {
+      rom_tools_report(id, false, "error", "invalid_pack_version");
+      return true;
+    }
+    if (strcmp(version, face_assets_version()) != 0) {
+      // Bootstrap validates and installs into the inactive flash slot on restart.
+      auto reboot = [](void*) { vTaskDelay(pdMS_TO_TICKS(1200)); esp_restart(); };
+      if (xTaskCreate(reboot, "face_restart", 3072, nullptr, 1, nullptr) != pdPASS) {
+        rom_tools_report(id, false, "error", "device_busy");
+        return true;
+      }
+    }
+    rom_tools_report(id, true, "completed");
+    return true;
   }
   if(strcmp(op,"stop_image")==0 && frame.bin_len==0){display_stop_image();rom_tools_report(id,true,"completed");return true;}
   if(strcmp(op,"image")==0){

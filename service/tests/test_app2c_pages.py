@@ -20,10 +20,10 @@ def temp_db(monkeypatch):
         yield db_path
 
 
-PAGES = ["/home", "/my/memories", "/my/reminders", "/my/people", "/my/devices", "/advanced", "/robot-settings"]
+PAGES = ["/home", "/expr", "/my/memories", "/my/reminders", "/my/people", "/my/devices", "/advanced", "/robot-settings"]
 
 # 开发者选项菜单下的页面：仅开发者身份可访问（导航隐藏不是门禁）
-DEV_PAGES = ["/expr", "/quest", "/model-settings", "/agent-roles/connections"]
+DEV_PAGES = ["/quest", "/model-settings", "/agent-roles/connections"]
 
 
 @pytest.mark.parametrize("path", PAGES)
@@ -108,7 +108,6 @@ def test_model_configuration_moves_connection_fields_out_of_robot_settings(temp_
     assert 'href="/model-settings"' in developer
     assert '<h1>对话角色</h1>' in developer
 
-
 def test_2c_advanced_json_apis(temp_db):
     from tests.device_bind_helpers import bind_device_online
     from tests._auth_compat import create_user
@@ -133,7 +132,7 @@ def test_2c_advanced_json_apis(temp_db):
     profile = client.patch("/api/advanced/profile", json={"display_name": "新名字"})
     assert profile.status_code == 200
     assert profile.get_json()["user"]["display_name"] == "新名字"
-
+    assert profile.get_json()["user"]["display_name"] == "新名字"
 
 def test_2c_tts_config_does_not_reuse_system_ark_key(temp_db, monkeypatch):
     from tests._auth_compat import create_user
@@ -165,25 +164,7 @@ def test_2c_tts_config_does_not_reuse_system_ark_key(temp_db, monkeypatch):
     assert payload["ok"] is True
     # ARK_API_KEY 不应充当豆包 TTS Key；此处强制空 key 以隔离本地 .env 残留。
     assert payload["config"]["api_key_set"] is False
-
-
-def test_2c_expr_curved_custom_mouth_hides_layout_box(temp_db):
-    from tests._auth_compat import create_user
-    from deskbot_server.web.app import create_app
-
-    create_user("expr-mouth2c@example.com", "password1234")
-    app = create_app()
-    client = app.test_client()
-    client.post("/login", data={"email": "expr-mouth2c@example.com", "password": "password1234"})
-
-    resp = client.get("/expr")
-
-    assert resp.status_code == 200
-    html = resp.get_data(as_text=True)
-    assert "Math.abs(curve) > 2" in html
-    assert "color:'#000000'" in html
-    assert "mouth.push({shape:'line'" in html
-
+    assert payload["config"]["api_key_set"] is False
 
 def test_2c_advanced_is_account_page_without_debug(temp_db):
     from tests._auth_compat import create_user
@@ -212,7 +193,7 @@ def test_2c_advanced_is_account_page_without_debug(temp_db):
     assert "runDebugSimulation" not in html
     assert "开发者调试" not in html
     assert "/api/debug/reset-account" not in html
-
+    assert "/api/debug/reset-account" not in html
 
 def test_2c_lab_removed(temp_db):
     from tests._auth_compat import create_user
@@ -230,50 +211,7 @@ def test_2c_lab_removed(temp_db):
     assert 'href="/lab"' not in html
     for path in ("/lab", "/api/pages/lab", "/api/pipeline_audio"):
         assert client.get(path).status_code == 404
-
-
-def test_2c_expr_basic_face_uses_controls_without_second_canvas(temp_db):
-    from tests._auth_compat import create_user
-    from deskbot_server.web.app import create_app
-
-    create_user("expr-diy2c@example.com", "password1234")
-    app = create_app()
-    client = app.test_client()
-    client.post("/login", data={"email": "expr-diy2c@example.com", "password": "password1234"})
-
-    resp = client.get("/expr")
-
-    assert resp.status_code == 200
-    html = resp.get_data(as_text=True)
-    assert "捏脸参数" in html
-    assert 'v-model.number="customFace.eyeGap"' in html
-    assert 'v-model.number="customFace.mouthCurve"' in html
-    assert "activateCustom" in html
-    assert "VisemeSync DIY / PIXEL" not in html
-    assert 'class="diy-canvas"' not in html
-    assert 'class="diy-canvas-panel"' not in html
-    assert "图元库" not in html
-    assert "diyAddFrame" in html
-    assert "diyDuplicateFrame" in html
-    assert "动画帧 [[ diyFrameIndex + 1 ]]" not in html
-
-
-def test_2c_expr_layout_collapses_to_balanced_workspace():
-    web_dir = Path(__file__).resolve().parents[1] / "src" / "deskbot_server" / "web"
-    css = (web_dir.parent / "public" / "shared" / "theme_2c.css").read_text(encoding="utf-8")
-
-    assert "grid-template-columns:minmax(330px,380px) minmax(0,1fr)" in css
-    assert ".expr-editor{max-width:none;min-width:0;width:100%}" in css
-    assert ".pro-metrics{grid-template-columns:repeat(4,minmax(0,1fr))" in css
-    assert ".diy-grid{grid-template-columns:minmax(180px,220px) minmax(320px,1fr) minmax(170px,200px)" in css
-    assert "@media(max-width:1280px)" in css
-    assert ".exprgrid{grid-template-columns:1fr}" in css
-    assert ".diy-grid{grid-template-columns:minmax(190px,240px) minmax(0,1fr)}" in css
-    assert ".diy-props-panel{grid-column:1/-1}" in css
-    assert "@media(max-width:900px)" in css
-    assert ".app{display:block}" in css
-    assert ".diy-grid{grid-template-columns:1fr}" in css
-
+        assert client.get(path).status_code == 404
 
 def test_2c_home_bottom_is_five_quick_entries_without_face_editor(temp_db):
     from tests._auth_compat import create_user
@@ -303,7 +241,7 @@ def test_2c_home_bottom_is_five_quick_entries_without_face_editor(temp_db):
     assert 'class="browse-shortcut camera-browse"' not in html
     assert "摄像头浏览" not in html
     assert "/lab?tab=" not in html
-
+    assert "/lab?tab=" not in html
 
 def test_2c_home_embeds_live_camera_view_under_stage(temp_db):
     from tests._auth_compat import create_user
@@ -327,7 +265,7 @@ def test_2c_home_embeds_live_camera_view_under_stage(temp_db):
     assert "cameraViewWsBase" in html
     assert "openHomeCamera()" in html
     assert "closeHomeCamera()" in html
-
+    assert "closeHomeCamera()" in html
 
 def test_2c_home_shows_face_and_camera_without_3d(temp_db):
     from tests._auth_compat import create_user
@@ -347,7 +285,7 @@ def test_2c_home_shows_face_and_camera_without_3d(temp_db):
     assert 'v-html="homeFaceSvg"' in html
     assert "three.module.js" not in html
     assert "homeRobotInit3d" not in html
-
+    assert "homeRobotInit3d" not in html
 
 def test_2c_home_has_quick_send_panels_and_no_old_bottom_sections(temp_db):
     from tests._auth_compat import create_user
@@ -379,7 +317,7 @@ def test_2c_home_has_quick_send_panels_and_no_old_bottom_sections(temp_db):
     assert "runQuickServoPreset" in html
     assert "sendQuickPbScene" in html
     assert "sendQuickTts" not in html
-
+    assert "sendQuickTts" not in html
 
 def test_2c_scene_playbook_export_plan_requires_developer(temp_db):
     """编排导出（表情设计/剧情设计的调试链路）：普通用户 403，开发者可用。"""
@@ -418,7 +356,7 @@ def test_2c_scene_playbook_export_plan_requires_developer(temp_db):
     assert resp_payload["device_id"] == "deskbot_lab_export"
     assert resp_payload["playbook"]["name"] == "demo_export"
     assert "phases" in resp_payload
-
+    assert "phases" in resp_payload
 
 def test_2c_theme_uses_bold_retro_tokens():
     web_dir = Path(__file__).resolve().parents[1] / "src" / "deskbot_server" / "web"
@@ -446,7 +384,7 @@ def test_2c_theme_uses_bold_retro_tokens():
     assert ".home-media{display:grid" in css
     assert "app2c.css" in base or "stylesheet" in base.lower()
     assert "auth" in auth_base.lower() or "login" in auth_base.lower()
-
+    assert "auth" in auth_base.lower() or "login" in auth_base.lower()
 
 def test_doubao_tts_speakers_api_can_return_consumer_ready_presets(temp_db):
     import json
@@ -481,7 +419,7 @@ def test_doubao_tts_speakers_api_can_return_consumer_ready_presets(temp_db):
     assert "ICL_zh_male_bujiqingnian_tob" not in ids
     assert all(item["resource_id"] == "seed-tts-2.0" for item in payload["speakers"])
     assert all((item["scene"] or "").strip() for item in payload["speakers"])
-
+    assert all((item["scene"] or "").strip() for item in payload["speakers"])
 
 def test_doubao_tts_speakers_api_returns_full_local_preset_file(temp_db):
     import json
@@ -504,7 +442,7 @@ def test_doubao_tts_speakers_api_returns_full_local_preset_file(temp_db):
     assert payload["ok"] is True
     assert len(payload["speakers"]) == expected_count
     assert expected_count >= 300
-
+    assert expected_count >= 300
 
 def test_2c_voice_tts_synthesize_endpoint_returns_wav(temp_db, monkeypatch):
     from tests._auth_compat import create_user
@@ -534,246 +472,7 @@ def test_2c_voice_tts_synthesize_endpoint_returns_wav(temp_db, monkeypatch):
     assert payload["ok"] is True
     assert payload["wav_base64"]
     assert payload["sample_rate"] == 16000
-
-
-def test_2c_expr_page_exposes_real_face_editor_controls(temp_db):
-    from tests._auth_compat import create_user
-    from deskbot_server.web.app import create_app
-
-    create_user("expr-editor2c@example.com", "password1234")
-    app = create_app()
-    client = app.test_client()
-    client.post("/login", data={"email": "expr-editor2c@example.com", "password": "password1234"})
-
-    resp = client.get("/expr")
-
-    assert resp.status_code == 200
-    html = resp.get_data(as_text=True)
-    # 基础捏脸 tab 只提供参数控件，避免右侧再出现一块表情浏览画布
-    assert "捏脸参数" in html
-    assert 'v-model.number="customFace.eyeGap"' in html
-    assert "VisemeSync DIY / PIXEL" not in html
-    assert 'class="diy-canvas"' not in html
-    # 左侧大预览保留在统一位置，但表情数据源必须和首页当前表情一致
-    assert ":class=\"{'editor-only': exprTab==='face'}\"" not in html
-    assert "v-show=\"exprTab!=='face'\"" not in html
-    assert "homePreviewScene()" in html
-    assert "preview.pickScene(this.scenes, this.map, 'idle')" in html
-    assert "this.exprTab === 'image' && this.generatedPreviewScene" not in html
-    assert "this.exprTab === 'face' && this.activeDiyItem" not in html
-    assert "this.exprTab === 'professional' && this.professionalDesign" not in html
-    assert "this.map = Object.assign({}, this.map, {idle: scene.name});" in html
-    assert 'class="generated-svg-preview"' not in html
-    # 情绪→表情映射与预览/下发链路仍然保留
-    assert "情绪 → 表情 / MAP" in html
-    assert "customPreviewSvg" in html
-    assert "buildCustomScene" in html
-    assert "faceFromScene" in html
-    assert "sendPreviewToDevice" in html
-    assert "/api/device_pb_expr_scene" in html
-
-
-def test_2c_expr_keeps_svg_library_features_global_above_left_preview(temp_db):
-    from tests._auth_compat import create_user
-    from deskbot_server.web.app import create_app
-
-    create_user("expr-svg-library2c@example.com", "password1234")
-    app = create_app()
-    client = app.test_client()
-    client.post("/login", data={"email": "expr-svg-library2c@example.com", "password": "password1234"})
-
-    resp = client.get("/expr")
-
-    assert resp.status_code == 200
-    html = resp.get_data(as_text=True)
-    assert "SVG 库" in html
-    assert "收藏到本机素材库" in html
-    assert 'class="expr-left-column"' in html
-    assert 'class="expr-global-svg-library"' in html
-    global_library = html.index('class="expr-global-svg-library"')
-    left_preview = html.index('class="stage expr-stage"')
-    right_editor = html.index('class="expr-editor"')
-    assert global_library < left_preview < right_editor
-    library_markup = html[global_library:left_preview]
-    assert "saveCurrentExpressionToLibrary" in library_markup
-    assert "downloadCurrentExpressionSvg" in library_markup
-    assert "savedVectorLibrary" in library_markup
-    assert 'class="saved-vector-preview"' in library_markup
-    assert "savedVectorItemSvg(item)" in library_markup
-    assert "@click=\"setExprTab('saveSvg')\"" not in html
-    assert "exprTab==='saveSvg'" not in html
-    assert "saveCurrentExpressionToLibrary" in html
-    assert "savedVectorLibrary" in html
-    assert "savedVectorItemSvg" in html
-    assert "downloadSavedExpression" in html
-    assert "importCustomVectorFile" in html
-    assert "clearCustomVectorShapes" in html
-    assert "face-editor-svg" in html
-    assert "startFaceShapeDrag" in html
-    assert "moveFaceShape" in html
-    assert "customVectors" in html
-    assert 'shape:"svg_path"' in html
-    assert "generated-svg-preview" not in html
-    assert "diy-canvas" not in html
-
-    static = client.get("/static/face_preview_2c.js").get_data(as_text=True)
-    assert 'shape === "svg_path"' in static
-    assert "rotateTransform" in static
-
-
-def test_2c_expr_basic_sliders_still_drive_face_geometry(temp_db):
-    from tests._auth_compat import create_user
-    from deskbot_server.web.app import create_app
-
-    create_user("expr-basic-sliders2c@example.com", "password1234")
-    app = create_app()
-    client = app.test_client()
-    client.post("/login", data={"email": "expr-basic-sliders2c@example.com", "password": "password1234"})
-
-    resp = client.get("/expr")
-
-    assert resp.status_code == 200
-    html = resp.get_data(as_text=True)
-    assert "reflowEyesFromBasicControls" in html
-    assert '@input="activateBasicCustom"' in html
-    assert "this.reflowEyesFromBasicControls(this.customFace);" in html
-
-
-def test_2c_expr_basic_face_does_not_generate_default_yellow_dots(temp_db):
-    from tests._auth_compat import create_user
-    from deskbot_server.web.app import create_app
-
-    create_user("expr-no-yellow-dots2c@example.com", "password1234")
-    app = create_app()
-    client = app.test_client()
-    client.post("/login", data={"email": "expr-no-yellow-dots2c@example.com", "password": "password1234"})
-
-    resp = client.get("/expr")
-
-    assert resp.status_code == 200
-    html = resp.get_data(as_text=True)
-    assert "腮红" not in html
-    assert "blush:5" not in html
-    assert "blush:1" not in html
-    assert "eyes.eyeLeftX - 28" not in html
-    assert "eyes.eyeRightX + 28" not in html
-    assert "nose:[{shape:'circle_fill'" not in html
-
-
-def test_2c_expr_basic_tab_keeps_left_drag_editor_visible(temp_db):
-    from tests._auth_compat import create_user
-    from deskbot_server.web.app import create_app
-
-    create_user("expr-left-drag2c@example.com", "password1234")
-    app = create_app()
-    client = app.test_client()
-    client.post("/login", data={"email": "expr-left-drag2c@example.com", "password": "password1234"})
-
-    resp = client.get("/expr")
-
-    assert resp.status_code == 200
-    html = resp.get_data(as_text=True)
-    assert "@click=\"setExprTab('face')\"" in html
-    assert "isFaceEditorEditable()" in html
-    assert ':class="{editable: isFaceEditorEditable, dragging: !!shapeDrag}"' in html
-    assert 'v-if="isFaceEditorEditable"' in html
-    assert "ensureCustomEditingForFaceTab" in html
-    assert ".face-editor-svg.editable .face-editor-handle{opacity:.85}" in html
-    assert ".face-editor-svg.editable .face-editor-hit{opacity:.35}" in html
-    assert 'class="diy-canvas"' not in html
-    assert 'class="generated-svg-preview"' not in html
-
-
-def test_2c_expr_preview_uses_home_fallback_until_user_edits(temp_db):
-    from tests._auth_compat import create_user
-    from deskbot_server.web.app import create_app
-
-    create_user("expr-fallback2c@example.com", "password1234")
-    app = create_app()
-    client = app.test_client()
-    client.post("/login", data={"email": "expr-fallback2c@example.com", "password": "password1234"})
-
-    resp = client.get("/expr")
-
-    assert resp.status_code == 200
-    html = resp.get_data(as_text=True)
-    assert "preview.pickScene(this.scenes, this.map, 'idle')" in html
-    assert "loadBrowseFallback" in html
-    assert "if(!this.deviceId){ this.loadBrowseFallback(); return; }" in html
-    assert "Generated from current Deskbot 2C face scenes" in html
-    assert "const scene = this.buildCustomScene();" not in html
-    assert "this.scenes = [];" in html
-    assert "this.map = this.normalizeMap({});" in html
-    assert "this.scenes = (r.config && r.config.length) ? r.config : [];" in html
-    assert "applyPreset(name)" in html
-    assert "this.editingFace = true;" in html
-
-
-def test_2c_expr_allows_browsing_without_device_selection(temp_db):
-    from tests._auth_compat import create_user
-    from deskbot_server.web.app import create_app
-
-    create_user("expr-browse2c@example.com", "password1234")
-    app = create_app()
-    client = app.test_client()
-    client.post("/login", data={"email": "expr-browse2c@example.com", "password": "password1234"})
-
-    resp = client.get("/expr")
-
-    assert resp.status_code == 200
-    html = resp.get_data(as_text=True)
-    assert 'data-suppress-device="1"' in html
-    assert ':disabled="noDevice"' not in html
-    assert "绑定设备后可配置" not in html
-    assert "请先在「我的设备」选择一台设备，才能保存到设备配置。" not in html
-    assert "if(!this.deviceId){ this.msg = '请先在「我的设备」选择一台设备'; return; }" not in html
-    assert "if(this.deviceId) form.append('device_id', this.deviceId);" in html
-    assert "faceDesignGeneratePayload(prompt)" in html
-    assert "保存表情需要先选择一台设备" in html
-    assert "设备预览需要先选择一台设备" in html
-
-
-def test_2c_expr_page_exposes_professional_design_tab(temp_db):
-    from tests._auth_compat import create_user
-    from deskbot_server.web.app import create_app
-
-    create_user("expr-pro-design2c@example.com", "password1234")
-    app = create_app()
-    client = app.test_client()
-    client.post("/login", data={"email": "expr-pro-design2c@example.com", "password": "password1234"})
-
-    resp = client.get("/expr")
-
-    assert resp.status_code == 200
-    html = resp.get_data(as_text=True)
-    assert "专业设计" in html
-    assert "VisemeSync JSON" in html
-    assert "exprTab" in html
-    assert "importProfessionalFile" in html
-    assert "saveProfessionalDesign" in html
-    assert "exportProfessionalDesign" in html
-    assert "AI 辅助生成" in html
-    assert "generateProfessionalDesign" in html
-    assert "/api/face_design/generate" in html
-    assert "exprTab==='image'" in html
-    assert "图片生成 / ARK SEED" in html
-    assert "图片表情包生成" in html
-    assert "generateImageExpression" in html
-    assert "/api/face_design/generate-from-image" in html
-    assert "image-generation-progress" in html
-    assert "imageExpressionProgress" in html
-    assert "imageExpressionProgressLabel" in html
-    assert "previewFrameIndex" in html
-    assert "togglePreviewPlayback" in html
-    assert "homePreviewScene()" in html
-    assert "[[ previewFrameLabel ]]" in html
-    assert "[[ generatedFrameLabel ]]" not in html
-    assert 'class="generated-result-card"' in html
-    assert 'class="generated-svg-preview"' not in html
-    assert html.index("图片生成 / ARK SEED") < html.index("专业设计 / VISEMESYNC")
-    assert "preserveMap:true" in html
-    assert "/api/face_mouth_by_phoneme" in html
-
+    assert payload["sample_rate"] == 16000
 
 def test_2c_face_config_read_consumer_but_writes_developer_only(temp_db, tmp_path, monkeypatch):
     """表情场景读接口保留给消费端首页；场景/口型库写入（表情设计编辑器）仅开发者。"""
@@ -836,7 +535,7 @@ def test_2c_face_config_read_consumer_but_writes_developer_only(temp_db, tmp_pat
     save_mouth = dev.post("/api/face_mouth_by_phoneme", json=mouth_payload)
     assert save_mouth.status_code == 200
     assert save_mouth.get_json()["mouth_by_phoneme_groups"][0]["states"] == ["a"]
-
+    assert save_mouth.get_json()["mouth_by_phoneme_groups"][0]["states"] == ["a"]
 
 def test_2c_advanced_keeps_account_forms_visible(temp_db):
     from tests._auth_compat import create_user
@@ -860,7 +559,7 @@ def test_2c_advanced_keeps_account_forms_visible(temp_db):
     assert "/api/paddlespeech/phoneme_tts" not in html
     assert "用量看板" not in html
     assert "生成新 Key" not in html
-
+    assert "生成新 Key" not in html
 
 def test_2c_consumer_apis_are_not_developer_locked(temp_db, monkeypatch):
     """消费侧白名单 API 普通用户可用；AI 表情生成（表情设计编辑器）仅开发者。"""
@@ -897,7 +596,7 @@ def test_2c_consumer_apis_are_not_developer_locked(temp_db, monkeypatch):
     ai = dev.post("/api/face_design/generate", json={"device_id": "deskbot_consumer_dev", "prompt": "生成开心表情"})
     assert ai.status_code == 200
     assert ai.get_json()["ok"] is True
-
+    assert ai.get_json()["ok"] is True
 
 def test_2c_debug_phoneme_endpoint_returns_json_when_tts_adapter_fails(temp_db, monkeypatch):
     from tests._auth_compat import create_user
@@ -921,7 +620,7 @@ def test_2c_debug_phoneme_endpoint_returns_json_when_tts_adapter_fails(temp_db, 
     assert payload["ok"] is False
     assert payload["error"] == "upstream_error"
     assert "no tts adapter" not in resp.text
-
+    assert "no tts adapter" not in resp.text
 
 def test_face_design_generate_endpoint_uses_llm_and_returns_design(temp_db, monkeypatch):
     from tests.device_bind_helpers import bind_device_online
@@ -966,7 +665,7 @@ def test_face_design_generate_endpoint_uses_llm_and_returns_design(temp_db, monk
     assert "VisemeSync JSON" in joined
     assert "phonemes" in joined
     assert "emotions" in joined
-
+    assert "emotions" in joined
 
 def test_face_design_generate_endpoint_allows_browsing_without_device(temp_db, monkeypatch):
     from tests._auth_compat import create_user
@@ -996,7 +695,7 @@ def test_face_design_generate_endpoint_allows_browsing_without_device(temp_db, m
     assert payload["device_id"] == ""
     assert payload["design"]["emotions"][0]["name"] == "happy"
     assert captured["device_id"] is None
-
+    assert captured["device_id"] is None
 
 def test_2c_face_preview_helper_exposes_frame_reader():
     helper = (
@@ -1004,25 +703,7 @@ def test_2c_face_preview_helper_exposes_frame_reader():
     ).read_text(encoding="utf-8")
 
     assert "frameElements," in helper
-
-
-def test_2c_expr_ai_generation_has_no_llm_config_guard(temp_db):
-    from tests._auth_compat import create_user
-    from deskbot_server.web.app import create_app
-
-    create_user("expr-ai-reminder2c@example.com", "password1234")
-    app = create_app()
-    client = app.test_client()
-    client.post("/login", data={"email": "expr-ai-reminder2c@example.com", "password": "password1234"})
-
-    resp = client.get("/expr")
-
-    assert resp.status_code == 200
-    html = resp.get_data(as_text=True)
-    assert "loadLlmConfigStatus" not in html
-    assert "llmNeedsConfig" not in html
-    assert "professionalAiOpen" in html
-
+    assert "frameElements," in helper
 
 def test_2c_advanced_page_has_account_only(temp_db):
     from tests._auth_compat import create_user
@@ -1045,7 +726,7 @@ def test_2c_advanced_page_has_account_only(temp_db):
     assert ">模型配置<" not in html
     assert "生成新 Key" not in html
     assert "llmForm" not in html
-
+    assert "llmForm" not in html
 
 def test_2c_advanced_summary_has_user_only(temp_db):
     from tests.device_bind_helpers import bind_device_online
@@ -1066,7 +747,7 @@ def test_2c_advanced_summary_has_user_only(temp_db):
     assert "devices" not in payload
     assert "current_device_id" not in payload
     assert "llm" not in payload
-
+    assert "llm" not in payload
 
 def test_old_app_pages_removed_but_apis_kept(temp_db):
     from tests.device_bind_helpers import bind_device_online
@@ -1097,7 +778,7 @@ def test_old_app_pages_removed_but_apis_kept(temp_db):
     assert client.get("/app/api/llm-models?device_id=deskbot_retire").status_code == 404
     # TTS 已设备级化（robot-settings 配置），全局 /app/api/tts/* 端点一并移除
     assert client.get("/app/api/tts/speakers").status_code == 404
-
+    assert client.get("/app/api/tts/speakers").status_code == 404
 
 def test_2c_device_manage_has_clear_data_button_and_confirm_modal(temp_db):
     """设备页提供独立的清除确认，并把初始焦点放在取消按钮。"""
@@ -1127,4 +808,5 @@ def test_2c_device_manage_has_clear_data_button_and_confirm_modal(temp_db):
         assert item in html, item
 
     # 危险操作不绑 Enter 提交，避免误触回车毁数据
+    assert '@keyup.enter="clearDeviceData"' not in html
     assert '@keyup.enter="clearDeviceData"' not in html

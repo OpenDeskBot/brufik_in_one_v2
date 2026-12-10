@@ -123,7 +123,7 @@ def test_static_pages_are_public_but_page_data_is_protected(database):
             assert "owner@example.com" not in response.text
         assert client.get("/api/pages/home").status_code == 401
         member = {"X-Deskbot-Debug-Token": issue_debug_ws_token("member").token}
-        assert client.get("/api/pages/expr", headers=member).status_code == 403
+        assert client.get("/api/pages/expr", headers=member).status_code == 200
         assert client.get("/api/pages/home", headers=member).status_code == 200
         owner = {"X-Deskbot-Debug-Token": issue_debug_ws_token("owner").token}
         users = client.get("/api/pages/dev/users", headers=owner)

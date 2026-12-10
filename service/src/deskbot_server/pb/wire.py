@@ -82,7 +82,7 @@ def build_pb_wire_pairs(
     if not segs and not moves and not servo_plan:
         raise ValueError("empty audio segments")
     move_steps = expand_llm_moves(moves, device_id=device_id)
-    anim_frames, anim_version = expand_local_anims(anims)
+    anim_frames, anim_version = expand_local_anims(anims, device_id)
     parallel_anim: list[dict[str, Any] | None] | None = None
 
     leading_n = max(0, int(leading_move_steps or 0))

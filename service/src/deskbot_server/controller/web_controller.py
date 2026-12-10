@@ -338,7 +338,7 @@ async def api_device_servo(request: Request) -> JSONResponse:
     from deskbot_server.service.pb_service import PbService
 
     pb_seq = PbService().build_servo_pb_seq(
-        PbBlock.from_wire(payload), level=pb_level, action=PbAction.from_wire(act), scene_name=with_scene,
+        PbBlock.from_wire(payload), level=pb_level, action=PbAction.from_wire(act), scene_name=with_scene, device_id=dev,
     )
     scene_frames = len(pb_seq.entries)-1
     scene_req = req_id if scene_frames else None
@@ -466,7 +466,7 @@ async def api_device_face_play(request: Request) -> JSONResponse:
         doc = await run_blocking(_load_face_design_cached, device_id=dev)
         if not isinstance(doc, dict):
             doc = await run_blocking(ensure_face_design_file, device_id=dev)
-        ent = resolve_face_expression(doc, kind=kind_q, name=name_q)
+        ent = resolve_face_expression(doc, kind=kind_q, name=name_q, device_id=dev)
     except (OSError, json.JSONDecodeError, ValueError) as exc:
         return JSONResponse(status_code=500, content={"ok": False, "error": str(exc), "t": time.time()})
     if ent is None:

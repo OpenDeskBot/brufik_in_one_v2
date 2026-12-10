@@ -41,10 +41,9 @@ def home(request: Request, user: RequireUser):
 
 
 @router.get("/expr")
-@access('developer')
+@access('user')
 @page('app2c/expr.html')
-def expr(request: Request, user: RequireDeveloper):
-    """表情设计：开发者选项下，仅开发者可进入（导航隐藏不是门禁）。"""
+def expr(request: Request, user: RequireUser):
     return render_template(request, "app2c/expr.html", active_nav="expr")
 
 

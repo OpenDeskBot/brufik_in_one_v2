@@ -23,10 +23,10 @@ def bootstrap(request: Request, device_id: str):
 
 @router.get("/api/device/face-pack/{version}")
 @access("public")
-def face_pack(version: str, request: Request):
+def face_pack(version: str, request: Request, target: str | None = None):
     try:
-        _, payload = DeviceBootstrapService().package(version)
-    except KeyError as exc:
+        _, payload = DeviceBootstrapService().package(version, target)
+    except (KeyError, ValueError) as exc:
         raise HTTPException(404, "face package unavailable; refresh bootstrap") from exc
     import hashlib
 

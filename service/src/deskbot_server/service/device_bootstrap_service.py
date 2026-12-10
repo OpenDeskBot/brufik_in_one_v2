@@ -9,6 +9,7 @@ from threading import RLock
 
 from deskbot_server.config import get_config
 from deskbot_server.dao.face_asset_catalog import load_face_asset_library
+from deskbot_server.dao.face_install_store import installed
 from deskbot_server.model.device_discovery import DeviceDiscovery
 from deskbot_server.model.face_package import encode_package
 
@@ -19,8 +20,17 @@ _current = None
 
 
 class DeviceBootstrapService:
-    def package(self, version: str | None = None) -> tuple[dict, bytes]:
+    def package(self, version: str | None = None, device_id: str | None = None) -> tuple[dict, bytes]:
         global _source_version, _current
+        archive = installed(device_id)
+        if archive:
+            current = archive.library["version"]
+            if version is not None and version != current:
+                raise KeyError(version)
+            payload = encode_package(archive.library)
+            return {"version": current, "format": "deskbot-face-v1", "size": len(payload),
+                    "sha256": hashlib.sha256(payload).hexdigest(),
+                    "url": f"/api/device/face-pack/{current}?target={device_id}"}, payload
         bundle = load_face_asset_library()
         with _lock:
             if bundle["version"] != _source_version:
@@ -48,8 +58,11 @@ class DeviceBootstrapService:
         if not re.fullmatch(r"[A-Za-z0-9_.-]{1,80}", device_id):
             raise ValueError("invalid device_id")
         endpoints = DeviceDiscovery.from_server(get_config().get("server", {}))
-        metadata, _ = self.package()
+        metadata, _ = self.package(device_id=device_id)
+        suffix = metadata["url"].partition("?")[2]
         metadata["url"] = f"{endpoints.face_pack_base_url}/{metadata['version']}"
+        if suffix:
+            metadata["url"] += "?" + suffix
         return dict(
             schema=2,
             device_id=device_id,

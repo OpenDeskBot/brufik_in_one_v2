@@ -54,12 +54,24 @@
 | 方法 | 路径 | 用途 |
 |------|------|------|
 | GET | `/home` | 2C 首页 |
-| GET | `/expr` | 表情设置/入口 |
+| GET | `/expr` | 设备与连接 → 表情设计与安装 |
 | GET | `/my/memories` | 我的记忆 |
 | GET | `/my/reminders` | 我的提醒 |
 | GET | `/my/people` | 我的人物/人脸 |
 | GET | `/my/devices` | 我的设备 |
 | GET | `/advanced` | 账户设置 |
+
+### 表情包接口
+
+登录用户可下载指引和示例，并在选择设备之前检查文件。三个 POST 接口均以 `Content-Type: application/zip` 传送原始 ZIP。设备预览与安装须传入校验返回的 `digest` 和当前绑定设备的 `device`。
+
+| 方法 | 路径 | 用途 |
+|------|------|------|
+| GET | `/api/face-library/guide`、`/api/face-library/example` | 下载 SKILL.md 或示例 ZIP |
+| POST | `/api/face-library/check` | 校验完整资源库，返回网页预览所需的关键帧、素材清单和文件摘要 |
+| POST | `/api/face-library/preview` | 传入资源类型 `kind` 和 ID `name`，临时播放并等待设备回执 |
+| POST | `/api/face-library/install` | 完整替换所选设备的待安装资源，支持远程重启的设备可传 `restart=true` |
+| GET | `/api/face-library/status` | 返回在线状态、已分配版本和设备上报的运行版本 |
 
 ### 管理后台页面
 

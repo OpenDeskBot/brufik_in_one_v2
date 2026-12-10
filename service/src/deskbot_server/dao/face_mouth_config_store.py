@@ -99,9 +99,9 @@ def load_face_mouth_cfg_file(
         phonemes_to_mouth_groups,
     )
 
-    if seed_if_missing:
-        ensure_face_design_file(device_id=device_id)
     design = _load_face_design_cached(device_id=device_id)
+    if design is None and seed_if_missing:
+        design = ensure_face_design_file(device_id=device_id)
     if not isinstance(design, dict):
         return None if not seed_if_missing else []
     return phonemes_to_mouth_groups(design)

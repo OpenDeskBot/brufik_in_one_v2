@@ -235,9 +235,13 @@ def test_servo_rejects_nonfinite_angles_before_dispatch(api_client, angle):
 
 def test_servo_scene_has_one_request_and_no_inline_rendering(api_client, monkeypatch):
     _login(api_client)
+    def asset(name, device_id):
+        assert (name, device_id) == ("curious", "device-owner")
+        return {"id": "curious", "frame_ms": [80, 120]}, "test-version"
+
     monkeypatch.setattr(
         "deskbot_server.dao.face_asset_catalog.find_face_asset",
-        lambda _: ({"id": "curious", "frame_ms": [80, 120]}, "test-version"),
+        asset,
     )
     rt = runtime.get_runtime()
     rt.device_ws.send = AsyncMock(return_value=1)

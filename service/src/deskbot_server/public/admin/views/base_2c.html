@@ -69,12 +69,12 @@
         {{ nav('media.page','媒体库','media',active_nav=='media') }}
         <div class="lbl">设备与连接</div>
         {{ nav('robot_settings.page','机器人设置','robot',active_nav=='robot_settings') }}
+        {{ nav('app2c.expr','表情设计与安装','expr',active_nav=='expr') }}
         {{ nav('app2c.devices','我的设备','device',active_nav=='device' or active_nav=='flash') }}
         {{ nav('app2c.miot','米家','miot',active_nav=='miot') }}
         {% if nav_is_developer %}
         <div class="lbl">开发者 · 创作工具</div>
         {{ nav('robot_settings.models','对话角色','robot',active_nav=='agent_roles') }}
-        {{ nav('app2c.expr','表情设计','expr',active_nav=='expr') }}
         {{ nav('quest.page','剧情设计','quest',active_nav=='quest') }}
         <div class="lbl">开发者 · 系统管理</div>
         {{ nav('perception.page','感知服务','service',active_nav=='perception') }}

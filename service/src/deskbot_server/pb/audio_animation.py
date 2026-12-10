@@ -7,13 +7,13 @@ from deskbot_server.dao.face_asset_catalog import find_face_asset
 from deskbot_server.pb.llm_plan import _scale_ms_values
 
 
-def expand_local_anims(anims: list[Any] | None) -> tuple[list[dict[str, Any]], str]:
+def expand_local_anims(anims: list[Any] | None, device_id: str | None = None) -> tuple[list[dict[str, Any]], str]:
     out: list[dict[str, Any]] = []
     version = ""
     # None preserves the legacy default; [] explicitly requests audio-only output.
     for item in (["idle"] if anims is None else anims):
         name = item if isinstance(item, str) else item.get("anim", "")
-        found = find_face_asset(name)
+        found = find_face_asset(name, device_id)
         if found is None:
             raise ValueError(f"animation {name!r} is not in the firmware catalog; save a valid face package first")
         entry, version = found

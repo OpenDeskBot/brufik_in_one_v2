@@ -47,7 +47,7 @@ class PbService(metaclass=SingletonMeta):
                                   chunk_ms=sum(f.ms for f in frames), servo=frames))
         return PbSeq(req=req, entries=tuple(blocks), level=PB_LEVEL_DEBUG, action=PbAction.REPLACE)
 
-    def build_servo_pb_seq(self, head: PbBlock, *, level: int, action: PbAction, scene_name: str = "") -> PbSeq:
+    def build_servo_pb_seq(self, head: PbBlock, *, level: int, action: PbAction, scene_name: str = "", device_id: str | None = None) -> PbSeq:
         """Compose one command with a single request and one completion barrier.
 
         The initial display hold aligns the optional scene after the servo.
@@ -56,7 +56,7 @@ class PbService(metaclass=SingletonMeta):
         """
         from deskbot_server.dao.face_asset_catalog import find_face_asset
 
-        local = find_face_asset(scene_name) if scene_name else None
+        local = find_face_asset(scene_name, device_id) if scene_name else None
         if local is None:
             return PbSeq(req=head.req, entries=(head,), level=level, action=action)
         asset, version = local
@@ -102,7 +102,7 @@ class PbService(metaclass=SingletonMeta):
 
         from deskbot_server.dao.face_asset_catalog import find_face_asset
 
-        local = find_face_asset(scene_name)
+        local = find_face_asset(scene_name, device_id)
         if local is None:
             raise ValueError(f"animation {scene_name!r} is not compiled into the firmware")
         asset, version = local

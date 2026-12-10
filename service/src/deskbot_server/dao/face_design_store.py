@@ -95,6 +95,11 @@ def clear_face_design_cache() -> None:
 
 def _load_face_design_cached(*, device_id: str | None = None) -> dict[str, Any] | None:
     global _design_cache
+    from deskbot_server.dao.face_install_store import installed
+
+    package = installed(device_id)
+    if package:
+        return package.source
     path = resolve_face_design_path(device_id=device_id)
     try:
         mtime = float(os.stat(path).st_mtime)
@@ -140,10 +145,10 @@ def find_phoneme_expression(doc: dict[str, Any] | None, phoneme: str) -> dict[st
     return find_design_expression(doc.get("phonemes") or [], phoneme, phoneme=True)
 
 
-def find_emotion_expression(doc: dict[str, Any] | None, name: str) -> dict[str, Any] | None:
+def find_emotion_expression(doc: dict[str, Any] | None, name: str, *, device_id: str | None = None) -> dict[str, Any] | None:
     if not isinstance(doc, dict):
         return None
-    return find_design_expression(merged_emotion_expressions(doc), name, phoneme=False)
+    return find_design_expression(merged_emotion_expressions(doc, device_id=device_id), name, phoneme=False)
 
 
 def pick_expression_elements(expr: dict[str, Any] | None, *, at_ms: int = 0) -> dict[str, Any]:
@@ -170,8 +175,13 @@ def pick_expression_elements(expr: dict[str, Any] | None, *, at_ms: int = 0) -> 
     return {}
 
 
-def merged_emotion_expressions(doc: dict[str, Any] | None) -> list[dict[str, Any]]:
-    """文件 ``emotions`` + 未被覆盖的内置情绪（``builtin_emotion_scenes``）。"""
+def merged_emotion_expressions(doc: dict[str, Any] | None, *, device_id: str | None = None) -> list[dict[str, Any]]:
+    """专属库完整替换设备资源，旧全局设计继续补齐内置场景。"""
+    from deskbot_server.dao.face_install_store import installed
+
+    package = installed(device_id)
+    if package is not None:
+        return package.source["emotions"]
     from deskbot_server.dao.face_expr_scenes_store import builtin_emotion_scenes
 
     file_exprs: list[dict[str, Any]] = []
@@ -189,12 +199,12 @@ def merged_emotion_expressions(doc: dict[str, Any] | None) -> list[dict[str, Any
     return out
 
 
-def emotions_as_scenes(doc: dict[str, Any] | None) -> list[dict[str, Any]]:
+def emotions_as_scenes(doc: dict[str, Any] | None, *, device_id: str | None = None) -> list[dict[str, Any]]:
     """``emotions`` → ``face_expr_scenes`` 兼容列表（保留 alias 供查表）。"""
     if not isinstance(doc, dict):
         return []
     out: list[dict[str, Any]] = []
-    for expr in merged_emotion_expressions(doc):
+    for expr in merged_emotion_expressions(doc, device_id=device_id):
         if not isinstance(expr, dict):
             continue
         row = {
@@ -307,7 +317,7 @@ def build_face_expression_catalog(*, device_id: str | None = None) -> dict[str, 
             continue
         phonemes.append(_summarize_expression(expr, kind="phoneme"))
     emotions: list[dict[str, Any]] = []
-    for expr in merged_emotion_expressions(doc):
+    for expr in merged_emotion_expressions(doc, device_id=device_id):
         if not isinstance(expr.get("frames"), list) or not expr.get("frames"):
             continue
         emotions.append(_summarize_expression(expr, kind="emotion"))
@@ -316,11 +326,11 @@ def build_face_expression_catalog(*, device_id: str | None = None) -> dict[str, 
     return {"phonemes": phonemes, "emotions": emotions}
 
 
-def resolve_face_expression(doc: dict[str, Any] | None, *, kind: str, name: str) -> dict[str, Any] | None:
+def resolve_face_expression(doc: dict[str, Any] | None, *, kind: str, name: str, device_id: str | None = None) -> dict[str, Any] | None:
     """按 ``kind=phoneme|emotion`` 与 ``name``（含 alias）查表情条目。"""
     k = str(kind or "").strip().lower()
     if k == "phoneme":
         return find_phoneme_expression(doc, name)
     if k in ("emotion", "emotions"):
-        return find_emotion_expression(doc, name)
+        return find_emotion_expression(doc, name, device_id=device_id)
     return None

@@ -72,6 +72,8 @@ async def _prepare_body(request: Request) -> None:
         request.state.json = None
         request.state.body = b""
         return
+    if request.url.path.startswith("/api/face-library/"):
+        return  # The archive routes stream and bound their own request body.
     ctype = (request.headers.get("content-type") or "").lower()
     if "application/json" in ctype:
         try:
@@ -117,6 +119,7 @@ def mount_web(app: FastAPI) -> None:
     from deskbot_server.web.blueprints.app_bp import router as app_router
     from deskbot_server.web.blueprints.auth_bp import router as auth_router
     from deskbot_server.web.blueprints.debug_bp import router as debug_router
+    from deskbot_server.web.blueprints.face_library_bp import router as face_library_router
     from deskbot_server.web.blueprints.flash_bp import router as flash_router
     from deskbot_server.web.blueprints.media_bp import router as media_router
     from deskbot_server.web.blueprints.perception_bp import router as perception_router
@@ -136,7 +139,7 @@ def mount_web(app: FastAPI) -> None:
     from deskbot_server.web.pages import browser_router
 
     register_routers(app, [browser_router(router) for router in (
-        site_router, auth_router, app_router, app2c_router, flash_router,
+        site_router, auth_router, app_router, app2c_router, flash_router, face_library_router,
         quest_router, robot_settings_router, debug_router, media_router, perception_router,
     )])
 
