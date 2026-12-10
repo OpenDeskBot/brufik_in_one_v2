@@ -60,14 +60,6 @@ def attach_pb_device_hints(
         msg["mic"] = str(mic).strip().lower()
 
 
-def apply_pb_device_hints_to_frames(
-    frames: list[dict[str, Any]], *, volume: int | None = None, mic: str | None = None
-) -> None:
-    """为 pb 链各分片写入统一的 ``volume`` / ``mic``（仅适用类型）。"""
-    for one in frames:
-        attach_pb_device_hints(one, volume=volume, mic=mic)
-
-
 _PAUSE_PHONEME_ALIASES = frozenset({"sil", "sp", "spl", "spn", "sp1", "sp2", "sp3", "sp4"})
 
 
@@ -162,36 +154,6 @@ def enumerate_zh_phonemes() -> list[str]:
         return (0, a)
 
     return sorted(s, key=sort_key)
-
-
-def _legacy_default_mouth_rect_for_phoneme(ph: str) -> list[dict[str, Any]]:
-    """128×64 模板；经 ``scale_primitive`` 映射到当前 LCD。"""
-    ph = simplify_phoneme_key(ph)
-    cx = 64
-    y0 = 44
-    closed_h = 4
-    open_h = 15
-    mid_h = 9
-    if ph in ("_", "sil"):
-        w, h = 30, closed_h
-        raw = [{"shape": "rect", "x": round(cx - w / 2), "y": 52, "w": w, "h": h}]
-    elif ph in ("a", "o", "e", "ai", "ei", "ao", "ou", "er", "ua", "uo", "uai", "uei"):
-        w, h = 40, open_h
-        raw = [{"shape": "rect", "x": round(cx - w / 2), "y": y0, "w": w, "h": h}]
-    elif ph.startswith(("i", "u", "v")) or ph in ("iu", "ui", "ve"):
-        w, h = 26, mid_h
-        raw = [{"shape": "rect", "x": round(cx - w / 2), "y": y0, "w": w, "h": h}]
-    elif len(ph) <= 2:
-        w, h = 14, mid_h
-        raw = [{"shape": "rect", "x": round(cx - w / 2), "y": y0, "w": w, "h": h}]
-    else:
-        w, h = 32, mid_h
-        raw = [{"shape": "rect", "x": round(cx - w / 2), "y": y0, "w": w, "h": h}]
-    return [scale_primitive(p) for p in raw]
-
-
-def default_mouth_rect_for_phoneme(ph: str) -> list[dict[str, Any]]:
-    return _legacy_default_mouth_rect_for_phoneme(ph)
 
 
 def default_face_circles() -> dict[str, list[dict[str, Any]]]:
@@ -305,11 +267,6 @@ def parse_color_to_rgb565(raw: Any, *, default: int = PB_DEFAULT_RGB565) -> int:
     if rgb is None:
         return int(default) & 0xFFFF
     return rgb888_to_rgb565(*rgb)
-
-
-def normalize_primitive_color(raw: Any) -> int:
-    """兼容旧测试名：等价 ``parse_color_to_rgb565``。"""
-    return parse_color_to_rgb565(raw)
 
 
 def normalize_primitive_for_wire(prim: dict[str, Any]) -> dict[str, Any]:

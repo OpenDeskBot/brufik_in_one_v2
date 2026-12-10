@@ -302,33 +302,6 @@ def apply_parallel_pb_servo(anim_rows: list[dict[str, Any]], parallel: list[dict
     return n
 
 
-def apply_llm_pb_servo_actions(
-    pairs: list[tuple[dict[str, Any], bytes]], servo_cmds: list[dict[str, Any]] | None
-) -> int:
-    """将 LLM 给出的舵机序列按分片下标与 ``pairs`` 对齐，写入各 ``msg`` 的 ``servo`` 字段。
-
-    第 ``i`` 条舵机指令写到第 ``i`` 个 ``(msg, pcm)``；若指令多于分片则丢弃多余项并打日志。
-    返回实际写入的分片数（``apply_random_pb_servo_actions`` 会跳过已有 ``servo`` 的片）。
-    """
-    if not servo_cmds:
-        return 0
-    n_pairs = len(pairs)
-    if len(servo_cmds) > n_pairs:
-        logger.warning("[pb] LLM servo 条数 (%d) 多于音素分片 (%d)，已截断", len(servo_cmds), n_pairs)
-    n = 0
-    for i, (msg, _pcm) in enumerate(pairs):
-        if i >= len(servo_cmds):
-            break
-        cmd = servo_cmds[i]
-        if not isinstance(cmd, dict):
-            continue
-        msg.setdefault("servo", []).append(
-            {"xm": int(cmd["xm"]), "ym": int(cmd["ym"]), "x": int(cmd["x"]), "y": int(cmd["y"]), "ms": int(cmd["ms"])}
-        )
-        n += 1
-    return n
-
-
 def apply_random_pb_servo_actions(
     pairs: list[tuple[dict[str, Any], list[bytes]]], cfg: dict[str, Any] | None, *, rng: random.Random | None = None
 ) -> int:
@@ -439,11 +412,6 @@ def parse_pb_volume(raw: Any) -> int | None:
 def resolve_pb_volume_hint(volume: int | None = None) -> int | None:
     """仅当调用方显式传入 ``volume`` 时写入 pb；否则 wire 省略。"""
     return parse_pb_volume(volume) if volume is not None else None
-
-
-def pb_device_hints_from_tts_cfg(tts_cfg: dict[str, Any] | None) -> int | None:
-    cfg = tts_cfg or {}
-    return parse_pb_volume(cfg.get("pb_volume"))
 
 
 def resolve_pb_device_hints(

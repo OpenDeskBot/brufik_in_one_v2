@@ -1,6 +1,6 @@
 """机器人设置页 ASR 配置/测试（config-info / config / test）测试。
 
-覆盖：音频归一化（audio_norm）、豆包 .env 读写（env_store）、asr_test 服务层
+覆盖：音频归一化（audio_norm）、豆包设备级配置、asr_test 服务层
 （funasr 伪引擎 + doubao monkeypatch _post）、三个新 API 端点。
 """
 
@@ -23,7 +23,7 @@ import yaml
 
 from deskbot_server.dao.device_mapper import get_asr_param, set_asr_provider, update_asr_param
 from deskbot_server.client.asr.audio_norm import DEFAULT_PCM_SAMPLE_RATE, parse_audio_pcm, resample_pcm
-from deskbot_server.client.asr.env_store import _mask_secret
+from deskbot_server.client.asr.doubao import _mask_secret
 from deskbot_server.service.asr_routing import resolve_asr_adapter
 from deskbot_server.model.settings import AppSettings
 from deskbot_server.service.robot_capability import CapabilityError, RobotCapabilityService
@@ -480,7 +480,7 @@ def test_asr_test_doubao_masked_key_without_backing_fails(tmp_path, monkeypatch,
     """掩码占位视为空；无设备参数、无全局 env（已移除）→ 缺 key 失败。"""
     _clean_doubao_env(monkeypatch)
     masked = _mask_secret("env-key")
-    captured = _fake_doubao_post(monkeypatch, _doubao_ok())
+    _fake_doubao_post(monkeypatch, _doubao_ok())
     svc = _asr_svc(tmp_path)
     result = asyncio.run(
         svc.asr_test(

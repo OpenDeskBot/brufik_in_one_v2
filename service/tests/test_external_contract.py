@@ -312,7 +312,6 @@ def _mono_wav(sample_rate: int = 16000, seconds: float = 0.1) -> bytes:
     import wave
 
     buf = io.BytesIO()
-    frames = 16000
     pcm = b"".join(
         (int(8000 * math.sin(2 * math.pi * 440 * i / sample_rate))).to_bytes(2, "little", signed=True)
         for i in range(int(sample_rate * seconds))

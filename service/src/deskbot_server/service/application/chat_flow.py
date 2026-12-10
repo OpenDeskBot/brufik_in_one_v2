@@ -347,11 +347,6 @@ def _is_scheduled_task_user_text(user_text: str) -> bool:
     return str(user_text or "").strip().startswith(_SCHEDULED_TASK_PREFIX)
 
 
-def _is_system_initiated_user_text(user_text: str) -> bool:
-    """系统发起的对话轮（定时任务 / 剧情主动推进）：强制开口并做 meta 汇报兜底。"""
-    return str(user_text or "").strip().startswith(_SYSTEM_INITIATED_PREFIXES)
-
-
 def _scheduled_task_description(user_text: str) -> str:
     text = str(user_text or "").strip().split("\n", 1)[0]
     m = re.search(r"请(?:向主人朗声提醒并)?执行以下任务(?:并向主人汇报结果)?[:：](.+)$", text)

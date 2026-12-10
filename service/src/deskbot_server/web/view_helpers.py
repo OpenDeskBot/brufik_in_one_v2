@@ -4,11 +4,9 @@ from __future__ import annotations
 
 import contextlib
 import inspect
-import secrets
 from collections.abc import Callable
 from functools import wraps
 from typing import Any
-from urllib.parse import urlparse
 
 from fastapi import Request
 from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, Response
@@ -37,21 +35,6 @@ def redirect(location: str, code: int = 302) -> RedirectResponse:
     if request is not None and "application/json" in request.headers.get("accept", ""):
         return JSONResponse({"ok": True, "redirect": location})
     return RedirectResponse(url=location, status_code=code)
-
-
-def safe_next_url(raw: str | None, fallback: str = "/home") -> str:
-    if not raw:
-        return fallback
-    parsed = urlparse(raw)
-    if parsed.netloc or parsed.scheme:
-        return fallback
-    if not raw.startswith("/"):
-        return fallback
-    return raw
-
-
-def new_csrf_token() -> str:
-    return secrets.token_urlsafe(16)
 
 
 def args_get(request: Request, key: str, default: Any = None, type: Any = None) -> Any:
@@ -109,15 +92,6 @@ def get_json(request: Request, *, silent: bool = False, force: bool = False) -> 
             return None
         return None
     return None
-
-
-def get_body(request: Request, *, as_text: bool = False) -> bytes | str:
-    data = getattr(request.state, "body", None)
-    if data is None:
-        data = b""
-    if as_text:
-        return data.decode("utf-8", errors="replace")
-    return data
 
 
 def is_json_request(request: Request) -> bool:

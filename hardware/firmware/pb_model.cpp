@@ -27,13 +27,6 @@ bool parse_nonnegative_int(JsonVariantConst value, int& out) {
   return true;
 }
 
-String serialize_subtree(JsonVariantConst value, const char* fallback) {
-  if (value.isNull()) return String(fallback);
-  String out;
-  serializeJson(value, out);
-  return out;
-}
-
 pb_anim_element_shape parse_shape(const char* shape) {
   if (!shape) return pb_anim_element_shape::none;
   if (!strcmp(shape, "rect") || !strcmp(shape, "fill_rect")) return pb_anim_element_shape::rect;
@@ -56,33 +49,6 @@ pb_anim_element_layer parse_layer(const char* layer) {
   if (layer && !strcmp(layer, "eye_r")) return pb_anim_element_layer::eye_r;
   if (layer && !strcmp(layer, "extra")) return pb_anim_element_layer::extra;
   return pb_anim_element_layer::bg;
-}
-
-const char* shape_name(pb_anim_element_shape shape) {
-  switch (shape) {
-    case pb_anim_element_shape::rect: return "rect";
-    case pb_anim_element_shape::rect_outline: return "rect_outline";
-    case pb_anim_element_shape::circle: return "circle";
-    case pb_anim_element_shape::circle_outline: return "circle_outline";
-    case pb_anim_element_shape::line: return "line";
-    case pb_anim_element_shape::ellipse: return "ellipse";
-    case pb_anim_element_shape::ellipse_fill: return "ellipse_fill";
-    case pb_anim_element_shape::round_rect: return "round_rect";
-    case pb_anim_element_shape::round_rect_outline: return "round_rect_outline";
-    case pb_anim_element_shape::text: return "text";
-    default: return "";
-  }
-}
-
-const char* layer_name(pb_anim_element_layer layer) {
-  switch (layer) {
-    case pb_anim_element_layer::nose: return "nose";
-    case pb_anim_element_layer::mouth: return "mouth";
-    case pb_anim_element_layer::eye_l: return "eye_l";
-    case pb_anim_element_layer::eye_r: return "eye_r";
-    case pb_anim_element_layer::extra: return "extra";
-    default: return "bg";
-  }
 }
 
 int read_int(JsonVariantConst value, int fallback = 0) {

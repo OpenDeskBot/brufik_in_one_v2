@@ -34,26 +34,6 @@ def _map_legacy_y(v: int | float) -> int:
     return _scale_legacy_scalar(v) + _OFFSET_Y
 
 
-def scale_coord_x(v: int | float) -> int:
-    return _map_legacy_x(v)
-
-
-def scale_coord_y(v: int | float) -> int:
-    return _map_legacy_y(v)
-
-
-def scale_size_w(v: int | float) -> int:
-    return _scale_legacy_scalar(v)
-
-
-def scale_size_h(v: int | float) -> int:
-    return _scale_legacy_scalar(v)
-
-
-def scale_radius(v: int | float) -> int:
-    return max(1, _scale_legacy_scalar(v))
-
-
 def scale_primitive(prim: dict[str, Any]) -> dict[str, Any]:
     """将 128×64 坐标系下的单图元等比缩放到当前 LCD（居中留边）。"""
     out = copy.deepcopy(prim)
@@ -71,66 +51,3 @@ def scale_primitive(prim: dict[str, Any]) -> dict[str, Any]:
 
 def scale_primitives(prims: list[Any]) -> list[dict[str, Any]]:
     return [scale_primitive(p) for p in prims if isinstance(p, dict) and str(p.get("shape") or "").strip()]
-
-
-def scale_offset(off: dict[str, Any] | None) -> dict[str, int]:
-    """口型组 ``offset`` 为相对位移，仅按等比系数缩放。"""
-    if not isinstance(off, dict):
-        return {"x": 0, "y": 0}
-    return {"x": _scale_legacy_scalar(off.get("x") or 0), "y": _scale_legacy_scalar(off.get("y") or 0)}
-
-
-def scale_anim_elements(elements: dict[str, Any]) -> dict[str, Any]:
-    out: dict[str, Any] = {}
-    for key, val in elements.items():
-        if isinstance(val, list):
-            out[key] = scale_primitives(val)
-        else:
-            out[key] = val
-    return out
-
-
-def scale_mouth_group_entry(entry: dict[str, Any]) -> dict[str, Any]:
-    out = copy.deepcopy(entry)
-    if isinstance(out.get("elements"), list):
-        out["elements"] = scale_primitives(out["elements"])
-    if "offset" in out:
-        out["offset"] = scale_offset(out.get("offset"))
-    return out
-
-
-def scale_expr_scene(scene: dict[str, Any]) -> dict[str, Any]:
-    out = copy.deepcopy(scene)
-    frames = out.get("frames")
-    if not isinstance(frames, list):
-        return out
-    for fr in frames:
-        if not isinstance(fr, dict):
-            continue
-        els = fr.get("elements")
-        if isinstance(els, dict):
-            fr["elements"] = scale_anim_elements(els)
-    return out
-
-
-def scale_face_document(doc: Any) -> Any:
-    """从 128×64 文档迁移到当前 LCD 分辨率。"""
-    if isinstance(doc, list):
-        scaled: list[Any] = []
-        for item in doc:
-            if not isinstance(item, dict):
-                scaled.append(item)
-                continue
-            if "frames" in item:
-                scaled.append(scale_expr_scene(item))
-            elif "elements" in item or "states" in item:
-                scaled.append(scale_mouth_group_entry(item))
-            else:
-                scaled.append(item)
-        return scaled
-    if isinstance(doc, dict):
-        if "frames" in doc:
-            return scale_expr_scene(doc)
-        if "elements" in doc or "states" in doc:
-            return scale_mouth_group_entry(doc)
-    return doc

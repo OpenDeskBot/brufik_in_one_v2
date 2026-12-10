@@ -17,10 +17,6 @@ def register_endpoint(name: str, path: str) -> None:
     _endpoint_map[name] = path
 
 
-def endpoint_path(name: str) -> str | None:
-    return _endpoint_map.get(name)
-
-
 def flash(request: Request, message: str, category: str = "message") -> None:
     flashes = list(request.session.get(FLASH_KEY) or [])
     flashes.append((category, message))

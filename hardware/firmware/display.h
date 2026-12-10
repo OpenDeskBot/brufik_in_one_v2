@@ -47,8 +47,6 @@ void display_render_submit_pb_anim_frames_owned(pb_anim_frame* frames, size_t fr
  * 正在渲染的插值循环在下一短 delay 经 poll_cancel 退出。
  */
 void display_abort();
-/** 同 display_abort（兼容旧名）。 */
-void display_render_reset();
 /** 当前任务是否已执行完毕（DISPLAY_JOB_END_OF_TASK 已出队）。 */
 bool display_task_done();
 /** 入队 END_OF_TASK 标记；task_loop 处理后 display_task_done() 为 true。 */

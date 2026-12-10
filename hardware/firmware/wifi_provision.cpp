@@ -46,10 +46,6 @@ void wifi_provision_wait_for_connection() {
   } while (!wifi_provision_connect_sta());
 }
 
-bool wifi_provision_is_connected() {
-  return wifi_link_up();
-}
-
 void wifi_provision_reset() {
   nvs_wifi_clear();
   Serial.println("[wifi] reset: rebooting...");

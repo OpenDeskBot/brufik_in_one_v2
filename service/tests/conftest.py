@@ -38,10 +38,6 @@ def isolated_database(tmp_path, monkeypatch):
     reset_engine()
 
 
-def pytest_configure(config):
-    del config
-
-
 def pytest_runtest_teardown(item, nextitem):
     del item, nextitem
     from deskbot_server.service.device_ws_service import DeviceWsService

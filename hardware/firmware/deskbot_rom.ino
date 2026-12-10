@@ -12,7 +12,6 @@
 #include "ws_transport.h"
 #include "head.h"
 #include "cmd.h"
-#include "led.h"
 #include "audio_frontend_esp_sr.h"
 #include "logger.h"
 #include "task_trace.h"
@@ -70,7 +69,6 @@ void setup() {
   }
 
   setup_FFat();
-  setup_led();
   setup_mic();
   setup_speaker();
   /* ESP-SR AFE（AEC/NS/AGC/VAD）：失败不致命，mic 自动退回原始帧。 */

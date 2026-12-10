@@ -90,7 +90,6 @@ class FaceTracker:
         self._profiles_version: int = 0
         self._profiles: list[dict[str, Any]] = load_face_profiles(device_id=self._device_id)
         self._profiles_version = get_version()
-        self._last_faces: list[dict[str, Any]] = []
         _register_tracker(self)
 
     def _match_threshold(self, desc: list[float]) -> float:
@@ -113,15 +112,6 @@ class FaceTracker:
     def reload_profiles(self) -> None:
         self._profiles_version = get_version()
         self._profiles = load_face_profiles(device_id=self._device_id)
-
-    def get_last_faces(self) -> list[dict[str, Any]]:
-        return list(self._last_faces)
-
-    def get_face_by_id(self, face_id: int) -> dict[str, Any] | None:
-        for face in self._last_faces:
-            if int(face.get("face_id") or 0) == int(face_id):
-                return face
-        return None
 
     def _alloc_face_id(self) -> int:
         fid = self._next_face_id
@@ -180,7 +170,6 @@ class FaceTracker:
                 track.lost += 1
                 if track.lost > self.max_lost_frames:
                     self._tracks.pop(tid, None)
-            self._last_faces = []
             return []
 
         detections: list[tuple[int, tuple[float, float], list[float], dict[str, Any], int]] = []
@@ -198,7 +187,6 @@ class FaceTracker:
                 track.lost += 1
                 if track.lost > self.max_lost_frames:
                     self._tracks.pop(tid, None)
-            self._last_faces = []
             return []
 
         max_dist = self._scaled_max_dist(max(d[4] for d in detections))
@@ -337,5 +325,4 @@ class FaceTracker:
                 self._tracks.pop(tid, None)
 
         out.sort(key=lambda f: int(f.get("face_id") or 0))
-        self._last_faces = out
         return out

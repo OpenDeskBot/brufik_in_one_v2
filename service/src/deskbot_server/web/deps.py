@@ -15,10 +15,6 @@ def load_session_user(request: Request) -> SessionUser | None:
     return resolve_user(request)
 
 
-async def get_current_user(request: Request) -> SessionUser | None:
-    return load_session_user(request)
-
-
 def require_user(request: Request) -> SessionUser:
     user = load_session_user(request)
     if user is None:

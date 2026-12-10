@@ -147,22 +147,6 @@ def test_decision_candidates_structure():
 # ---------- 2. ASR 设备级配置 ----------
 
 @pytest.fixture()
-def temp_db(monkeypatch):
-    import tempfile
-
-    from deskbot_server.db import init_database
-    from deskbot_server.db.engine import init_engine, reset_engine
-
-    with tempfile.TemporaryDirectory() as tmp:
-        db_path = Path(tmp) / "test.db"
-        monkeypatch.setenv("DESKBOT_DB_PATH", str(db_path))
-        reset_engine()
-        init_engine(db_path)
-        init_database()  # 含 _migrate_devices_schema（asr_provider 列）
-        yield db_path
-
-
-@pytest.fixture()
 def device(temp_db):
     """绑定一台测试设备。"""
     from tests.device_bind_helpers import bind_device_online
@@ -613,7 +597,6 @@ def test_robot_settings_behavior_writes_device(temp_db):
 
 import base64
 import io
-import json
 import re
 import threading
 import wave

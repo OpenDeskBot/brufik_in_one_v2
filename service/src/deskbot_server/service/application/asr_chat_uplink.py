@@ -7,16 +7,10 @@
 from __future__ import annotations
 
 import json
-import logging
 from collections.abc import Sequence
 from dataclasses import dataclass
-from typing import Any, Literal
+from typing import Any
 
-logger = logging.getLogger("deskbot-server")
-
-PendingKind = Literal["audio", "camera_frame"]
-
-_MAX_NEXT_BIN_LEN = 512 * 1024
 # 与固件 ``DESKBOT_MAX_PACKED_JSON_LEN`` 对齐（TTS anim 音素帧易超 16KB）
 _MAX_PACKED_JSON_LEN = 64 * 1024
 
@@ -66,35 +60,6 @@ def parse_packed_frame(data: bytes) -> PackedFrame | None:
     return PackedFrame(doc=doc, bin_len=len(media), bin=media)
 
 
-def coerce_next_bin_len(data: dict[str, Any]) -> int:
-    """``next_bin_len`` > 0 表示同帧 media（或旧路径下一条独立 BIN）长度；兼容旧草案 ``next_bin``+``len``。"""
-    raw = data.get("next_bin_len")
-    if raw is None and data.get("next_bin") in (1, True, "1"):
-        raw = data.get("len")
-    try:
-        n = int(raw or 0)
-    except (TypeError, ValueError):
-        return 0
-    if n <= 0:
-        return 0
-    if n > _MAX_NEXT_BIN_LEN:
-        logger.warning("[/asr_chat] next_bin_len=%d 超过上限 %d，截断", n, _MAX_NEXT_BIN_LEN)
-        return _MAX_NEXT_BIN_LEN
-    return n
-
-
-def coerce_opus_frames(data: dict[str, Any]) -> int | None:
-    """Opus batch 帧数；缺省或 1 表示单帧 binary。"""
-    raw = data.get("frames")
-    if raw is None:
-        return None
-    try:
-        n = int(raw)
-    except (TypeError, ValueError):
-        return None
-    return n if n > 1 else None
-
-
 def coerce_audio_flush(data: dict[str, Any]) -> bool:
     """audio JSON 上的 ``flush:1``：本包喂完后做 Silero flush。"""
     raw = data.get("flush")
@@ -104,14 +69,3 @@ def coerce_audio_flush(data: dict[str, Any]) -> bool:
         return int(raw) == 1
     except (TypeError, ValueError):
         return False
-
-
-@dataclass
-class PendingUplinkBinary:
-    kind: PendingKind
-    length: int
-    codec: str | None = None
-    sample_rate: int | None = None
-    channels: int | None = None
-    opus_frames: int | None = None
-    flush: bool = False

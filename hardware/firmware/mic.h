@@ -35,12 +35,6 @@ void task_setup_mic();
 
 void mic_set_ws_state(MicWsState s);
 
-/** 本段已成功入 WS TX 的 PCM 样点数（调试/日志）。 */
-uint32_t mic_uplink_samples_sent(void);
-
-/** ws_ok。 */
-bool mic_capture_allowed(void);
-
 void enhance_voice(int16_t* data, size_t length);
 void enhance_voice_reset(void);
 

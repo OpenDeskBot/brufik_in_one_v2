@@ -98,38 +98,6 @@
 #define DESKBOT_AFE_AGC_COMPRESSION_GAIN_DB 9
 #endif
 
-/* 能量门控（enhance_voice 后本地预处理，切句在服务端 Silero VAD） */
-#define DESKBOT_PDM_VOICE_MARGIN             320
-#define DESKBOT_PDM_VOICE_HANGOVER_MARGIN    200
-#define DESKBOT_PDM_VOICE_TRIGGER_RATIO_NUM    130
-#define DESKBOT_PDM_VOICE_TRIGGER_RATIO_DEN  100
-/** 触发阈值绝对下限（enhance_voice×5 后的 mean-abs）；防安静环境下 thr 过低。 */
-#define DESKBOT_PDM_VOICE_TRIGGER_FLOOR      140
-
-static inline size_t deskbot_pdm_voice_trigger_thr(size_t ema) {
-  const size_t t_delta = ema + (size_t)DESKBOT_PDM_VOICE_MARGIN;
-  const size_t t_ratio =
-      (ema * (size_t)DESKBOT_PDM_VOICE_TRIGGER_RATIO_NUM) / (size_t)DESKBOT_PDM_VOICE_TRIGGER_RATIO_DEN;
-  /* 取较高者：旧 min() 在 ema≈60 时 thr≈63，3m 人声也会触发。 */
-  size_t thr = (t_delta > t_ratio) ? t_delta : t_ratio;
-  if (thr < (size_t)DESKBOT_PDM_VOICE_TRIGGER_FLOOR) {
-    thr = (size_t)DESKBOT_PDM_VOICE_TRIGGER_FLOOR;
-  }
-  return thr;
-}
-
-static inline size_t deskbot_pdm_voice_hangover_thr(size_t ema) {
-  return ema + (size_t)DESKBOT_PDM_VOICE_HANGOVER_MARGIN;
-}
-#define DESKBOT_PDM_EMA_QUIET_RATIO_NUM      102
-#define DESKBOT_PDM_EMA_QUIET_RATIO_DEN      100
-/** 连续超阈帧数（20ms/帧）；3=60ms，可滤远场短促人声。 */
-#define DESKBOT_PDM_VOICE_TRIGGER_FRAMES     3
-#define DESKBOT_PDM_VOICE_THRESHOLD_MAX      24000
-#define DESKBOT_PDM_PRE_VOICE_FRAMES         50
-/** 说完后连续静音多久结束本轮（ms）；600–700 适合短指令，句内长停顿需靠 hangover 续录。 */
-#define DESKBOT_PDM_SILENCE_END_MS           650
-
 /** 单轮连续 Opus 上行上限（秒）；正常由 pb_start 提前结束。 */
 #ifndef DESKBOT_UPLINK_MAX_SEC
 #define DESKBOT_UPLINK_MAX_SEC                 30

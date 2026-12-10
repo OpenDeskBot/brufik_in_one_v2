@@ -1,4 +1,4 @@
-"""Composition Root：装配 ChatService，并绑定 MVC Service 单例。"""
+"""按配置构造 ASR 适配器。"""
 
 from __future__ import annotations
 
@@ -6,12 +6,7 @@ import logging
 
 from deskbot_server.client.asr.doubao_adapter import DoubaoAsrAdapter
 from deskbot_server.client.asr.funasr_adapter import FunAsrAdapter
-from deskbot_server.client.tts.factory import build_tts_adapter
 from deskbot_server.model.settings import AppSettings
-from deskbot_server.service.application.chat_service import ChatService
-from deskbot_server.service.asr_service import AsrService
-from deskbot_server.service.llm_service import OpenAiLlmAdapter
-from deskbot_server.service.tts_service import TtsService
 
 logger = logging.getLogger("deskbot-server")
 
@@ -26,15 +21,3 @@ def build_asr_adapter(provider: str, settings: AppSettings, *, overrides=None):
     if provider != "funasr":
         logger.warning("[ASR] 未知 provider=%r，回落 funasr", provider)
     return FunAsrAdapter(settings.asr.external_url, settings.asr.text_filter)
-
-
-def build_chat_service(config: dict) -> ChatService:
-    settings = AppSettings.from_config(config)
-    asr = build_asr_adapter("funasr", settings)  # 默认 funasr；运行时按设备动态解析（resolve_asr_adapter）
-    llm = OpenAiLlmAdapter(settings)
-    tts = build_tts_adapter(settings)
-
-    AsrService().bind(asr)
-    TtsService().bind(tts)
-
-    return ChatService(settings, asr=asr, llm=llm, tts=tts, route_devices=True)

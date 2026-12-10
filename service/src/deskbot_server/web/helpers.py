@@ -55,15 +55,6 @@ def deskbot_ws_base(request: Request | None = None) -> tuple[str, int]:
     return host, port
 
 
-def deskbot_ws_default(request: Request | None = None) -> str:
-    cfg = load_config()
-    host, port = deskbot_ws_base(request)
-    ws_path = os.environ.get("DESKBOT_WS_PATH") or cfg.get("server", {}).get("ws_path", "/asr_chat")
-    if not str(ws_path).startswith("/"):
-        ws_path = f"/{ws_path}"
-    return f"ws://{host}:{port}{ws_path}"
-
-
 def device_pipeline_ws_base(request: Request | None = None) -> str:
     host, port = deskbot_ws_base(request)
     return f"ws://{host}:{port}/device_pipeline"
@@ -162,14 +153,6 @@ def fetch_live_device_details(*, user_id: str | None = None, timeout: float = 1.
             "last_sync": _fmt_ts(row.get("last_pb_ack_ts")),
         }
     return out
-
-
-def fetch_online_device_map(*, user_id: str | None = None, timeout: float = 1.5) -> dict[str, bool]:
-    """查询 deskbot-server 内存注册表，返回 device_id -> online。"""
-    return {
-        did: bool(info.get("online"))
-        for did, info in fetch_live_device_details(user_id=user_id, timeout=timeout).items()
-    }
 
 
 def deskbot_upstream_base() -> str:

@@ -4,7 +4,6 @@ import math
 import os
 import shutil
 import subprocess
-import sys
 
 PROJECT_DIR = env["PROJECT_DIR"]
 PIOENV = env["PIOENV"]

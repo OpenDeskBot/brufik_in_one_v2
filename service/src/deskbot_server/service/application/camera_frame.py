@@ -171,59 +171,6 @@ def analyze_face_detections(
     return merged
 
 
-def build_face_pos_payload(device_id: str, analysis: dict[str, Any]) -> dict[str, Any]:
-    now = time.time()
-    mono = time.monotonic()
-    payload: dict[str, Any] = {
-        "type": "face_pos",
-        "device_id": device_id,
-        "landmarks": analysis["landmarks"],
-        "width": analysis["image_w"],
-        "height": analysis["image_h"],
-        "frontal_score": analysis["frontal_score"],
-        "is_frontal": analysis["is_frontal"],
-        "ts": now,
-        "t_mono": mono,
-        "source": "asr_chat",
-        "image_w": analysis["image_w"],
-        "image_h": analysis["image_h"],
-    }
-    faces = analysis.get("faces") or []
-    if faces:
-        payload["face_count"] = int(analysis.get("face_count") or len(faces))
-        payload["faces"] = [
-            {
-                "face_id": f.get("face_id"),
-                "landmarks": f.get("landmarks") or [],
-                "face_score": f.get("face_score"),
-                "frontal_score": f.get("frontal_score"),
-                "is_frontal": f.get("is_frontal"),
-                "frontal_angle_deg": f.get("frontal_angle_deg"),
-                "is_frontal_angle": f.get("is_frontal_angle"),
-                "id": f.get("id"),
-                "person_name": f.get("person_name"),
-                "identity_score": f.get("identity_score"),
-                "match_source": f.get("match_source") or f.get("face_id_source"),
-                "descriptor_kind": f.get("descriptor_kind"),
-                "descriptor_dim": f.get("descriptor_dim"),
-                "yaw_deg": f.get("yaw_deg"),
-                "pitch_deg": f.get("pitch_deg"),
-                "roll_deg": f.get("roll_deg"),
-                "pose_source": f.get("pose_source"),
-                "iris_offsets": f.get("iris_offsets"),
-                "eye_yaw_offset_deg": f.get("eye_yaw_offset_deg"),
-                "gaze_yaw_deg": f.get("gaze_yaw_deg"),
-                "gaze_pitch_deg": f.get("gaze_pitch_deg"),
-                "is_looking_at_camera": f.get("is_looking_at_camera"),
-            }
-            for f in faces
-            if isinstance(f, dict)
-        ]
-        if analysis.get("face_id") is not None:
-            payload["face_id"] = analysis["face_id"]
-    return payload
-
-
 def build_face_info_message(device_id: str, analysis: dict[str, Any], *, send_face_info: bool) -> dict[str, Any] | None:
     if not send_face_info:
         return None

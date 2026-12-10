@@ -1,7 +1,6 @@
 Import("env")
 import os
 import subprocess
-import sys
 
 PROJECT_DIR = env["PROJECT_DIR"]
 ESP_SR = os.path.join(PROJECT_DIR, "components", "esp-sr")

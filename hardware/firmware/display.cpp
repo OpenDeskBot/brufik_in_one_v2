@@ -797,8 +797,6 @@ void display_abort() {
   (void)xQueueSend(s_queue, &req, portMAX_DELAY);
 }
 
-void display_render_reset() { display_abort(); }
-
 bool display_task_done() {
   return s_task_done.load(std::memory_order_acquire);
 }

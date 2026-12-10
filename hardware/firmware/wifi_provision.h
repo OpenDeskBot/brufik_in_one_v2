@@ -20,9 +20,6 @@ void wifi_provision_wait_for_connection();
 /** 注册链路回调：WiFi 断线 / 恢复时在主循环上下文触发（供 WS 等上层同步）。 */
 void wifi_provision_set_link_handlers(WifiLinkHandler on_down, WifiLinkHandler on_up);
 
-/** 当前 STA 是否已获 IP。 */
-bool wifi_provision_is_connected();
-
 /** 主循环调用：断线检测 + 自动重连（快恢非阻塞；全量扫凭证时可能短暂阻塞）。 */
 void wifi_provision_maintain();
 

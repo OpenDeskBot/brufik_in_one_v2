@@ -13,53 +13,7 @@ _NAME_RE = re.compile(r"^[a-z][a-z0-9_]*$", re.I)
 _FRAME_MS_MIN = 40
 _FRAME_MS_MAX = 30000
 
-# 默认说话表情的眨眼时长
-_DEFAULT_SPEECH_BLINK_OPEN_MS = 2300
-_DEFAULT_SPEECH_BLINK_CLOSE_MS = 180
-
 _DEFAULT_SPEECH_NOSE: list[dict[str, Any]] = [{"shape": "circle", "x": 64, "y": 34, "r": 5}]
-
-
-def _default_speech_eye_l(rh: int, y: int, rw: int = 6) -> dict[str, Any]:
-    return {"shape": "ellipse_fill", "x": 40, "y": y, "rw": rw, "rh": rh}
-
-
-def _default_speech_eye_r(rh: int, y: int, rw: int = 6) -> dict[str, Any]:
-    return {"shape": "ellipse_fill", "x": 80, "y": y, "rw": rw, "rh": rh}
-
-
-def default_speech_blink_scene() -> dict[str, Any]:
-    """正常说话时的默认眨眼（眼+鼻；嘴由音素层填充）。"""
-    nose = copy.deepcopy(_DEFAULT_SPEECH_NOSE)
-    half = _DEFAULT_SPEECH_BLINK_CLOSE_MS // 3
-    closed = _DEFAULT_SPEECH_BLINK_CLOSE_MS - half * 2
-    empty_mouth: list[dict[str, Any]] = []
-
-    def _blink_elements(eye_l: dict[str, Any], eye_r: dict[str, Any]) -> dict[str, Any]:
-        return {
-            "mouth": copy.deepcopy(empty_mouth),
-            "nose": scale_primitives(copy.deepcopy(nose)),
-            "eye_l": scale_primitives([eye_l]),
-            "eye_r": scale_primitives([eye_r]),
-            "extra": [],
-        }
-
-    return {
-        "name": "default",
-        "title": "正常说话（眨眼）",
-        "frames": [
-            {
-                "ms": _DEFAULT_SPEECH_BLINK_OPEN_MS,
-                "elements": _blink_elements(_default_speech_eye_l(6, 10, 6), _default_speech_eye_r(6, 10, 6)),
-            },
-            {"ms": half, "elements": _blink_elements(_default_speech_eye_l(3, 10, 6), _default_speech_eye_r(3, 10, 6))},
-            {
-                "ms": closed,
-                "elements": _blink_elements(_default_speech_eye_l(1, 10, 5), _default_speech_eye_r(1, 10, 5)),
-            },
-            {"ms": half, "elements": _blink_elements(_default_speech_eye_l(3, 10, 6), _default_speech_eye_r(3, 10, 6))},
-        ],
-    }
 
 
 def _mk_frame(

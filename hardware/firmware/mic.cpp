@@ -439,14 +439,6 @@ void mic_set_ws_state(MicWsState s) {
   s_state_ws.store(s, std::memory_order_release);
 }
 
-uint32_t mic_uplink_samples_sent(void) {
-  return s_samples_sent;
-}
-
-bool mic_capture_allowed(void) {
-  return s_state_ws.load(std::memory_order_relaxed) == kMicWsOk;
-}
-
 void enhance_voice_reset(void) {
   s_hpf_prev_in = 0;
   s_hpf_prev_out = 0.0f;

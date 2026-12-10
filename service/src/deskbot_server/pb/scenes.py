@@ -1,6 +1,5 @@
 from __future__ import annotations
 
-import copy
 from typing import Any
 
 from deskbot_server.dao.face_expr_scenes_store import (
@@ -13,27 +12,6 @@ from deskbot_server.pb.shapes import PB_ACTION_APPEND, PB_LEVEL_DEBUG, apply_pb_
 
 def _load_design_scenes_rows(*, device_id: str | None = None) -> list[dict[str, Any]]:
     return load_face_expr_scenes_file(seed_if_missing=True, device_id=device_id) or []
-
-
-def _load_pb_scenes_document() -> dict:
-    """兼容旧调用：返回 ``{ "scenes": { name: { frames, ... } } }`` 形结构。"""
-    rows = _load_design_scenes_rows()
-    scenes: dict[str, dict[str, Any]] = {}
-    for row in rows:
-        name = str(row.get("name") or "").strip()
-        if not name:
-            continue
-        scenes[name] = {
-            "id": name,
-            "title_zh": row.get("title") or name,
-            "frames": copy.deepcopy(row.get("frames") or []),
-        }
-    return {"scenes": scenes}
-
-
-def _pb_scenes_root(doc: dict) -> dict:
-    sc = doc.get("scenes")
-    return sc if isinstance(sc, dict) else {}
 
 
 def _pb_scene_entry_by_name(doc: dict, scene_lower: str, *, device_id: str | None = None) -> dict[str, Any] | None:
