@@ -14,11 +14,14 @@ def isolated_database(tmp_path, monkeypatch):
     """所有测试默认使用独立库；专用迁移 fixture 可继续覆盖，禁止复用已删除的临时库。"""
     import shutil
 
+    from deskbot_server.auth import flecket_provisioning
     from deskbot_server.db.engine import init_engine, reset_engine
     from deskbot_server.db.models import Base
     from deskbot_server.service import device_data_paths
     from deskbot_server.utils.paths import DATA_DIR
 
+    monkeypatch.setattr(flecket_provisioning, "ENV_FILE", tmp_path / ".env")
+    monkeypatch.setenv(flecket_provisioning.TOKEN_NAME, "")
     monkeypatch.setenv("DESKBOT_DB_PATH", str(tmp_path / "isolated.db"))
     runtime_data = tmp_path / "sop_runtime_data"
     runtime_data.mkdir()

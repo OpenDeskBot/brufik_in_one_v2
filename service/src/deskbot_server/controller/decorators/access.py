@@ -2,9 +2,14 @@
 
 from __future__ import annotations
 
+import hmac
+
 from fastapi import HTTPException, Request
 
-ACCESS_KINDS = frozenset({"public", "user", "developer", "device", "subscriber", "pipeline"})
+from deskbot_server.auth.flecket_provisioning import TOKEN_NAME
+from deskbot_server.config import read_secret
+
+ACCESS_KINDS = frozenset({"public", "user", "developer", "device", "subscriber", "pipeline", "flecket_provisioning"})
 
 
 def access(kind: str):
@@ -40,6 +45,12 @@ def resolve_user(request: Request):
 
 def enforce_access(request: Request, kind: str) -> None:
     if kind == "public":
+        return
+    if kind == "flecket_provisioning":
+        expected = read_secret(TOKEN_NAME)
+        scheme, _, token = request.headers.get("authorization", "").partition(" ")
+        if not expected or scheme.lower() != "bearer" or not hmac.compare_digest(token.encode(), expected.encode()):
+            raise HTTPException(401, detail="unauthorized", headers={"WWW-Authenticate": "Bearer"})
         return
     if kind not in ("user", "developer"):
         raise RuntimeError(f"HTTP route cannot use {kind!r} access")

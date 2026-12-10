@@ -7,7 +7,8 @@ from urllib.parse import urlencode, urlsplit
 
 from deskbot_server.client.flecket_live import is_cloud_endpoint, realtime_url
 from deskbot_server.config import get_config, read_secret
-from deskbot_server.dao.conversation_mapper import get_conversation, update_conversation
+from deskbot_server.dao.conversation_mapper import get_conversation, update_conversation, update_flecket_settings
+from deskbot_server.model.errors import DataAccessError
 from deskbot_server.model.realtime import (
     DEFAULT_PROMPT,
     DEFAULT_VOICE,
@@ -18,7 +19,9 @@ from deskbot_server.model.realtime import (
     FlecketConfig,
     MossLiveConfig,
     active_role,
+    roles_for,
 )
+from deskbot_server.utils.async_helpers import run_blocking
 
 
 def conversation_provider(device_id: str | None) -> str:
@@ -50,6 +53,17 @@ def _flecket_defaults() -> dict:
 
 def _model_url(url: str, model: str) -> str:
     return urlsplit(realtime_url(url))._replace(query=urlencode({"model": model})).geturl()
+
+
+def _validate_model(model: str) -> None:
+    if not isinstance(model, str) or not 1 <= len(model) <= 128 or not model.isprintable() or any(c.isspace() for c in model):
+        raise ValueError("Agent 模型 ID 无效")
+
+
+def _validate_key(value: str) -> None:
+    if (not 1 <= len(value) <= 512 or not value.isascii() or not value.isprintable()
+            or "*" in value or any(c.isspace() for c in value)):
+        raise ValueError("密钥格式无效")
 
 
 def _cloud_device_key(raw: dict, url: str) -> str:
@@ -134,6 +148,39 @@ def conversation_status(device_id: str | None) -> dict:
             "default_provider": _base_provider(row)}
 
 
+async def provision_flecket(device_id: str, model: str, api_key: str, voice: str) -> None:
+    _validate_model(model)
+    _validate_key(api_key)
+    if voice and (len(voice) > 128 or not voice.isprintable() or voice != voice.strip()):
+        raise ValueError("Flecket 音色无效")
+    row = await run_blocking(get_conversation, device_id)
+    if row is None:
+        raise KeyError(device_id)
+    params = _params(row)
+    current = params.get("flecket") or {}
+    updated = {**current, "url": _model_url(FLECKET_CLOUD_URL, model), "cloud_api_key": api_key, "voice": voice}
+    updated.pop("api_key", None)  # Retire the credential tied to the previous endpoint.
+    roles = roles_for(row)
+    role = next((item for item in roles if item["enabled"]), None)
+    saved_roles = row["agent_roles"]
+    if role and _provider(row, role) == "flecket" and role["model"] != model:
+        if model in MOSS_MODEL_IDS:
+            raise ValueError("请选择 Flecket 模型")
+        role["model"] = model
+        saved_roles = json.dumps(roles, ensure_ascii=False)
+    if current == updated and saved_roles == row["agent_roles"]:
+        return
+    params["flecket"] = updated
+    saved = await run_blocking(
+        update_flecket_settings, device_id, json.dumps(params, ensure_ascii=False), saved_roles,
+        row["conversation_provider"], row["conversation_param"], row["agent_roles"],
+    )
+    if not saved:
+        raise DataAccessError("conflict")
+    if _provider(row, role) == "flecket":
+        await reconnect_conversation(device_id)
+
+
 async def save_conversation(device_id: str, body: dict, *, key_only: bool = False) -> dict:
     if not isinstance(body, dict):
         raise ValueError("请求需要 JSON 对象")
@@ -152,8 +199,7 @@ async def save_conversation(device_id: str, body: dict, *, key_only: bool = Fals
         body = {"api_key": value}
     if "model" in body:
         model = body["model"]
-        if not isinstance(model, str) or not model or len(model) > 128 or any(c.isspace() or ord(c)<32 for c in model):
-            raise ValueError("Agent 模型 ID 无效")
+        _validate_model(model)
         if provider == "moss-live" and model not in MOSS_MODEL_IDS:
             raise ValueError("请选择 MOSS-Live-1.1")
         if provider == "flecket":
@@ -186,8 +232,7 @@ async def save_conversation(device_id: str, body: dict, *, key_only: bool = Fals
         if key == "api_key":
             if not value.strip() or "*" in value or "•" in value:
                 continue  # Blank/masked form preserves the existing credential.
-            if len(value) > 512 or not value.isascii() or not value.isprintable() or any(c.isspace() for c in value):
-                raise ValueError("密钥格式无效")
+            _validate_key(value)
         if key == "api_key" and provider == "flecket" and (
             key_only or is_cloud_endpoint(target.get("url") or previous_url)
         ):

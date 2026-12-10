@@ -72,8 +72,8 @@ async def _prepare_body(request: Request) -> None:
         request.state.json = None
         request.state.body = b""
         return
-    if request.url.path.startswith("/api/face-library/"):
-        return  # The archive routes stream and bound their own request body.
+    if request.url.path.startswith(("/api/face-library/", "/api/internal/")):
+        return  # These routes handle their own bodies after authorization.
     ctype = (request.headers.get("content-type") or "").lower()
     if "application/json" in ctype:
         try:
@@ -101,6 +101,9 @@ async def _prepare_body(request: Request) -> None:
 
 def mount_web(app: FastAPI) -> None:
     """在已有 FastAPI app 上挂载 Web 控制台。"""
+    from deskbot_server.auth.flecket_provisioning import ensure_flecket_provisioning_token
+
+    ensure_flecket_provisioning_token()
     load_dotenv()
     init_database()
 

@@ -10,7 +10,7 @@ from contextlib import asynccontextmanager
 from fastapi import APIRouter, FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
-from deskbot_server.controller import device_bootstrap_controller, health_controller
+from deskbot_server.controller import device_bootstrap_controller, health_controller, internal_flecket_controller
 from deskbot_server.controller.decorators.http import RequestMiddleware
 from deskbot_server.controller.device_controller import router as device_router
 from deskbot_server.controller.flash_controller import router as flash_router
@@ -72,7 +72,7 @@ def create_fastapi_app(runtime: AppRuntime | None = None, *, web_only: bool = Fa
     )
 
     mount_web(app)
-    register_routers(app, [health_controller, flash_router, device_bootstrap_controller])
+    register_routers(app, [health_controller, flash_router, device_bootstrap_controller, internal_flecket_controller])
     if runtime is not None and not web_only:
         register_routers(app, [device_router, web_router])
         ws_path = runtime.ws_path if runtime.ws_path.startswith("/") else f"/{runtime.ws_path}"

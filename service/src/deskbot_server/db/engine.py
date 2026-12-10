@@ -54,6 +54,7 @@ def init_engine(db_path: Path | None = None):
         url = f"sqlite:///{path}"
         _engine = create_engine(
             url,
+            hide_parameters=True,  # Device settings can include provider credentials.
             connect_args={"check_same_thread": False, "timeout": 30},
             poolclass=NullPool,
         )

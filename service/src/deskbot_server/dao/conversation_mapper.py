@@ -27,3 +27,13 @@ def replace_roles(device_id: str, previous: str | None, roles: str) -> int:
 """)
 def update_conversation(device_id: str, provider: str, params: str, previous: str | None, old_provider: str) -> int:
     """Reject simultaneous edits to either provider's settings."""
+
+
+@update("""
+    UPDATE devices SET conversation_param=:params, agent_roles=:roles
+    WHERE device_id=:device_id AND conversation_provider IS :provider
+      AND conversation_param IS :previous AND agent_roles IS :previous_roles
+""")
+def update_flecket_settings(device_id: str, params: str, roles: str | None, provider: str,
+                            previous: str | None, previous_roles: str | None) -> int:
+    """Apply the profile and active Flecket role together, checking both snapshots."""
