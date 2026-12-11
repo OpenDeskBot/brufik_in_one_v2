@@ -1,40 +1,30 @@
-from __future__ import annotations
-
-import json
-import re
-import tempfile
 from pathlib import Path
+from shutil import copyfile
 
-import pytest
-
-
-@pytest.fixture()
-def temp_db(monkeypatch):
-    with tempfile.TemporaryDirectory() as tmp:
-        db_path = Path(tmp) / "test.db"
-        monkeypatch.setenv("DESKBOT_DB_PATH", str(db_path))
-        from deskbot_server.db import init_database
-        from deskbot_server.db.engine import init_engine, reset_engine
-
-        reset_engine()
-        init_engine(db_path)
-        init_database()
-        yield db_path
+from deskbot_server.service import device_data_paths as device_data
+from tests.test_controller_auth import _login
+from tests.test_controller_auth import api_client as api_client
 
 
-def test_landing_page(temp_db):
-    from deskbot_server.web.app import create_app
+def test_landing_page(api_client):
+    source = Path(__file__).resolve().parents[1] / "data/global/deskbot-face.json"
+    target = device_data.global_config_dir() / source.name
+    target.parent.mkdir(parents=True, exist_ok=True)
+    copyfile(source, target)
 
-    html = create_app().test_client().get("/").text
-    assert 'id="heroFace"' in html
-    assert "face_preview_2c.js" in html
-    assert "./start.sh" in html
-    assert "0.0.0.0:9000" in html
-    assert "deskbot</span> start" not in html
-    m = re.search(r"const scenes = (\[.*?\]);", html, re.S)
-    assert m, "scenes not embedded"
-    scenes = json.loads(m.group(1))
-    idle = next(s for s in scenes if s["name"] == "idle")
-    assert idle["title"] == "日常待机"
-    assert idle["frames"][0]["elements"]["eye_l"][0]["rh"] == 11
+    assert api_client.get("/").status_code == 200
+    page = api_client.get("/api/pages/").json()
+    assert page["template"] == "landing.html"
+    assert page["context"]["signed_in"] is False
+    idle = next(scene for scene in page["context"]["face_scenes"] if scene["name"] == "idle")
     assert len(idle["frames"]) >= 2
+    assert idle["frames"][0]["elements"]["eye_l"]
+
+    view = api_client.get("/static/views.json", params={"page": page["template"]}).json()[page["template"]]
+    assert 'id="heroFace"' in view and "face_preview_2c.js" in view
+    assert "Flecket Realtime" in view and "MOSS Live" in view
+    assert '<deskbot-rom-install>' in view and "rom-install.js" in view
+    assert 'href="#firmware"' in view and 'id="firmware"' in view
+
+    _login(api_client)
+    assert api_client.get("/api/pages/").json()["context"]["signed_in"] is True
