@@ -62,23 +62,32 @@ fi
 # wespeaker diar（说话人分离）模块顶层 import onnxruntime——即使不用 diar 也会被拉入
 .venv/bin/pip install onnxruntime
 # HTTP 服务框架（独立 venv，主服务 venv 的 fastapi/uvicorn 不共享）
-.venv/bin/pip install fastapi uvicorn
+.venv/bin/pip install fastapi uvicorn huggingface_hub
 
-if [ -f "$MODEL_DIR/config.json" ]; then
+if [ -s "$MODEL_DIR/config.yaml" ] && [ -s "$MODEL_DIR/avg_model.pt" ]; then
   echo "[vpr-engine] 模型已存在，跳过下载"
 else
   echo "[vpr-engine] 下载模型 $MODEL_REPO ..."
   mkdir -p models
-  export HF_ENDPOINT="${HF_ENDPOINT:-https://hf-mirror.com}"
   export HF_HUB_DISABLE_XET=1
   .venv/bin/python - "$MODEL_REPO" "$MODEL_DIR" <<'PY'
+import os
 import sys
 from huggingface_hub import snapshot_download
 
 repo, dst = sys.argv[1], sys.argv[2]
-snapshot_download(repo_id=repo, local_dir=dst)
+endpoints = [os.environ["HF_ENDPOINT"]] if os.environ.get("HF_ENDPOINT") else ["https://hf-mirror.com", "https://huggingface.co"]
+for endpoint in endpoints:
+    try:
+        snapshot_download(repo_id=repo, local_dir=dst, endpoint=endpoint, allow_patterns=["config.yaml", "avg_model.pt"])
+        break
+    except Exception:
+        if endpoint == endpoints[-1]:
+            raise
+        print(f"[vpr-engine] {endpoint} 下载失败，重试官方源", flush=True)
 print(f"[vpr-engine] 模型下载完成 -> {dst}")
 PY
 fi
 
+[[ -s "$MODEL_DIR/config.yaml" && -s "$MODEL_DIR/avg_model.pt" ]] || { echo "[vpr-engine] 声纹模型不完整" >&2; exit 1; }
 echo "[vpr-engine] 安装完成"

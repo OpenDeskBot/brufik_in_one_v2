@@ -28,6 +28,10 @@ ROOT="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=/dev/null
 source "$ROOT/scripts/platform.sh"
 
+if [[ -f "$ROOT/.run/server.pid" ]] && "$ROOT/start.sh" status >/dev/null; then
+  exec "$ROOT/start.sh" stop
+fi
+
 MAIN_TERM_GRACE_S=90   # 主服务优雅退出宽限（内部逐个回收 6 个外部服务 + uvicorn 收尾）
 EXT_TERM_GRACE_S=5     # 外部服务 SIGTERM 宽限（与 ProcessSupervisor.TERM_GRACE_S 一致）
 KILL_WAIT_S=3          # SIGKILL 后确认退出的等待

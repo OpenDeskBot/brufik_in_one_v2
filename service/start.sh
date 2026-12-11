@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # 本地一键：校验 Python → 准备 venv → 启动主服务（内置 Web 控制台）
-# 支持 Linux / macOS / Windows Git Bash（不调用 apt/yum，系统依赖请自行安装）
+# Linux/macOS 支持 start、stop、status、restart；Windows Git Bash 支持前台启动。
 #
 # 用法（在 service 目录）:
 #   ./start.sh
@@ -18,6 +18,41 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=/dev/null
 source "$ROOT/scripts/platform.sh"
+
+if (( $# > 1 )); then echo "用法: $0 [start|stop|status|restart]" >&2; exit 2; fi
+case "${1-}" in
+  ""|start|stop|status|restart) ;;
+  *) echo "用法: $0 [start|stop|status|restart]" >&2; exit 2 ;;
+esac
+
+if ! platform_is_windows; then
+  cd "$ROOT"
+  action="${1:-foreground}"
+  # The controller runs on the system Python. uv provisions the separate app interpreter.
+  for python in python3 "$ROOT/.venv/bin/python"; do
+    if command -v "$python" >/dev/null; then exec "$python" scripts/server_control.py "$action"; fi
+  done
+  if [[ "$action" == stop || "$action" == status ]]; then
+    echo "服务已停止"
+    [[ "$action" == stop ]] && exit 0
+    exit 3
+  fi
+  if command -v apt-get >/dev/null; then
+    if [[ "$(id -u)" == 0 ]]; then
+      apt-get update && apt-get install -y python3
+    else
+      sudo apt-get update && sudo apt-get install -y python3
+    fi
+  elif command -v brew >/dev/null; then
+    brew install python
+  else
+    echo "控制脚本需要系统 Python 3。" >&2; exit 1
+  fi
+  exec python3 scripts/server_control.py "$action"
+elif (( $# )); then
+  echo "后台控制支持 Linux 和 macOS。Windows Git Bash 使用 ./start.sh 前台启动。" >&2
+  exit 2
+fi
 
 _parse_python_version() {
   local v="${1:-3.11}"

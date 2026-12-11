@@ -37,6 +37,7 @@ dev = [
 #   pip install --no-deps src/deskbot_server/iotctl/wheels/miloco_miot-*.whl
 # aiohttp/aiofiles/pydantic 为 miloco_miot wheel 的运行时依赖
 miot = [
+    "cryptography>=42",
     "aiohttp>=3.14.1",
     "aiofiles>=25.1.0",
     "pydantic>=2.13.4",

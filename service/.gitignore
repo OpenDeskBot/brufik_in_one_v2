@@ -212,3 +212,5 @@ pkg.sh
 .cursor/
 
 /node_modules/
+
+/.run/
