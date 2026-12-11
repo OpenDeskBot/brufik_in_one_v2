@@ -2,6 +2,7 @@
 {% block global_setup_suppress_device %}1{% endblock %}
 {% block page_title %}固件烧录 · 小歪{% endblock %}
 {% block extra_head %}
+<script src="{{ url_for('static', filename='rom-install.js') }}"></script>
 <script src="{{ url_for('static', filename='vendor/vue.global.prod.min.js') }}"></script>
 <style>
 .flash-grid{display:grid;grid-template-columns:minmax(280px,360px) 1fr;gap:16px;align-items:start}
@@ -24,20 +25,22 @@
 </style>
 {% endblock %}
 {% block content %}
-<div id="flashApp">
+<div>
   <div class="pagehd">
     <div>
 
       <a href="/my/devices">我的设备</a><h1>固件烧录</h1>
-      <p>在运行本服务的电脑上，通过 USB 串口烧录小歪 ROM，并查看/发送串口指令。</p>
+      <p>将小歪接到当前电脑，在浏览器中选择 USB 串口即可安装发布版 ROM。</p>
     </div>
-    <div class="btngroup">
-      <button type="button" class="btn ghost" @click="refreshAll" :disabled="busy">刷新</button>
-    </div>
+
   </div>
 
+  <deskbot-rom-install catalog></deskbot-rom-install>
+  <div id="flashApp"><details class="console-details" @toggle.self="toggleTools">
+    <summary>服务器端编译、烧录和串口调试</summary>
+    <button type="button" class="btn ghost" @click="refreshAll" :disabled="busy">刷新</button>
   <p class="flash-hint">
-    本页依赖本机串口与 PlatformIO（<code>pio</code>）。请将设备 USB 接到<strong>运行 deskbot-server 的电脑</strong>，再选择串口与 ROM。
+    使用以下工具时，请将 USB 接到运行服务的电脑，并确认服务进程有串口读写权限。源码编译需要 PlatformIO。
     预编译包可放到 <code>hardware/releases/*.bin</code>。
   </p>
 
@@ -73,7 +76,7 @@
         <h3>烧录到设备</h3>
         <div class="flash-row">
 
-          <button type="button" class="btn primary" @click="doUpload" :disabled="busy || !port">烧录</button>
+          <button type="button" class="btn primary" @click="doUpload" :disabled="busy || !port || !roms.some(r => r.id === selectedRomId && r.flash_mode !== 'download_only')">烧录</button>
           <button type="button" class="btn ghost" @click="doCancel" :disabled="!jobRunning">取消</button>
         </div>
         <p class="flash-meta" v-if="status.job">任务 [[ status.job.action ]] · [[ status.job.status ]]</p>
@@ -99,6 +102,7 @@
       </div>
     </div>
   </div>
+  </details></div>
 </div>
 {% endblock %}
 {% block scripts %}
@@ -110,7 +114,7 @@ createApp({
     return {
       ports: [],
       roms: [],
-      selectedRomId: 'source',
+      selectedRomId: '',
       port: '',
       status: { running: false, job: null, serial_port: null },
       logLines: [],
@@ -161,7 +165,7 @@ createApp({
       const d = await this.api('/api/flash/roms');
       this.roms = d.roms || [];
       if(!this.roms.find(x => x.id === this.selectedRomId)){
-        this.selectedRomId = (this.roms[0] && this.roms[0].id) || 'source';
+        this.selectedRomId = (this.roms.find(r => r.kind === 'release') || this.roms[0])?.id || '';
       }
     },
     async pollStatus(){
@@ -175,6 +179,15 @@ createApp({
         }
       }catch(e){
         this.err = String(e.message || e);
+      }
+    },
+    toggleTools(event){
+      clearInterval(this.pollTimer);
+      if(event.target.open){
+        this.refreshAll().catch(e => { this.err = String(e.message || e); });
+        this.pollTimer = setInterval(() => this.pollStatus(), 1200);
+      }else{
+        this.closeWs();
       }
     },
     async refreshAll(){
@@ -223,12 +236,26 @@ createApp({
         const url = proto + '//' + location.host + '/api/flash/serial/ws?port=' + encodeURIComponent(this.port);
         const ws = new WebSocket(url);
         ws.binaryType = 'arraybuffer';
-        ws.onopen = () => { this.monitorOn = true; this.appendLog(['==> 串口监视已连接 '+this.port]); };
-        ws.onclose = () => { this.monitorOn = false; this.appendLog(['==> 串口监视已断开']); };
+        ws.onclose = () => {
+          if(this.ws !== ws) return;
+          if(this.monitorOn) this.appendLog(['==> 串口监视已断开']);
+          this.ws = null;
+          this.monitorOn = false;
+        };
         ws.onerror = () => { this.err = '串口 WebSocket 连接失败'; };
         ws.onmessage = (ev) => {
           if(typeof ev.data === 'string'){
-            this.appendLog([ev.data]);
+            if(this.ws !== ws) return;
+            const event = JSON.parse(ev.data);
+            if(event.ok && event.event === 'connected'){
+              this.monitorOn = true;
+              this.appendLog(['==> 串口监视已连接 '+event.port]);
+            }else if(event.ok === false){
+              this.err = event.error === 'serial_ws_failed'
+                ? '服务器未能打开串口，请检查 USB 连接、占用及服务进程权限。'
+                : event.error;
+              this.appendLog([this.err]);
+            }
           }else if(ev.data instanceof ArrayBuffer){
             const dec = new TextDecoder('utf-8', { fatal:false });
             this.appendLog([dec.decode(ev.data)]);
@@ -261,10 +288,6 @@ createApp({
         this.cmdText = '';
       }catch(e){ this.err = String(e.message || e); }
     },
-  },
-  mounted(){
-    this.refreshAll();
-    this.pollTimer = setInterval(() => this.pollStatus(), 1200);
   },
   beforeUnmount(){
     if(this.pollTimer) clearInterval(this.pollTimer);

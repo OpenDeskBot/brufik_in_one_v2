@@ -104,7 +104,6 @@ def api_flash_monitor_start(request: Request, user: RequireUser):
     try:
         port = validate_port(port)
         flash_manager.cancel()
-        flash_manager.free_serial_port(port)
         flash_manager.serial.start(port)
     except ValueError as exc:
         return jsonify({"ok": False, "error": str(exc)}), 400

@@ -52,8 +52,6 @@ async def flash_serial_ws(websocket: WebSocket) -> None:
         loop.call_soon_threadsafe(queue.put_nowait, data)
 
     try:
-        flash_manager.free_serial_port(port)
-        flash_manager.serial.stop()
         flash_manager.serial.start(port)
         flash_manager.serial.add_listener(_on_serial)
         await websocket.send_json({"ok": True, "event": "connected", "port": port})
@@ -84,6 +82,10 @@ async def flash_serial_ws(websocket: WebSocket) -> None:
                 await pump_task
     except WebSocketDisconnect:
         pass
+    except OSError as exc:
+        logger.warning("flash serial %s: %s", port, exc)
+        with contextlib.suppress(Exception):
+            await websocket.send_json({"ok": False, "error": f"服务器无法访问串口 {port}：{exc}。请检查设备连接、串口占用和服务进程权限。"})
     except Exception:
         logger.exception("flash serial ws failed")
         with contextlib.suppress(Exception):

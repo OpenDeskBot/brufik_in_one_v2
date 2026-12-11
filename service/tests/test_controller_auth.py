@@ -350,3 +350,37 @@ def test_public_rom_install_manifest_and_download(api_client):
     assert api_client.get("/firmware/unpublished.bin").status_code == 404
     assert api_client.get("/api/flash/ports").status_code == 401
     assert api_client.post("/api/flash/upload", json={}).status_code == 401
+
+
+def test_admin_flash_installs_release_from_browser(api_client):
+    import hashlib
+    from urllib.parse import urljoin
+
+    _login(api_client)
+    template = api_client.get("/api/pages/flash").json()["template"]
+    view = api_client.get("/static/views.json", params={"page": template}).json()[template]
+    assert "<deskbot-rom-install catalog>" in view and "rom-install.js" in view
+
+    url = "/static/rom/69e007d/catalog.json"
+    manifest = api_client.get(url).json()
+    public = api_client.get(urljoin(url, "manifest.json")).json()
+    parts = manifest["builds"][0]["parts"]
+    assert parts[-1]["path"].startswith("/api/flash/roms/release:")
+    for part in parts:
+        res = api_client.get(urljoin(url, part["path"]))
+        assert res.status_code == 200 and res.content
+    assert hashlib.sha256(res.content).hexdigest() == "1fc1ee39fe1a4f368cfbd0b45990fc34a7542237f0f44e7ee77234ffdae82d63"
+    parts[-1]["path"] = public["builds"][0]["parts"][-1]["path"]
+    assert manifest == public
+
+
+def test_flash_monitor_reports_serial_access_denied(api_client, monkeypatch):
+    from deskbot_server.controller import flash_controller as flash
+
+    _login(api_client)
+    port = "/dev/cu.usbmodem-test"
+    monkeypatch.setattr(flash, "validate_port", lambda value: port)
+    monkeypatch.setattr(flash.flash_manager.serial, "start", Mock(side_effect=PermissionError(1, "Operation not permitted")))
+    with api_client.websocket_connect("/api/flash/serial/ws", params={"port": port}) as ws:
+        first = ws.receive_json()
+    assert first["ok"] is False and port in first["error"] and "权限" in first["error"]

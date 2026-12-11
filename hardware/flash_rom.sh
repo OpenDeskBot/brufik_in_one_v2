@@ -129,31 +129,6 @@ require_port() {
   exit 1
 }
 
-free_serial_port() {
-  local dev=$1
-  [[ -e "$dev" ]] || return 0
-
-  if command -v lsof >/dev/null 2>&1; then
-    local p
-    for p in $(lsof -t "$dev" 2>/dev/null || true); do
-      [[ -n "$p" ]] || continue
-      kill -TERM "$p" 2>/dev/null || true
-    done
-    sleep 0.25
-    for p in $(lsof -t "$dev" 2>/dev/null || true); do
-      [[ -n "$p" ]] || continue
-      kill -KILL "$p" 2>/dev/null || true
-    done
-  elif command -v fuser >/dev/null 2>&1; then
-    fuser -k -TERM "$dev" 2>/dev/null || true
-    sleep 0.2
-  fi
-
-  pkill -TERM -f "pio.*device monitor.*${dev}" 2>/dev/null || true
-  pkill -TERM -f "picocom.*${dev}" 2>/dev/null || true
-  sleep 0.15
-}
-
 cmd_build() {
   echo "==> 编译 ($FW_DIR / $PIO_ENV)"
   (cd "$FW_DIR" && "$PIO" run -e "$PIO_ENV")
@@ -163,8 +138,6 @@ cmd_upload() {
   local port
   port="$(pick_port "${1:-}")"
   require_port "$port"
-  echo "==> 释放串口: $port"
-  free_serial_port "$port"
   echo "==> 烧录: $port"
   (cd "$FW_DIR" && "$PIO" run -e "$PIO_ENV" -t upload --upload-port "$port")
   echo "==> 完成"
@@ -174,8 +147,6 @@ cmd_log() {
   local port
   port="$(pick_port "${1:-}")"
   require_port "$port"
-  echo "==> 释放串口: $port"
-  free_serial_port "$port"
   echo "==> 监视 $port → $LOG_FILE （Ctrl+C 结束）"
   touch "$LOG_FILE"
   if command -v stdbuf >/dev/null 2>&1; then

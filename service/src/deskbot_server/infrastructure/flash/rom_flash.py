@@ -127,7 +127,7 @@ def _stat_file(path: Path) -> tuple[int | None, float | None]:
 
 def list_roms() -> list[RomEntry]:
     roms: list[RomEntry] = [
-        RomEntry(id="source", label="从源码编译并烧录（推荐）", kind="source", flash_mode="pio_upload")
+        RomEntry(id="source", label="从源码编译并烧录", kind="source", flash_mode="pio_upload")
     ]
 
     build_files = (
@@ -342,21 +342,6 @@ class FlashManager:
             return found
         raise RuntimeError("未找到 pio，请安装 PlatformIO")
 
-    def free_serial_port(self, port: str) -> None:
-        if not Path(port).exists():
-            return
-        for cmd, args in (("lsof", ["-t", port]), ("fuser", ["-k", "-TERM", port])):
-            if not shutil.which(cmd.split()[0]):
-                continue
-            try:
-                out = subprocess.check_output([cmd, *args], stderr=subprocess.DEVNULL, text=True)
-                for pid in out.split():
-                    if pid.strip().isdigit():
-                        os.kill(int(pid), 15)
-            except Exception:
-                pass
-        time.sleep(0.2)
-
     def _build_command(self, action: str, port: str | None, rom_id: str | None) -> list[str]:
         if action == "build":
             if FLASH_SCRIPT.is_file():
@@ -424,7 +409,6 @@ class FlashManager:
         job = FlashJob(job_id=job_id, action=action, port=port, rom_id=rom_id)
         self._append_log(f"==> 启动任务 {job_id}: {' '.join(cmd)}")
         if port:
-            self.free_serial_port(port)
             self.serial.stop()
 
         proc = subprocess.Popen(

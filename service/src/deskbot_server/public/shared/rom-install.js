@@ -4,6 +4,10 @@
   class RomInstall extends HTMLElement {
     connectedCallback() {
       if (this.shadowRoot) return;
+      const catalog = this.hasAttribute('catalog');
+      const filename = 'deskbot-69e007d-1fc1ee39.bin';
+      const manifest = '/static/rom/69e007d/' + (catalog ? 'catalog.json' : 'manifest.json');
+      const download = catalog ? '/api/flash/roms/release:' + filename + '/download' : '/firmware/' + filename;
       const root = this.attachShadow({mode: 'open'});
       root.innerHTML = `
         <style>
@@ -24,10 +28,10 @@
           <p>Deskbot v2 · ESP32-S3 · 69e007d</p>
           <p role="status">用 USB 数据线将机器人连接到这台电脑，选择串口后确认安装。</p>
           <div class="actions">
-            <esp-web-install-button manifest="/static/rom/69e007d/manifest.json">
+            <esp-web-install-button manifest="${manifest}">
               <button slot="activate" type="button" disabled>通过 USB 烧录</button>
             </esp-web-install-button>
-            <a href="/firmware/deskbot-69e007d-1fc1ee39.bin" download>下载 ROM</a>
+            <a href="${download}" download>下载 ROM</a>
           </div>
         </section>`;
       const button = root.querySelector('button');
