@@ -1,13 +1,16 @@
 (() => {
   if (customElements.get('deskbot-rom-install')) return;
 
+  const filename = 'deskbot-854d9a5-c0f6bb57.bin';
+  const base = '/static/rom/854d9a5/';
   class RomInstall extends HTMLElement {
+    get romId() { return 'release:' + filename; }
+
     connectedCallback() {
       if (this.shadowRoot) return;
       const catalog = this.hasAttribute('catalog');
-      const filename = 'deskbot-69e007d-1fc1ee39.bin';
-      const manifest = '/static/rom/69e007d/' + (catalog ? 'catalog.json' : 'manifest.json');
-      const download = catalog ? '/api/flash/roms/release:' + filename + '/download' : '/firmware/' + filename;
+      const manifest = base + (catalog ? 'catalog.json' : 'manifest.json');
+      const download = catalog ? '/api/flash/roms/release:' + filename + '/download' : base + filename;
       const root = this.attachShadow({mode: 'open'});
       root.innerHTML = `
         <style>
@@ -25,7 +28,7 @@
         </style>
         <section aria-label="小歪固件">
           <h2>小歪固件</h2>
-          <p>Deskbot v2 · ESP32-S3 · 69e007d</p>
+          <p>Deskbot v2 · ESP32-S3 · 854d9a5</p>
           <p role="status">用 USB 数据线将机器人连接到这台电脑，选择串口后确认安装。</p>
           <div class="actions">
             <esp-web-install-button manifest="${manifest}">

@@ -338,15 +338,17 @@ def test_public_rom_install_manifest_and_download(api_client):
     import hashlib
     from urllib.parse import urljoin
 
-    url = "/static/rom/69e007d/manifest.json"
+    url = "/static/rom/854d9a5/manifest.json"
     build, = api_client.get(url).json()["builds"]
     assert build["chipFamily"] == "ESP32-S3"
     assert [part["offset"] for part in build["parts"]] == [0, 0x8000, 0xE000, 0x10000]
     for part in build["parts"]:
         image = api_client.get(urljoin(url, part["path"]))
         assert image.status_code == 200 and len(image.content) > 0
-    assert hashlib.sha256(image.content).hexdigest() == "1fc1ee39fe1a4f368cfbd0b45990fc34a7542237f0f44e7ee77234ffdae82d63"
-    assert "attachment" in image.headers["Content-Disposition"]
+    assert hashlib.sha256(image.content).hexdigest() == "c0f6bb577b8d46cff0687dbccd921867e3e87bb9b4245791bbc39d31a901b71b"
+    assert b"https://www.xiaowaibot.com/api/device/bootstrap\0" in image.content
+    download = api_client.get("/firmware/deskbot-854d9a5-c0f6bb57.bin")
+    assert download.content == image.content and "attachment" in download.headers["Content-Disposition"]
     assert api_client.get("/firmware/unpublished.bin").status_code == 404
     assert api_client.get("/api/flash/ports").status_code == 401
     assert api_client.post("/api/flash/upload", json={}).status_code == 401
@@ -361,7 +363,7 @@ def test_admin_flash_installs_release_from_browser(api_client):
     view = api_client.get("/static/views.json", params={"page": template}).json()[template]
     assert "<deskbot-rom-install catalog>" in view and "rom-install.js" in view
 
-    url = "/static/rom/69e007d/catalog.json"
+    url = "/static/rom/854d9a5/catalog.json"
     manifest = api_client.get(url).json()
     public = api_client.get(urljoin(url, "manifest.json")).json()
     parts = manifest["builds"][0]["parts"]
@@ -369,7 +371,7 @@ def test_admin_flash_installs_release_from_browser(api_client):
     for part in parts:
         res = api_client.get(urljoin(url, part["path"]))
         assert res.status_code == 200 and res.content
-    assert hashlib.sha256(res.content).hexdigest() == "1fc1ee39fe1a4f368cfbd0b45990fc34a7542237f0f44e7ee77234ffdae82d63"
+    assert hashlib.sha256(res.content).hexdigest() == "c0f6bb577b8d46cff0687dbccd921867e3e87bb9b4245791bbc39d31a901b71b"
     parts[-1]["path"] = public["builds"][0]["parts"][-1]["path"]
     assert manifest == public
 

@@ -32,16 +32,18 @@ def index(request: Request):
     )
 
 
-PUBLIC_ROM = "deskbot-69e007d-1fc1ee39.bin"
+PUBLIC_ROMS = {"deskbot-69e007d-1fc1ee39.bin", "deskbot-854d9a5-c0f6bb57.bin"}
 
 
-@router.get(f"/firmware/{PUBLIC_ROM}")
+@router.get("/firmware/{filename}")
 @access("public")
-def download_rom():
-    path = RELEASES_DIR / PUBLIC_ROM
+def download_rom(filename: str):
+    if filename not in PUBLIC_ROMS:
+        raise HTTPException(status_code=404, detail="固件未发布")
+    path = RELEASES_DIR / filename
     if not path.is_file():
         raise HTTPException(status_code=404, detail="当前版本的固件尚未安装")
-    return FileResponse(path, media_type="application/octet-stream", filename=PUBLIC_ROM)
+    return FileResponse(path, media_type="application/octet-stream", filename=filename)
 
 
 ENDPOINTS = {"site.index": "/", "site.health": "/health"}

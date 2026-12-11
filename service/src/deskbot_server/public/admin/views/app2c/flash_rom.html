@@ -165,7 +165,8 @@ createApp({
       const d = await this.api('/api/flash/roms');
       this.roms = d.roms || [];
       if(!this.roms.find(x => x.id === this.selectedRomId)){
-        this.selectedRomId = (this.roms.find(r => r.kind === 'release') || this.roms[0])?.id || '';
+        const published = document.querySelector('deskbot-rom-install[catalog]')?.romId;
+        this.selectedRomId = (this.roms.find(r => r.id === published) || this.roms.find(r => r.kind === 'release') || this.roms[0])?.id || '';
       }
     },
     async pollStatus(){

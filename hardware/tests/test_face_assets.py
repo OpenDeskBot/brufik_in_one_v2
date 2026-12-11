@@ -26,6 +26,17 @@ class FaceAssetsTest(unittest.TestCase):
         self.doc['emotions'][0]['frames'][0]['ms'] += 1
         self.assertNotEqual(first['version'], assets.compile_editor_document(self.doc)['version'])
 
+    def test_legacy_editor_color_compiles_to_same_rom_program(self):
+        primitive = self.doc['emotions'][0]['frames'][0]['elements']['mouth'][0]
+        primitive['c'] = 0xf800
+        expected = assets.compile_editor_document(self.doc)
+        del primitive['c']
+        primitive['color'] = '#ff0000'
+        self.assertEqual(expected, assets.compile_editor_document(self.doc))
+        self.assertNotIn('c', primitive)
+        primitive.update(c=0xf800, color='blue')
+        self.assertEqual(expected, assets.compile_editor_document(self.doc))
+
     def test_compact_frames_preserve_every_primitive(self):
         bundle = assets.compile_editor_document(self.doc)
         frame_index = 0
