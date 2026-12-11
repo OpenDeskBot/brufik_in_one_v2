@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import os
 from pathlib import Path
 
 # service/ 项目根目录（含 config.yaml、data/、models/）
@@ -13,3 +14,5 @@ PROMPTS_DIR = PROJECT_ROOT / "prompts"
 MODELS_DIR = PROJECT_ROOT / "models"
 DEFAULT_CONFIG_PATH = PROJECT_ROOT / "config.yaml"
 ENV_FILE = PROJECT_ROOT / ".env"
+
+ROM_RELEASES_DIR = Path(os.environ.get("OPEN_DESK_ROM_FW_DIR", PROJECT_ROOT.parent / "hardware")).resolve() / "releases"

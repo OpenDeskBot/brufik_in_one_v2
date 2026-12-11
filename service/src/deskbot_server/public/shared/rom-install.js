@@ -1,22 +1,31 @@
 (() => {
   if (customElements.get('deskbot-rom-install')) return;
 
-  const filename = 'deskbot-854d9a5-c0f6bb57.bin';
-  const base = '/static/rom/854d9a5/';
   class RomInstall extends HTMLElement {
-    get romId() { return 'release:' + filename; }
-
-    connectedCallback() {
+    async connectedCallback() {
       if (this.shadowRoot) return;
-      const catalog = this.hasAttribute('catalog');
-      const manifest = base + (catalog ? 'catalog.json' : 'manifest.json');
-      const download = catalog ? '/api/flash/roms/release:' + filename + '/download' : base + filename;
       const root = this.attachShadow({mode: 'open'});
+      let releases;
+      try {
+        const response = await fetch('/static/rom/index.json', {cache: 'no-cache'});
+        if (!response.ok) throw new Error();
+        releases = await response.json();
+        if (!Array.isArray(releases)) throw new Error();
+        if (!releases.length) {
+          root.textContent = '暂无已发布的固件。';
+          return;
+        }
+      } catch {
+        root.textContent = '固件目录加载失败，请刷新重试。';
+        return;
+      }
+      const catalog = this.hasAttribute('catalog');
       root.innerHTML = `
         <style>
           :host {display:block;margin:20px 0;color:var(--ink);text-align:left}
           h2 {font:inherit;font-weight:700;font-size:18px;margin:0 0 6px}
           p {font-size:14px;line-height:1.6;color:var(--dim);margin:0 0 10px}
+          select {font:inherit;max-width:100%;padding:5px 8px}
           .actions {display:flex;gap:10px;align-items:center;flex-wrap:wrap}
           button,a {display:inline-flex;align-items:center;box-sizing:border-box;min-height:40px;
             border:2px solid var(--line);border-radius:var(--rs,6px);padding:8px 14px;
@@ -28,15 +37,31 @@
         </style>
         <section aria-label="小歪固件">
           <h2>小歪固件</h2>
-          <p>Deskbot v2 · ESP32-S3 · 854d9a5</p>
-          <p role="status">用 USB 数据线将机器人连接到这台电脑，选择串口后确认安装。</p>
+          <p><label>Deskbot v2 固件版本 <select></select></label></p>
+          <p role="status">用 USB 数据线连接机器人。保留 Wi-Fi、服务器地址和设备 ID 时，请保持“Erase device（擦除设备）”未勾选。</p>
           <div class="actions">
-            <esp-web-install-button manifest="${manifest}">
+            <esp-web-install-button>
               <button slot="activate" type="button" disabled>通过 USB 烧录</button>
             </esp-web-install-button>
-            <a href="${download}" download>下载 ROM</a>
+            <a download>下载 ROM</a>
           </div>
         </section>`;
+      const select = root.querySelector('select');
+      const install = root.querySelector('esp-web-install-button');
+      const download = root.querySelector('a[download]');
+      for (const [index, release] of releases.entries()) {
+        select.add(new Option(release.version + (index === 0 ? '（最新）' : ''), release.version));
+      }
+      function selectRelease() {
+        const release = releases[select.selectedIndex];
+        const filename = encodeURIComponent(release.filename);
+        const base = '/static/rom/' + encodeURIComponent(release.directory) + '/';
+        install.setAttribute('manifest', base + (catalog ? 'catalog.json' : 'manifest.json'));
+        download.href = catalog ? '/api/flash/roms/release:' + filename + '/download' : base + filename;
+        download.download = release.filename;
+      }
+      select.addEventListener('change', selectRelease);
+      selectRelease();
       const button = root.querySelector('button');
       const status = root.querySelector('[role=status]');
       if (!window.isSecureContext || !navigator.serial) {

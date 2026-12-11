@@ -11,7 +11,7 @@ constexpr char kWifiPrefsNs[] = "deskbot_wifi";
 
 constexpr char kDeviceSuffixKey[] = "dev_suffix";
 constexpr char kApOfferSecKey[] = "ap_offer_sec";
-constexpr unsigned kApOfferSecDefault = 10;
+constexpr unsigned kApOfferSecDefault = 15;
 constexpr unsigned kApOfferSecMin = 5;
 constexpr unsigned kApOfferSecMax = 60;
 

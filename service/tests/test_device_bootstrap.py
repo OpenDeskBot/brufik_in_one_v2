@@ -26,6 +26,15 @@ def client():
         yield result
 
 
+def test_default_bootstrap_and_optional_device_id(client):
+    url = "/api/device/bootstrap"
+    data = client.get(url).json()["data"]
+    assert data["device_id"] is None and "target=" not in data["face_pack"]["url"]
+    assert client.get(data["face_pack"]["url"]).status_code == 200
+    assert client.get(url, params={"deviceId": "rom-test"}).json() == client.get(url, params={"device_id": "rom-test"}).json()
+    assert client.get(url, params={"deviceId": "a", "device_id": "b"}).status_code == 400
+
+
 def test_bootstrap_public_assets_no_credentials_and_conditional_get(client):
     response = client.get("/api/device/bootstrap", params={"device_id": "rom-test"})
     assert response.status_code == 200

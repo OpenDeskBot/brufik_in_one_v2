@@ -3,7 +3,7 @@
 # Linux/macOS 支持 start、stop、status、restart；Windows Git Bash 支持前台启动。
 #
 # 用法（在 service 目录）:
-#   ./start.sh
+#   ./run.sh
 #
 # 可选环境变量:
 #   PYTHON_VERSION=3.11     目标 Python 主次版本
@@ -50,7 +50,7 @@ if ! platform_is_windows; then
   fi
   exec python3 scripts/server_control.py "$action"
 elif (( $# )); then
-  echo "后台控制支持 Linux 和 macOS。Windows Git Bash 使用 ./start.sh 前台启动。" >&2
+  echo "后台控制支持 Linux 和 macOS。Windows Git Bash 使用 ./run.sh 前台启动。" >&2
   exit 2
 fi
 
@@ -87,7 +87,7 @@ ensure_python() {
   else
     echo "请用系统包管理器安装 python${PYTHON_MM} 与 venv 支持后重试。" >&2
   fi
-  echo "也可显式指定: PYTHON_BIN=/path/to/python ./start.sh" >&2
+  echo "也可显式指定: PYTHON_BIN=/path/to/python ./run.sh" >&2
   exit 1
 }
 

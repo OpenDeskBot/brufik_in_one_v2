@@ -84,3 +84,22 @@ hardware/mechanical/pcb/Board1/Board1_kicad.zip
 # --- Misc ---
 *.iml
 my_wakeup_words.mp3
+
+# Local deployment bundles, diagnostics, exported models and media samples
+/artifacts/
+/result.json
+*.bundle
+
+# Local service state and diagnostic reports; keep versioned defaults and tests
+/service/.run/
+/service/data/.scheduler.lock
+/service/data/*.db-*
+/service/data/*.db.bak*
+/service/externals/*/:memory:.ses*
+/service/docs/*-20??-??-??.json
+/service/docs/*-20??-??-??.xml
+
+# Retired flat ROMs and cached web copies. Canonical release bundles are tracked.
+/hardware/releases/*.bin
+/hardware/releases/deskbot-v2/.publishing-*/
+/service/src/deskbot_server/public/shared/rom/

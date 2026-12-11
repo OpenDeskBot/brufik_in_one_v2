@@ -36,10 +36,10 @@ const char index_html[] PROGMEM = R"rawliteral(
       <div class="field">
         <label for="ap-offer-input">配网热点窗口（秒）</label>
         <div class="inline-form ap-offer">
-          <input type="number" id="ap-offer-input" min="5" max="60" step="1" value="10" required>
+          <input type="number" id="ap-offer-input" min="5" max="60" step="1" value="15" required>
           <button type="button" id="ap-offer-save-btn" onclick="saveApOfferSec()">保存</button>
         </div>
-        <p class="hint" id="ap-offer-hint">5–60 秒，默认 10 秒；下次开机生效。</p>
+        <p class="hint" id="ap-offer-hint">5–60 秒，默认 15 秒；下次开机生效。</p>
       </div>
 
       <div class="field">
@@ -47,10 +47,10 @@ const char index_html[] PROGMEM = R"rawliteral(
         <div id="ws-server-list" class="list"></div>
         <label for="ws-server-url-input" class="field">添加云服务器</label>
         <div class="inline-form">
-          <input type="text" id="ws-server-url-input" autocapitalize="none" spellcheck="false" maxlength="511" placeholder="https://example.com/api/device/bootstrap">
+          <input type="text" id="ws-server-url-input" autocapitalize="none" spellcheck="false" maxlength="511" placeholder="https://example.com">
           <button type="button" id="ws-server-add-btn" onclick="addWsServer()">添加</button>
         </div>
-        <p class="hint">填写完整的 HTTP/HTTPS 启动接口地址，必须包含接口路径。连接和表情资源地址由服务器下发。</p>
+        <p class="hint">填写 HTTP/HTTPS 服务器地址即可。路径为空或为 / 时自动使用 /api/device/bootstrap；填写其他路径时按原路径访问。</p>
       </div>
 
       <div class="reset-row">
@@ -412,7 +412,7 @@ const char index_html[] PROGMEM = R"rawliteral(
           }
           if (typeof c.ap_offer_min !== 'undefined' && typeof c.ap_offer_max !== 'undefined') {
             document.getElementById('ap-offer-hint').textContent =
-              c.ap_offer_min + '–' + c.ap_offer_max + ' 秒，默认 10 秒；下次开机生效。';
+              c.ap_offer_min + '–' + c.ap_offer_max + ' 秒，默认 15 秒；下次开机生效。';
           }
 
           const listEl = document.getElementById('saved-wifi-list');

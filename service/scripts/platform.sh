@@ -1,5 +1,5 @@
 # shellcheck shell=bash
-# 跨平台辅助（Linux / macOS / Windows Git Bash），供 start.sh 等脚本 source。
+# 跨平台辅助（Linux / macOS / Windows Git Bash），供 run.sh 等脚本 source。
 
 platform_is_windows() {
   case "$(uname -s 2>/dev/null)" in

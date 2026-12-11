@@ -6,8 +6,8 @@
 
 ```bash
 # 一键启动（含 Web 控制台）
-./start.sh
-SKIP_SETUP=1 ./start.sh
+./run.sh
+SKIP_SETUP=1 ./run.sh
 ```
 
 ```bash
@@ -16,7 +16,7 @@ cp .env.example .env   # 配置 FLECKET_API_KEY 或 MOSS_API_KEY
 
 | 端口 | 服务 |
 |------|------|
-| **9000** | WebSocket + HTTP API + FastAPI Web 控制台（同一主服务进程，随 start.sh 一并启动） |
+| **9000** | WebSocket + HTTP API + FastAPI Web 控制台（同一主服务进程，随 run.sh 一并启动） |
 
 ---
 
@@ -51,7 +51,7 @@ cp .env.example .env   # 配置 FLECKET_API_KEY 或 MOSS_API_KEY
 | `/camera_view?device_id=&debug_token=` | 调试：JPEG 预览（控制台签发 debug_token + 设备归属） |
 | `/device_pipeline?role=subscriber&device_id=&debug_token=` | 调试：流水线事件（订阅侧 debug_token；生产者仅 `device_id`） |
 
-ROM 只配置完整 HTTP/HTTPS 启动接口（默认 `/api/device/bootstrap`）；对外主连接、相机和资源地址在 `server.device_bootstrap` 中配置，返回给 ROM。见设备协议中的 schema 2 示例。
+ROM 可配置 HTTP/HTTPS 服务器地址（默认路径 `/api/device/bootstrap`）或自定义启动接口；对外主连接、相机和资源地址在 `server.device_bootstrap` 中配置，返回给 ROM。见设备协议中的 schema 2 示例。
 
 `device_id` 别名：`device` / `deviceid` / `id`。协议：[../docs/esp32_pb_protocol.md](../docs/esp32_pb_protocol.md)。
 

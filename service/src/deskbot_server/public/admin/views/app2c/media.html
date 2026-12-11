@@ -71,13 +71,13 @@
 <script>
 Vue.createApp({
   delimiters:['[[',']]'],
-  data(){return{assets:[],deviceId:'',online:false,capabilities:[],canStop:false,playback:{},preview:null,file:null,title:'',busy:false,controlling:false,error:'',message:'',timer:null};},
+  data(){return{assets:[],deviceId:{{ nav_current_device_id|tojson }},online:false,capabilities:[],canStop:false,playback:{},preview:null,file:null,title:'',busy:false,controlling:false,error:'',message:'',timer:null};},
   computed:{
     romReady(){return this.capabilities.includes('rom_tools_v1') && this.capabilities.includes('image_rgb565_v1');},
   },
   methods:{
     async api(url,options){const r=await fetch(url,{cache:'no-store',...options});const d=await r.json().catch(()=>({}));if(!r.ok || d.ok===false)throw new Error(d.error || d.detail || ('HTTP '+r.status));return d;},
-    async load(){try{const d=await this.api('/api/device-media');this.assets=d.assets;this.deviceId=d.device_id;this.online=d.online;this.capabilities=d.capabilities;this.playback=d.playback;this.canStop=d.can_stop;}catch(e){this.error=e.message;}},
+    async load(){try{const d=await this.api(this.deviceUrl());this.assets=d.assets;this.online=d.online;this.capabilities=d.capabilities;this.playback=d.playback;this.canStop=d.can_stop;}catch(e){this.error=e.message;}},
     chooseFile(event){
       const file = event.target.files[0];
       event.target.value = '';
@@ -116,7 +116,12 @@ Vue.createApp({
     async control(tool,args){this.controlling=true;this.error='';this.message='';try{await this.api(this.deviceUrl('/control'),{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({tool,arguments:args})});this.message=tool==='show_image'?'图片已在设备展示':(tool==='stop_media'?'播放已停止':'设备已开始播放');await this.load();}catch(e){this.error=e.message;}finally{this.controlling=false;}},
     async remove(asset){this.busy=true;this.error='';this.message='';try{await this.api(this.deviceUrl('/'+encodeURIComponent(asset.id)),{method:'DELETE'});this.message='资料已删除';await this.load();}catch(e){this.error=e.message;}finally{this.busy=false;}},
   },
-  mounted(){this.load();this.timer=setInterval(()=>this.load(),4000);},beforeUnmount(){clearInterval(this.timer);},
+  mounted(){
+    if (!this.deviceId) return;
+    this.load();
+    this.timer = setInterval(() => this.load(), 4000);
+  },
+  beforeUnmount(){ clearInterval(this.timer); },
 }).mount('#mediaApp');
 </script>
 {% endblock %}

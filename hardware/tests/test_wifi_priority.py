@@ -131,11 +131,11 @@ void check_order(const char* first,const char* second,const char* third){
   }
 }
 int main(){
-  assert(nvs_get_ap_offer_timeout_ms()==10000);
+  assert(nvs_get_ap_offer_timeout_ms()==15000);
   assert(nvs_set_ap_offer_timeout_sec(20));
   assert(nvs_get_ap_offer_timeout_ms()==20000);
   nvs_device_factory_reset();
-  assert(nvs_get_ap_offer_timeout_ms()==10000);
+  assert(nvs_get_ap_offer_timeout_ms()==15000);
   nvs_wifi_clear();
   assert(!nvs_wifi_move("missing",1));
   assert(nvs_wifi_upsert("Strong","strong-pass"));

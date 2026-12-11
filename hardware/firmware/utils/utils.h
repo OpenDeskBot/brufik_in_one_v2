@@ -8,7 +8,7 @@
 #include <freertos/FreeRTOS.h>
 #include <freertos/task.h>
 
-#define VERSION "0.0.5"
+#include "rom_version.h"
 #define PRODUCT_NAME "Deskbot"
 
 /** 打包帧：u32be(json_len) + json_utf8 + optional_binary。 */

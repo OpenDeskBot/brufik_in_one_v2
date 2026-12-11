@@ -20,7 +20,12 @@ int main() {
   assert(base.path=="/tenant/robot/discover" && base.port==9443 && base.secure());
   assert(with_device("https://discovery.example:9443/tenant/robot/discover","rom-1")==
       "https://discovery.example:9443/tenant/robot/discover?device_id=rom-1");
-  for (auto bad : {"http://host", "https://host/", "ws://host/start", "wss://host/start",
+  for (auto origin : {"http://host:9000", "http://host:9000/"}) {
+    assert(bootstrap(origin,target));
+    assert(target.authority=="host:9000" && target.path=="/api/device/bootstrap");
+  }
+  assert(bootstrap("https://host/custom/",target) && target.path=="/custom/");
+  for (auto bad : {"http://", "https:///", "https://host?x=1", "ws://host/start", "wss://host/start",
       "http://host:0/start", "http://host:abc/start", "http://host:65536/start", "http://host:12x/start",
       "http://user@host/start", "http://host/path#fragment", "http://host/path?x=1",
       "http://host/../path", "http://host//other", "http://host/path\r\nHeader:x"}) {

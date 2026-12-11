@@ -54,8 +54,8 @@ class DeviceBootstrapService:
             metadata, payload = _packages[_current["version"]]
             return dict(metadata), payload
 
-    def bootstrap(self, device_id: str) -> dict:
-        if not re.fullmatch(r"[A-Za-z0-9_.-]{1,80}", device_id):
+    def bootstrap(self, device_id: str | None = None) -> dict:
+        if device_id is not None and not re.fullmatch(r"[A-Za-z0-9_.-]{1,80}", device_id):
             raise ValueError("invalid device_id")
         endpoints = DeviceDiscovery.from_server(get_config().get("server", {}))
         metadata, _ = self.package(device_id=device_id)

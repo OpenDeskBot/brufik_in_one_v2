@@ -1079,7 +1079,7 @@ git commit -m "feat(web2c): wire emotion->scene mapping into expression page"
 
 ## 落地后说明（运行）
 
-启动（既有方式）：`cd service && ./start.sh`，或单独 web：`cd service/deskbot-server && python -m deskbot_server.web`。
+启动（既有方式）：`cd service && ./run.sh`，或单独 web：`cd service/deskbot-server && python -m deskbot_server.web`。
 登录 `http://<IP>:5050/login` 后自动落地 `/home`。开发者入口仍在 `/app`、`/debug/*`，并由 `/advanced` 聚合。
 
 ## 接口形状（均已实测确认）

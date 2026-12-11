@@ -236,38 +236,28 @@ void boot_guide_wifi_result(bool ok, const char* ssid, const char* detail) {
   phase_draw_lines(line2, line3, nullptr, nullptr);
 }
 
-void boot_guide_server_connecting(const char* server_url) {
-  phase_end();
-  char line2[40];
-  char line3[64];
-  snprintf(line2, sizeof(line2), "连接云服务器...");
-  if (server_url && server_url[0] != '\0') {
-    snprintf(line3, sizeof(line3), "%.28s", server_url);
-  } else {
-    line3[0] = '\0';
+static void show_endpoint(const char* title, const char* url, const char* detail = nullptr) {
+  Adafruit_GFX* target = phase_target(true);
+  phase_append_line(target, title);
+  if (detail) phase_append_line(target, detail, DESKBOT_DISPLAY_COLOR_YELLOW);
+  server_endpoint::Url parsed;
+  if (url && server_endpoint::parse(url, parsed)) {
+    const std::string origin = parsed.scheme + "://" + parsed.authority;
+    const std::string path = parsed.path.substr(0, parsed.path.find('?'));
+    constexpr size_t columns = (DESKBOT_DRAW_W - DESKBOT_DISPLAY_BOOT_SX) / 6;
+    for (const auto* part : {&origin, &path}) {
+      for (size_t i = 0; i < part->size(); i += columns) {
+        if (s_phase_next_y + display_text_line_height(1) > DESKBOT_DRAW_H) break;
+        phase_append_line(target, part->substr(i, columns).c_str());
+      }
+    }
   }
-  phase_draw_lines(line2, line3, nullptr, nullptr);
+  display_guide_target_end();
+  phase_end();
 }
 
 void boot_guide_server_result(bool ok, const char* detail) {
-  char line2[40];
-  char line3[48];
-  if (ok) {
-    snprintf(line2, sizeof(line2), "云服务器已连接");
-    if (detail && detail[0] != '\0') {
-      snprintf(line3, sizeof(line3), "%.28s", detail);
-    } else {
-      line3[0] = '\0';
-    }
-  } else {
-    snprintf(line2, sizeof(line2), "云服务器连接失败");
-    if (detail && detail[0] != '\0') {
-      snprintf(line3, sizeof(line3), "%s", detail);
-    } else {
-      line3[0] = '\0';
-    }
-  }
-  phase_draw_lines(line2, line3, nullptr, nullptr);
+  phase_draw_lines(ok ? "云服务器已连接" : "云服务器连接失败", detail, nullptr, nullptr);
 }
 
 void boot_guide_show_eyes() {
@@ -288,19 +278,32 @@ bool boot_guide_wait_ws_ready(unsigned timeout_ms) {
     return false;
   }
 
-  boot_guide_server_connecting(ws_url);
-
-  const unsigned long deadline_ms = millis() + timeout_ms;
-  while (millis() < deadline_ms) {
+  show_endpoint("读取启动配置", ws_url);
+  bool showing_stream = false;
+  const unsigned long started_ms = millis();
+  while (millis() - started_ms < timeout_ms) {
+    if (!showing_stream && device_bootstrap_stream_enabled()) {
+      show_endpoint("连接语音服务", device_bootstrap_stream_url());
+      showing_stream = true;
+    }
     if (ws_transport_ready()) {
-      boot_guide_server_result(true, ws_url);
+      show_endpoint("语音服务已连接", device_bootstrap_stream_url());
       delay(800);
       return true;
     }
     delay(100);
   }
 
-  boot_guide_server_result(false, "连接超时");
+  if (device_bootstrap_stream_enabled()) {
+    show_endpoint("语音连接超时", device_bootstrap_stream_url());
+  } else {
+    const int status = device_bootstrap_discovery_status();
+    char detail[32]{};
+    if (status > 0 && status != 200) snprintf(detail, sizeof(detail), "HTTP %d", status);
+    else if (status == -2) snprintf(detail, sizeof(detail), "启动配置无效");
+    else if (status == -1) snprintf(detail, sizeof(detail), "网络请求失败");
+    show_endpoint(detail[0] ? "读取启动配置失败" : "正在准备语音连接", ws_url, detail);
+  }
   delay(1200);
   return false;
 }
@@ -321,15 +324,18 @@ void deskbot_ws_format_active_url(char* buf, size_t buf_sz) {
   if (buf == nullptr || buf_sz == 0) {
     return;
   }
-  if (strcmp(nvs_ws_get_active_id(), "builtin") == 0) {
-    deskbot_ws_format_builtin_url(buf, buf_sz);
-    return;
-  }
-  char url[server_endpoint::kUrlCapacity];
-  if (!nvs_ws_get_custom_url(nvs_ws_get_active_id(), url, sizeof(url))) {
+  char raw[server_endpoint::kUrlCapacity];
+  const char* active = nvs_ws_get_active_id();
+  if (strcmp(active, "builtin") == 0) {
+    deskbot_ws_format_builtin_url(raw, sizeof(raw));
+  } else if (!nvs_ws_get_custom_url(active, raw, sizeof(raw))) {
     buf[0] = '\0';
     return;
   }
-  strncpy(buf, url, buf_sz - 1);
-  buf[buf_sz - 1] = '\0';
+  server_endpoint::Url target;
+  if (!server_endpoint::bootstrap(raw, target)) {
+    buf[0] = '\0';
+    return;
+  }
+  snprintf(buf, buf_sz, "%s://%s%s", target.scheme.c_str(), target.authority.c_str(), target.path.c_str());
 }

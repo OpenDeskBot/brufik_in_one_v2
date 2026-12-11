@@ -211,7 +211,7 @@ def control(action):
         prepare()
         return 0
     if action != "foreground" and has_matching_unit():
-        # A unit can itself run start.sh in foreground; use a separate controller lock.
+        # A unit can itself run run.sh in foreground; use a separate controller lock.
         fd = os.open(ROOT, os.O_RDONLY)
         try:
             fcntl.flock(fd, fcntl.LOCK_EX)

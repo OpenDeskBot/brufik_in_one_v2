@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 准备 Python venv 与依赖（由 start.sh 调用）
+# 准备 Python venv 与依赖（由 run.sh 调用）
 #
 # 用法:
 #   SETUP_ONLY=1 ./scripts/setup_venv.sh     只准备 venv/依赖，不启动进程
@@ -32,7 +32,7 @@ fi
 
 resolve_venv_python() {
   platform_venv_python "$ROOT" || {
-    echo "未找到 .venv，请先运行: ./start.sh（不要设 SKIP_SETUP=1）" >&2
+    echo "未找到 .venv，请先运行: ./run.sh（不要设 SKIP_SETUP=1）" >&2
     exit 1
   }
 }
@@ -52,9 +52,9 @@ require_python() {
   if ! platform_python_version_ok "$bin" "$req_major" "$req_minor"; then
     echo "需要 Python >= ${REQUIRED_PY_MM}，当前 ${label}=${ver}。" >&2
     if platform_is_windows; then
-      echo "Windows: 请安装 Python ${REQUIRED_PY_MM}+，或 PYTHON_BIN=\"py -${REQUIRED_PY_MM}\" ./start.sh" >&2
+      echo "Windows: 请安装 Python ${REQUIRED_PY_MM}+，或 PYTHON_BIN=\"py -${REQUIRED_PY_MM}\" ./run.sh" >&2
     else
-      echo "或指定解释器: PYTHON_BIN=python3.11 ./start.sh" >&2
+      echo "或指定解释器: PYTHON_BIN=python3.11 ./run.sh" >&2
     fi
     return 1
   fi
@@ -117,7 +117,7 @@ if [[ "$FAST_START" == "1" ]]; then
   echo "FAST_START=1，跳过依赖安装。"
   if ! "$VPY" -c "import numpy, websockets, yaml, opuslib_next, croniter, fastapi, uvicorn, deskbot_server" >/dev/null 2>&1; then
     echo "当前 .venv 依赖不完整（常见是未 pip install -e .）。" >&2
-    echo "请执行 ./start.sh（不设 FAST_START/SKIP_SETUP）后重试。" >&2
+    echo "请执行 ./run.sh（不设 FAST_START/SKIP_SETUP）后重试。" >&2
     exit 1
   fi
 else

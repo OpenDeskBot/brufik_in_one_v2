@@ -13,17 +13,17 @@ ESP32 桌面机器人后端：设备上传语音（可选摄像头），外部 F
 在仓库的 `service` 目录执行：
 
 ```bash
-./start.sh start     # 后台启动，主服务 /health 就绪后返回
-./start.sh status    # 显示 PID；运行中返回 0，已停止返回 3
-./start.sh restart   # 停止后重新检查依赖并启动
-./start.sh stop      # 停止主服务，由主服务回收人脸和声纹进程
+./run.sh start     # 后台启动，主服务 /health 就绪后返回
+./run.sh status    # 显示 PID；运行中返回 0，已停止返回 3
+./run.sh restart   # 停止后重新检查依赖并启动
+./run.sh stop      # 停止主服务，由主服务回收人脸和声纹进程
 ```
 
 支持 Debian/Ubuntu 和 macOS（Homebrew）。首次启动需要联网，Debian/Ubuntu 缺少系统包时需要 root 或 sudo 权限。脚本会补齐系统依赖，用 uv 准备 Python 3.11 和项目虚拟环境，按 `uv.lock` 安装主服务依赖，并为开启自动启动的人脸、声纹引擎安装独立依赖和模型。已有安装会复用。有本地米家 wheel 时也会安装米家依赖。
 
 首次启动从 `.env.example` 创建 `.env`，已有配置会保留。外部 Flecket 或 MOSS Live 的密钥按需配置。后台启动日志在 `.run/server.log`，感知引擎的安装日志在 `data/services/<服务名>/<服务名>.log`。
 
-直接执行 `./start.sh` 可在前台运行。已备好完整环境时可用 `SKIP_SETUP=1 ./start.sh start` 跳过安装。Windows Git Bash 保留无参数前台启动方式。如果本机的 `deskbot-server.service` 以当前 `service` 目录作为工作目录，四个命令会直接控制该 systemd 单元，运行日志可用 `journalctl -u deskbot-server.service` 查看。
+直接执行 `./run.sh` 可在前台运行。已备好完整环境时可用 `SKIP_SETUP=1 ./run.sh start` 跳过安装。Windows Git Bash 保留无参数前台启动方式。如果本机的 `deskbot-server.service` 以当前 `service` 目录作为工作目录，四个命令会直接控制该 systemd 单元，运行日志可用 `journalctl -u deskbot-server.service` 查看。
 
 | 服务 | 地址 | 用途 |
 |------|------|------|

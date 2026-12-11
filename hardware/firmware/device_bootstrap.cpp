@@ -28,6 +28,7 @@ namespace {
 constexpr uint32_t kTaskStack=16*1024;
 TaskHandle_t s_task=nullptr;
 std::atomic<bool> s_done{false};
+std::atomic<int> s_discovery_status{0};
 bool s_stream_enabled=false,s_camera_enabled=false;
 String s_stream_url,s_camera_url;
 String s_origin;
@@ -51,7 +52,7 @@ bool read_file(const char* path,Buffer& bytes) {
   bytes.size=f.size();bytes.data=(uint8_t*)psram_malloc(bytes.size);
   return bytes.data && f.read(bytes.data,bytes.size)==bytes.size;
 }
-bool get_http(const String& url,size_t max,Buffer& out) {
+bool get_http(const String& url,size_t max,Buffer& out,int* status=nullptr) {
   esp_http_client_config_t config{};
   config.url=url.c_str();config.timeout_ms=4000;config.disable_auto_redirect=true;
   config.crt_bundle_attach=esp_crt_bundle_attach;
@@ -61,7 +62,9 @@ bool get_http(const String& url,size_t max,Buffer& out) {
   do {
     if (esp_http_client_open(client,0)!=ESP_OK) break;
     const auto length=esp_http_client_fetch_headers(client);
-    if (esp_http_client_get_status_code(client)!=200 || length>(int64_t)max) break;
+    const int code=esp_http_client_get_status_code(client);
+    if (status) *status=code;
+    if (code!=200 || length>(int64_t)max) break;
     out.data=(uint8_t*)psram_malloc(max+1);
     if (!out.data) break;
     const uint32_t deadline=millis()+12000;
@@ -153,13 +156,16 @@ void sync_once() {
   }
   sync_clock_if_needed(target.secure());
   Buffer config;
-  if (!get_http(String(server_endpoint::with_device(configured,get_device_id()).c_str()),16*1024,config)) {
+  int status=0;
+  if (!get_http(String(server_endpoint::with_device(configured,get_device_id()).c_str()),16*1024,config,&status)) {
+    s_discovery_status.store(status>0 && status!=200 ? status : -1);
     s_result="http_unavailable";
-    log_warn("[BOOTSTRAP] discovery unavailable; media disabled, keeping pack %s",face_assets_version());
+    log_warn("[BOOTSTRAP] discovery failed HTTP=%d; keeping pack %s",status,face_assets_version());
     if(store)prefs.end();return;
   }
   JsonDocument doc;
   if (deserializeJson(doc,config.data,config.size)) {
+    s_discovery_status.store(-2);
     s_stream_enabled=false;s_camera_enabled=false;s_result="invalid_config";if(store)prefs.end();return;
   }
   bootstrap_config::Settings discovered;
@@ -167,9 +173,11 @@ void sync_once() {
   s_stream_enabled=discovered.compatible;
   s_camera_enabled=discovered.compatible && discovered.camera_enabled;
   if (result==bootstrap_config::Result::invalid_configuration) {
+    s_discovery_status.store(-2);
     s_result="invalid_config";log_error("[BOOTSTRAP] incompatible server configuration");
     if(store)prefs.end();return;
   }
+  s_discovery_status.store(200);
   s_stream_url=discovered.stream_endpoint;s_camera_url=discovered.camera_endpoint;
   // An HTTP discovery server may advertise secure media or a secure CDN too.
   sync_clock_if_needed(s_stream_url.startsWith("wss://") ||
@@ -220,6 +228,7 @@ bool task_setup_device_bootstrap() {
   return utils_task_create_pinned(task_loop_device_bootstrap,"bootstrap",kTaskStack,nullptr,3,&s_task,
                                   APP_CPU_NUM,UtilsTaskStack::internal)==pdPASS;
 }
+int device_bootstrap_discovery_status(){return s_discovery_status.load();}
 bool device_bootstrap_done(){return s_done.load(std::memory_order_acquire);}
 bool device_bootstrap_stream_enabled(){return device_bootstrap_done()&&s_stream_enabled;}
 bool device_bootstrap_camera_enabled(){return device_bootstrap_done()&&s_camera_enabled;}
@@ -227,6 +236,7 @@ const char* device_bootstrap_stream_url(){return s_stream_url.c_str();}
 const char* device_bootstrap_camera_url(){return s_camera_url.c_str();}
 String device_bootstrap_status_json() {
   JsonDocument doc;doc["type"]="resource_status";doc["ready"]=device_bootstrap_done();
+  doc["discovery_status"]=device_bootstrap_discovery_status();
   if (device_bootstrap_done()) {
     doc["source"]=s_source;doc["result"]=s_result;doc["slot"]=s_active_slot;
     doc["version"]=face_assets_version();doc["stream_enabled"]=s_stream_enabled;doc["camera_enabled"]=s_camera_enabled;

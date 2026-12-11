@@ -3,8 +3,7 @@
 #include <cstdint>
 #include <string>
 
-// Shared by provisioning, discovery and host tests. URLs are complete endpoints,
-// never prefixes to which firmware appends a service path.
+// Shared URL rules for provisioning, discovery and advertised media endpoints.
 namespace server_endpoint {
 constexpr size_t kUrlCapacity = 512;
 struct Url {
@@ -23,7 +22,7 @@ inline bool parse(const std::string& raw, Url& out) {
   out.scheme = raw.substr(0, split);
   if (out.scheme != "http" && out.scheme != "https" && out.scheme != "ws" && out.scheme != "wss") return false;
   const auto slash = raw.find('/', split + 3);
-  // A non-root path is required: a bare server origin is not a bootstrap API.
+  // Resolved endpoints must have a non-root path.
   if (slash == std::string::npos) return false;
   out.authority = raw.substr(split + 3, slash - split - 3);
   out.path = raw.substr(slash);
@@ -52,8 +51,16 @@ inline bool parse(const std::string& raw, Url& out) {
 }
 
 inline bool bootstrap(const char* raw, Url& out) {
-  return raw && parse(raw, out) && (out.scheme == "http" || out.scheme == "https") &&
-      out.path.find('?') == std::string::npos;
+  if (!raw) return false;
+  std::string endpoint(raw);
+  const auto scheme = endpoint.find("://");
+  if (scheme == std::string::npos || endpoint.find('?') != std::string::npos) return false;
+  const auto slash = endpoint.find('/', scheme + 3);
+  if (slash == std::string::npos || slash + 1 == endpoint.size()) {
+    if (slash != std::string::npos) endpoint.pop_back();
+    endpoint += "/api/device/bootstrap";
+  }
+  return parse(endpoint, out) && (out.scheme == "http" || out.scheme == "https");
 }
 
 inline std::string with_device(const std::string& endpoint, const char* device_id) {

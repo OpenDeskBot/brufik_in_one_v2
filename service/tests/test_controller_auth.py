@@ -338,20 +338,23 @@ def test_public_rom_install_manifest_and_download(api_client):
     import hashlib
     from urllib.parse import urljoin
 
-    url = "/static/rom/854d9a5/manifest.json"
-    build, = api_client.get(url).json()["builds"]
+    release = api_client.get("/static/rom/index.json").json()[0]
+    url = f"/static/rom/{release['directory']}/manifest.json"
+    manifest = api_client.get(url).json()
+    assert manifest["new_install_prompt_erase"] is True
+    build, = manifest["builds"]
     assert build["chipFamily"] == "ESP32-S3"
     assert [part["offset"] for part in build["parts"]] == [0, 0x8000, 0xE000, 0x10000]
     for part in build["parts"]:
         image = api_client.get(urljoin(url, part["path"]))
         assert image.status_code == 200 and len(image.content) > 0
-    assert hashlib.sha256(image.content).hexdigest() == "c0f6bb577b8d46cff0687dbccd921867e3e87bb9b4245791bbc39d31a901b71b"
+        # NVS occupies sectors [0x9000, 0xe000) in the Deskbot partition table.
+        assert part["offset"] >= 0xe000 or part["offset"] + len(image.content) <= 0x9000
+    assert hashlib.sha256(image.content).hexdigest() == release["sha256"]
     assert b"https://www.xiaowaibot.com/api/device/bootstrap\0" in image.content
-    download = api_client.get("/firmware/deskbot-854d9a5-c0f6bb57.bin")
+    download = api_client.get(f"/firmware/{release['filename']}")
     assert download.content == image.content and "attachment" in download.headers["Content-Disposition"]
     assert api_client.get("/firmware/unpublished.bin").status_code == 404
-    assert api_client.get("/api/flash/ports").status_code == 401
-    assert api_client.post("/api/flash/upload", json={}).status_code == 401
 
 
 def test_admin_flash_installs_release_from_browser(api_client):
@@ -362,8 +365,10 @@ def test_admin_flash_installs_release_from_browser(api_client):
     template = api_client.get("/api/pages/flash").json()["template"]
     view = api_client.get("/static/views.json", params={"page": template}).json()[template]
     assert "<deskbot-rom-install catalog>" in view and "rom-install.js" in view
+    assert "服务器端编译" not in view and "/api/flash/" not in view
 
-    url = "/static/rom/854d9a5/catalog.json"
+    release = api_client.get("/static/rom/index.json").json()[0]
+    url = f"/static/rom/{release['directory']}/catalog.json"
     manifest = api_client.get(url).json()
     public = api_client.get(urljoin(url, "manifest.json")).json()
     parts = manifest["builds"][0]["parts"]
@@ -371,18 +376,50 @@ def test_admin_flash_installs_release_from_browser(api_client):
     for part in parts:
         res = api_client.get(urljoin(url, part["path"]))
         assert res.status_code == 200 and res.content
-    assert hashlib.sha256(res.content).hexdigest() == "c0f6bb577b8d46cff0687dbccd921867e3e87bb9b4245791bbc39d31a901b71b"
+    assert hashlib.sha256(res.content).hexdigest() == release["sha256"]
     parts[-1]["path"] = public["builds"][0]["parts"][-1]["path"]
     assert manifest == public
 
 
-def test_flash_monitor_reports_serial_access_denied(api_client, monkeypatch):
-    from deskbot_server.controller import flash_controller as flash
+def test_rom_catalog_discovers_and_sorts_version_directories(api_client, tmp_path, monkeypatch):
+    import hashlib
+    from deskbot_server.web import rom_releases
 
+    monkeypatch.setattr(rom_releases, "ROM_RELEASES_DIR", tmp_path)
+    root = tmp_path / "deskbot-v2"
+    (root / "0.0.11").mkdir(parents=True)  # An incomplete release is invisible.
+    for version in ("0.0.10", "0.0.2"):
+        directory = root / version
+        directory.mkdir()
+        filename = f"deskbot-v2-{version}.bin"
+        parts = []
+        for name, offset in zip(("bootloader.bin", "partitions.bin", "boot_app0.bin", filename),
+                                (0, 0x8000, 0xe000, 0x10000)):
+            (directory / name).write_bytes(version.encode())
+            parts.append({"path": name, "offset": offset})
+        (directory / "manifest.json").write_text(json.dumps({
+            "version": version, "new_install_prompt_erase": True,
+            "sha256": hashlib.sha256(version.encode()).hexdigest(),
+            "builds": [{"chipFamily": "ESP32-S3", "parts": parts}],
+        }))
+    available = api_client.get("/static/rom/index.json").json()
+    assert [r["version"] for r in available] == ["0.0.10", "0.0.2"]
+    for r in available:
+        base = f"/static/rom/{r['directory']}/"
+        manifest = api_client.get(base + "manifest.json").json()
+        image = manifest["builds"][0]["parts"][-1]["path"]
+        assert api_client.get(base + image).content == r["version"].encode()
+        assert api_client.get("/firmware/" + r["filename"]).content == r["version"].encode()
+
+
+def test_server_flash_controls_are_removed(api_client):
     _login(api_client)
-    port = "/dev/cu.usbmodem-test"
-    monkeypatch.setattr(flash, "validate_port", lambda value: port)
-    monkeypatch.setattr(flash.flash_manager.serial, "start", Mock(side_effect=PermissionError(1, "Operation not permitted")))
-    with api_client.websocket_connect("/api/flash/serial/ws", params={"port": port}) as ws:
-        first = ws.receive_json()
-    assert first["ok"] is False and port in first["error"] and "权限" in first["error"]
+    for path in ("ports", "roms", "status", "roms/build:firmware.bin/download"):
+        assert api_client.get("/api/flash/" + path).status_code == 404
+    for path in ("build", "upload", "cancel", "monitor/start", "monitor/send", "monitor/stop"):
+        assert api_client.post("/api/flash/" + path, json={}).status_code == 404
+
+    from starlette.websockets import WebSocketDisconnect
+    with pytest.raises(WebSocketDisconnect):
+        with api_client.websocket_connect("/api/flash/serial/ws"):
+            pytest.fail("Server serial WebSocket is still available")

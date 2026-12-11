@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# 本地一键停止：deskbot-server 主服务 + 全部独立外部子服务（start.sh 的配套停止脚本）
+# 本地一键停止：deskbot-server 主服务 + 全部独立外部子服务（run.sh 的配套停止脚本）
 # 用法（在 service 目录）:
 #   ./stop.sh
 #
@@ -14,22 +14,22 @@
 #      SIGTERM → 宽限（外部服务 5s；主服务 90s，含逐个回收外部服务的时间）→ SIGKILL。
 #
 # 主服务识别：argv 为 `python -m deskbot_server` 且工作目录 == 本仓库 service/
-# （start.sh / setup_venv.sh 启动前均 cd $ROOT）。不能用可执行文件路径锚定：
+# （run.sh / setup_venv.sh 启动前均 cd $ROOT）。不能用可执行文件路径锚定：
 # macOS 上 venv python 启动时会 re-exec 进 python.org/homebrew 框架二进制，
 # ps 显示的 argv0 是 .../Python.app/.../MacOS/Python，与 sys.executable 无
 # 字符串关系；cwd 才是两个启动脚本都保证的稳定身份。
 #
 # 支持 Linux / macOS。Windows Git Bash 下外部服务启动契约（.venv/bin/... 等
 # POSIX 路径）本就不可用，本脚本不适用——会提示后退出；
-# Windows 上主服务请在运行 start.sh 的终端直接 Ctrl+C 停止。
+# Windows 上主服务请在运行 run.sh 的终端直接 Ctrl+C 停止。
 
 set -euo pipefail
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 # shellcheck source=/dev/null
 source "$ROOT/scripts/platform.sh"
 
-if [[ -f "$ROOT/.run/server.pid" ]] && "$ROOT/start.sh" status >/dev/null; then
-  exec "$ROOT/start.sh" stop
+if [[ -f "$ROOT/.run/server.pid" ]] && "$ROOT/run.sh" status >/dev/null; then
+  exec "$ROOT/run.sh" stop
 fi
 
 MAIN_TERM_GRACE_S=90   # 主服务优雅退出宽限（内部逐个回收 6 个外部服务 + uvicorn 收尾）
@@ -194,7 +194,7 @@ stop_external_services() {
 main() {
   if platform_is_windows; then
     echo "stop.sh 仅支持 Linux / macOS（外部子服务为 POSIX 启动契约）。" >&2
-    echo "Windows 请直接关闭运行 start.sh 的终端（Ctrl+C），或手动结束 python 进程。" >&2
+    echo "Windows 请直接关闭运行 run.sh 的终端（Ctrl+C），或手动结束 python 进程。" >&2
     exit 1
   fi
 

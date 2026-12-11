@@ -9,7 +9,7 @@ from functools import lru_cache
 from pathlib import Path
 
 from fastapi import FastAPI, Request
-from fastapi.responses import JSONResponse
+from fastapi.responses import FileResponse, JSONResponse
 from fastapi.staticfiles import StaticFiles
 from starlette.datastructures import QueryParams
 from starlette.middleware.gzip import GZipMiddleware
@@ -18,6 +18,7 @@ from starlette.middleware.sessions import SessionMiddleware
 from deskbot_server.db import init_database
 from deskbot_server.utils.env import load_dotenv
 from deskbot_server.web.urls import register_endpoint
+from deskbot_server.web.rom_releases import published_releases, release_directory
 
 logger = logging.getLogger("deskbot-server")
 
@@ -32,6 +33,8 @@ def _published_views(path, modified):
 
 class PageAssets(StaticFiles):
     async def get_response(self, path, scope):
+        if path.startswith("rom/") and scope["method"] in {"GET", "HEAD"}:
+            return self.rom_response(path)
         name = QueryParams(scope["query_string"]).get("page") if path == "views.json" else None
         if name is None or scope["method"] != "GET":
             return await super().get_response(path, scope)
@@ -45,6 +48,28 @@ class PageAssets(StaticFiles):
             parent = re.search(r"""{%\s*extends\s+["']([^"']+)["']\s*%}""", source)
             name = parent.group(1) if parent else None
         return JSONResponse(sources)
+
+    @staticmethod
+    def rom_response(path):
+        releases = published_releases()
+        if path == "rom/index.json":
+            return JSONResponse(releases, headers={"Cache-Control": "no-store"})
+        for release in releases:
+            for directory in {release["directory"], release["legacy_directory"]}:
+                prefix = f"rom/{directory}/"
+                if not path.startswith(prefix):
+                    continue
+                name = path[len(prefix):]
+                root = release_directory(release)
+                manifest = json.loads((root / "manifest.json").read_bytes())
+                parts = manifest["builds"][0]["parts"]
+                if name in {"catalog.json", "manifest.json"}:
+                    if name == "catalog.json":
+                        parts[-1]["path"] = f"/api/flash/roms/release:{release['filename']}/download"
+                    return JSONResponse(manifest)
+                if any(p["path"] == name for p in parts):
+                    return FileResponse(root / name, media_type="application/octet-stream")
+        return JSONResponse({"error": "固件未发布"}, status_code=404)
 
 
 def _register_endpoints_from_modules() -> None:

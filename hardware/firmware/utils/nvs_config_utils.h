@@ -16,7 +16,7 @@ uint32_t nvs_get_device_suffix();
 /** 重新生成后缀并持久化，返回新后缀。 */
 uint32_t nvs_reset_device_suffix();
 
-/** 开机 AP 配网窗口（秒），默认 10，范围 5–60。 */
+/** 开机 AP 配网窗口（秒），默认 15，范围 5–60。 */
 unsigned nvs_get_ap_offer_timeout_sec();
 unsigned nvs_get_ap_offer_timeout_ms();
 bool nvs_set_ap_offer_timeout_sec(unsigned sec);

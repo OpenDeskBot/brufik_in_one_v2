@@ -10,6 +10,10 @@
 
 ---
 
+## 发布新版 ROM
+
+在仓库根目录执行 `./hardware/release_rom.py`，每次成功发布递增末位版本号。完整烧录包位于 `hardware/releases/deskbot-v2/<版本号>/`；将整个目录（含清单和四个分区镜像）提交到 Git 即可分发。首页和后台自动发现完整版本，默认选中最新版，下载和 USB 烧录共用当前选择。旧首版保留原名 `0.0.5-0.0.1`，下一版为 `0.0.2`。
+
 ## 工具链
 
 | 项 | 说明 |
@@ -26,7 +30,7 @@
 
 ## 一、开箱即用
 
-1. 编辑 [`firmware/deskbot_config.h`](firmware/deskbot_config.h)：把 `WIFI_DEFAULT_*` 改成你家路由，或把热点改成与宏一致；并设置 `DESKBOT_BOOTSTRAP_URL` 为完整 HTTP/HTTPS 启动接口，例如 `http://你的服务器:9000/api/device/bootstrap`。也可以在配网页填写该地址。
+1. 编辑 [`firmware/deskbot_config.h`](firmware/deskbot_config.h)：把 `WIFI_DEFAULT_*` 改成你家路由，或把热点改成与宏一致；并设置 `DESKBOT_BOOTSTRAP_URL` 为HTTP/HTTPS 服务器地址，例如 `http://你的服务器:9000`。未填路径或只填 `/` 时使用 `/api/device/bootstrap`，自定义路径原样使用。配网页遵循相同规则。
 2. 上电后连 WiFi，直接请求该启动接口，再连接接口返回的主 WebSocket 和相机地址、下载返回的表情资源。地址可以分属不同主机或端口；旧 WS/WSS 配置需重新填写。当前设备接入仍只检查 device_id，尚未实现设备凭证认证。
 3. 改家里 WiFi：上电后连接开放热点，SSID 为 **`device_id`**（如 `deskbot_e83dc1faea30`），浏览器打开屏幕地址（通常 **`http://192.168.4.1/`**）按 onboarding 保存。
 

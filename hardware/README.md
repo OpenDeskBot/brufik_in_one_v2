@@ -10,6 +10,10 @@
 
 ---
 
+## Publish a ROM
+
+Run `./hardware/release_rom.py` from the repository root. Each successful publication creates an immutable bundle in `hardware/releases/deskbot-v2/<version>/`. Commit the entire directory, including the Web Serial manifest and all four images. Both web installers discover complete bundles and select the latest version by default. Ordinary builds and USB uploads keep the current version.
+
 ## Toolchain
 
 | Item | Value |
@@ -31,7 +35,7 @@ the rebuilt ROM before the device changes. Keep the server's logical x/y unchang
 
 ## 1. Out of the box
 
-1. Edit [`firmware/deskbot_config.h`](firmware/deskbot_config.h): set `WIFI_DEFAULT_*` to your AP (or set the AP to match those macros), and set `DESKBOT_BOOTSTRAP_URL` to the complete HTTP/HTTPS discovery endpoint, for example `http://your-server:9000/api/device/bootstrap`. The provisioning page accepts the same endpoint.
+1. Edit [`firmware/deskbot_config.h`](firmware/deskbot_config.h): set `WIFI_DEFAULT_*` to your AP (or set the AP to match those macros), and set `DESKBOT_BOOTSTRAP_URL` to the HTTP/HTTPS server address, for example `http://your-server:9000`. An empty or root path selects `/api/device/bootstrap`; any explicit path is preserved, including its trailing slash. The provisioning page uses the same rules.
 2. Power on — the device joins WiFi, requests that exact discovery URL, then uses the returned resource, main WebSocket and camera URLs. These targets may use different hosts or ports. Existing WS/WSS settings must be replaced with the complete HTTP/HTTPS discovery endpoint. Device credentials are not implemented yet; device links currently check only device_id.
 3. To change WiFi later: power on, join the open soft-AP whose SSID is the **`device_id`** (e.g. `deskbot_e83dc1faea30`), then open the URL on the screen (usually **`http://192.168.4.1/`**).
 

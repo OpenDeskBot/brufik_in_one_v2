@@ -16,7 +16,6 @@ void boot_guide_wifi_connecting(const char* ssid);
 void boot_guide_wifi_on_connected(const char* ssid, const char* ip);
 void boot_guide_wifi_result(bool ok, const char* ssid, const char* detail);
 
-void boot_guide_server_connecting(const char* server_url);
 void boot_guide_server_result(bool ok, const char* detail);
 
 /** 上电首屏：两道青色眼缝。 */

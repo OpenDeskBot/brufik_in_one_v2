@@ -14,7 +14,7 @@ DNSServer s_portal_dns;
 
 void redirect_to_portal() {
   g_wifi_server.sendHeader("Cache-Control", "no-store");
-  g_wifi_server.sendHeader("Location", "http://" + WiFi.softAPIP().toString() + "/", true);
+  g_wifi_server.sendHeader("Location", "http://" + WiFi.softAPIP().toString() + "/welcome", true);
   g_wifi_server.send(302, "text/plain", "");
 }
 
@@ -78,7 +78,7 @@ bool read_valid_ws_url(String& out) {
   }
   server_endpoint::Url parsed;
   if (!server_endpoint::bootstrap(out.c_str(), parsed)) {
-    send_err(400, "请输入包含完整接口路径的 http:// 或 https:// 地址，不支持 WS 地址、查询参数或片段");
+    send_err(400, "请输入有效的 HTTP/HTTPS 服务器地址，不支持查询参数或片段");
     return false;
   }
   return true;
@@ -153,39 +153,25 @@ int list_networks(bool rescan, String (&uniq_ssid)[kMaxScanOut], int (&uniq_rssi
   return uniq_count;
 }
 
-String escape_html(String value) {
-  value.replace("&", "&amp;");
-  value.replace("<", "&lt;");
-  value.replace(">", "&gt;");
-  value.replace("\"", "&quot;");
-  return value;
+void show_welcome() {
+  g_wifi_server.sendHeader("Cache-Control", "no-store");
+  g_wifi_server.send_P(200, "text/html; charset=utf-8", R"HTML(<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>小歪管理后台</title>
+<style>
+body{margin:0;min-height:100vh;display:grid;place-items:center;background:#faf9f5;color:#242321;font:16px system-ui,sans-serif}
+main{text-align:center;padding:1rem}h1{font-size:1.5rem;margin:0 0 1.5rem}
+a{display:inline-block;text-decoration:none;font:inherit;font-weight:600;padding:.7rem 1.6rem;border:1px solid #242321;border-radius:.5rem;background:#ffb970;color:#242321}
+</style></head><body><main>
+<h1>欢迎来到小歪管理后台！</h1>
+<a href="http://192.168.4.1/" target="_blank" rel="noopener noreferrer">开始配置</a>
+</main></body></html>)HTML");
 }
 
-void show_wifi_setup() {
-  // Serve the core flow in the first HTTP response. Captive mini-browsers can
-  // complete it with scripts, background fetches, and clipboard access disabled.
-  String page = F(R"HTML(<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>机器人配网</title>
-<style>html{font:16px system-ui,sans-serif;color:#242321;background:#faf9f5}main{max-width:28rem;margin:2rem auto;padding:0 1rem}h1{font-size:1.6rem}label,select,input{display:block}label{margin-top:1rem}button,input,select{font:inherit;padding:.55rem;max-width:100%;box-sizing:border-box}select,input{width:100%;margin:.3rem 0}button{margin:.6rem 0}small{color:#555}</style>
-<main><h1>机器人配网</h1><p>设备 ID <strong id="config-device-id">)HTML");
-  page += get_device_id();
-  page += F("</strong></p>");
-  if (g_wifi_server.hasArg("saved")) page += F("<p role='status'>Wi-Fi 已保存，可以继续启动。</p>");
-  page += F("<form method='get' action='/'><button name='scan' value='1'>扫描附近 Wi-Fi</button></form>");
-  String names[kMaxScanOut];
-  int strengths[kMaxScanOut];
-  const bool rescan = g_wifi_server.hasArg("scan");
-  const int count = !rescan && WiFi.scanComplete() < 0 ? -1 : list_networks(rescan, names, strengths);
-  if (count < 0) page += F("<p>请点上方按钮扫描，或手动填写 Wi-Fi 名称。</p>");
-  if (count == 0) page += F("<p>未找到网络，可以重新扫描。</p>");
-  page += F("<form method='post' action='/save-wifi'><input type='hidden' name='portal_form' value='1'><label>附近的 Wi-Fi<select name='scan_ssid'><option value=''>选择网络</option>");
-  for (int i = 0; i < count; ++i) {
-    const String name = escape_html(names[i]);
-    page += "<option value=\"" + name + "\">" + name + "</option>";
-  }
-  page += F(R"HTML(</select></label><label>手动输入 Wi-Fi 名称（优先使用）<input name="ssid" maxlength="32" autocapitalize="none" spellcheck="false"></label><label>Wi-Fi 密码<input name="password" type="password" autocomplete="new-password"></label><small>开放网络可留空。已保存的网络留空时保留原密码。</small><br><button>保存 Wi-Fi</button></form>
-<form method="post" action="/device-config/continue-boot"><input type="hidden" name="portal_form" value="1"><button>继续启动</button></form><p><a href="/settings">管理已保存的 Wi-Fi 和设备设置</a></p></main></html>)HTML");
+void show_settings() {
   g_wifi_server.sendHeader("Cache-Control", "no-store");
-  g_wifi_server.send(200, "text/html; charset=utf-8", page);
+  g_wifi_server.send_P(200, "text/html; charset=utf-8", index_html);
 }
 
 }  // namespace
@@ -205,7 +191,7 @@ static void register_portal_routes_once() {
   static bool s_registered = false;
   if (s_registered) return;
   s_registered = true;
-  // Keep all configuration on the AP origin, including probes sent to "/".
+  // OS probes can request "/" on their own host. Send those to the welcome page.
   g_wifi_server.addMiddleware([](WebServer& server, Middleware::Callback next) {
     const String host = server.hostHeader();
     const String ip = WiFi.softAPIP().toString();
@@ -213,10 +199,9 @@ static void register_portal_routes_once() {
     redirect_to_portal();
     return true;
   });
-  g_wifi_server.on("/", HTTP_GET, show_wifi_setup);
-  g_wifi_server.on("/settings", HTTP_GET, []() {
-    g_wifi_server.send_P(200, "text/html; charset=utf-8", index_html);
-  });
+  g_wifi_server.on("/welcome", HTTP_GET, show_welcome);
+  g_wifi_server.on("/", HTTP_GET, show_settings);
+  g_wifi_server.on("/settings", HTTP_GET, show_settings);
 
   g_wifi_server.on("/status", HTTP_GET, []() {
     String json = "{";
@@ -248,21 +233,17 @@ static void register_portal_routes_once() {
 
   g_wifi_server.on("/save-wifi", HTTP_POST, []() {
     String new_ssid = g_wifi_server.arg("ssid");
-    const bool native_form = g_wifi_server.hasArg("portal_form");
-    if (native_form && new_ssid.isEmpty()) new_ssid = g_wifi_server.arg("scan_ssid");
     String new_password = g_wifi_server.arg("password");
     const bool clear_password = g_wifi_server.arg("clear_password") == "1";
     if (clear_password) {
       new_password = "";
     }
     if (new_ssid.length() == 0) {
-      if (native_form) g_wifi_server.send(400, "text/html; charset=utf-8", "请选择或填写 Wi-Fi 名称。<a href='/'>返回配网</a>");
-      else send_err(400, "SSID cannot be empty");
+      send_err(400, "SSID cannot be empty");
       return;
     }
     if (!nvs_wifi_upsert(new_ssid.c_str(), new_password.c_str(), !clear_password)) {
-      if (native_form) g_wifi_server.send(500, "text/html; charset=utf-8", "保存失败。<a href='/'>返回重试</a>");
-      else send_err(500, "Failed to save credentials");
+      send_err(500, "Failed to save credentials");
       return;
     }
     g_wifi_ssid = new_ssid;
@@ -272,12 +253,7 @@ static void register_portal_routes_once() {
       g_wifi_password = saved[0].password;
     }
     Serial.printf("[wifi] credentials saved ssid=%s\r\n", new_ssid.c_str());
-    if (native_form) {
-      g_wifi_server.sendHeader("Location", "/?saved=1");
-      g_wifi_server.send(303, "text/plain", "");
-    } else {
-      send_ok_body("\"message\":\"WiFi configuration saved\"");
-    }
+    send_ok_body("\"message\":\"WiFi configuration saved\"");
   });
 
   g_wifi_server.on("/device-config", HTTP_GET, []() {
@@ -420,11 +396,7 @@ static void register_portal_routes_once() {
   g_wifi_server.on("/device-config/continue-boot", HTTP_POST, []() {
     g_wifi_portal_exit_continue = true;
     g_wifi_done_config = true;
-    if (g_wifi_server.hasArg("portal_form")) {
-      g_wifi_server.send(200, "text/html; charset=utf-8", "机器人正在启动，请查看设备屏幕上的连接结果。");
-    } else {
-      send_ok();
-    }
+    send_ok();
     /* 主循环一收到 g_wifi_done_config 就关热点，响应常被掐在发送途中，浏览器只看到
        failed to fetch；这里延迟返回，让 lwIP 先把响应发出去（页面同时把断连当正常处理）。 */
     delay(300);
