@@ -32,7 +32,7 @@
   <dialog class="wipe-dialog" ref="wipeDialog" aria-labelledby="wipeTitle" @cancel="cancelWipe">
     <h2 id="wipeTitle">清除设备数据</h2>
     <p>将永久清除 [[ wipeDevice?.display_name ]]（[[ wipeDevice?.device_id ]]）的以下云端数据，此操作不可恢复。</p>
-    <ul><li>长期记忆与对话记录</li><li>人脸档案与人声纹档案</li><li>定时提醒任务</li><li>剧本任务进度</li><li>米家绑定与授权</li><li>设备配置文件（舵机/场景等）</li></ul>
+    <ul><li>长期记忆与对话记录</li><li>人脸档案与人声纹档案</li><li>定时提醒任务</li><li>米家绑定与授权</li><li>设备配置文件（舵机/场景等）</li></ul>
     <p v-if="wipeError" role="alert">[[ wipeError ]]</p>
     <div class="btngroup"><button type="button" ref="wipeCancel" class="btn ghost" :disabled="!!busyAction" @click="$refs.wipeDialog.close()">取消</button>
       <button type="button" class="btn danger" :disabled="!!busyAction" @click="clearDeviceData">确认清除</button></div>
@@ -63,7 +63,7 @@ createApp({ delimiters:['[[',']]'], data(){return{devices:[],current:'',newId:''
         if(!data.ok) throw new Error(data.error || '清除失败');
         this.$refs.wipeDialog.close();
         const x = data.deleted || {};
-        this.msg = '已清除 '+id+' 的云端数据（记忆 '+(x.memory||0)+' / 人脸 '+(x.face_profiles||0)+' / 声纹 '+(x.voice_profiles||0)+' / 对话 '+(x.sessions||0)+' 段 '+(x.session_messages||0)+' 条 / 提醒 '+(x.scheduled_tasks||0)+' / 剧本 '+(x.quest_instances||0)+'）';
+        this.msg = '已清除 '+id+' 的云端数据（记忆 '+(x.memory||0)+' / 人脸 '+(x.face_profiles||0)+' / 声纹 '+(x.voice_profiles||0)+' / 对话 '+(x.sessions||0)+' 段 '+(x.session_messages||0)+' 条 / 提醒 '+(x.scheduled_tasks||0)+'）';
       } catch(error){ this.wipeError = error.message; }
     },
     async select(d){ await DeskbotUI.switchDevice(d.device_id); },

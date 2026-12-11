@@ -121,11 +121,6 @@ def update_asr_provider(device_id: str, asr_provider: str) -> int:
     """更新设备级 ASR provider。"""
 
 
-@db_update("UPDATE devices SET quest_id = :quest_id WHERE device_id = :device_id")
-def update_quest_id(device_id: str, quest_id: str | None) -> int:
-    """绑定/解绑设备剧本（None 或空串 = 解绑，置 NULL）。"""
-
-
 def get_asr_provider(device_id: str) -> str:
     """设备级 ASR provider；设备不存在或未设置 → 默认 funasr。"""
     dev = get_by_device_id(device_id)

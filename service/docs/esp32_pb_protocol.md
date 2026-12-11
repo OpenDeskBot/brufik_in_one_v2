@@ -1,6 +1,6 @@
 # ROM 与服务端通信协议
 
-本文描述当前 ROM 与主服务的实际通信契约，更新于 2026-11-18。启动发现为 **schema 2**，播放协议为 **PB v2**，紧凑媒体头版本为 **1**；这三个版本属于不同层。PB 是项目自定义的播放消息格式。
+本文描述当前 ROM 与主服务的实际通信契约，更新于 2026-12-10。启动发现为 **schema 2**，播放协议为 **PB v2**，紧凑媒体头版本为 **1**；这三个版本属于不同层。PB 是项目自定义的播放消息格式。
 
 本文不定义主服务到 ASR、TTS 或外部 Agent 的协议；这些服务由主服务适配，ROM 不直接连接。历史真机数据见文末链接，不能作为本次改动的真机验收证明。
 
@@ -109,21 +109,21 @@ server:
 
 ## 4. 主连接握手与能力
 
-服务端接入后先发送 TEXT JSON：
+主连接先由服务端发出 TEXT `ready`。当前服务端同时列出兼容旧 ROM 的紧凑能力。
 
 ```json
-{"type":"ready","capabilities":["pb_compact_v1","audio_bin_v1","ack_bin_v1"]}
+{"type":"ready","media_profile":1,"capabilities":["pb_compact_v1","audio_bin_v1","ack_bin_v1"]}
 ```
 
-ROM 每次连接（含重连）发送基础打包 BIN：
+新版 ROM 用基础打包 BIN 回复。下例的 `capabilities` 仅列出这台设备提供的可选能力。
 
 ```json
-{"type":"device_hello","capabilities":["pb_stream_v1","pb_epoch_v1","pb_playback_progress_v1","anim_id_v1","anim_frame_id_v1","pcm_lipsync_v1","local_face_pack_v1","local_idle_v1","pb_compact_v1","audio_bin_v1","ack_bin_v1","rom_tools_v1","image_rgb565_v1"],"anim_version":"实际激活的资源版本"}
+{"type":"device_hello","media_profile":1,"boot_id":8765,"anim_version":"0123456789abcdef","capabilities":["raw_preview_pcm_v1","anim_id_v1","phoneme_id_v1","anim_frame_id_v1","pcm_lipsync_v1","local_face_pack_v1","face_pack_restart_v1","local_idle_v1","rom_tools_v1","image_rgb565_v1"]}
 ```
 
-ROM 还声明 `phoneme_id_v1`、`raw_preview_pcm_v1`；后者只有服务端也声明时才启用。当前实时桥接要求 `pb_stream_v1` 和 `pb_playback_progress_v1`，缺失时结束连接；不保证旧 ROM 可以退回旧式对话。
+`media_profile: 1` 约定六项基础能力，即流式播放、轮次、播放进度、紧凑 JSON、二进制音频和二进制回执。可选的 `raw_preview_pcm_v1` 需要双方均声明。设备每次启动生成随机的 32 位 `boot_id`，本次开机期间的重连沿用它，服务端在设备快照中提供该值。
 
-三个紧凑能力独立取双方交集：
+只有服务端提出且 ROM 选用版本 1 时才启用合并回执。旧 ROM 继续在 hello 中逐项列举能力。新版 ROM 收到旧版 ready 或未知版本时也发送完整能力清单。如果建连 1 秒后仍未收到 ready，ROM 主动发送旧式 hello。旧式握手仍要求设备支持流式播放和播放进度，并逐项协商以下媒体格式。
 
 | 能力 | 效果 |
 |---|---|
@@ -163,7 +163,7 @@ ROM 收尾可发送 `audio.flush=1`，包括空媒体包；当前持久对话桥
 
 尾部为 JPEG。ROM 使用单个最新帧槽，发送拥塞时从约 2fps 降到 0.25fps，再逐步恢复；没有实现下行 `cam_fps` 控制。
 
-当前主接收循环处理的类型是 `device_hello`、`audio`、`camera_frame`、`pb_ack`、`rom_result`。没有应用层 `ping/pong`、`user_text` 或独立 `flush` 命令处理。ROM 暂留的 `boot_connect` 会被忽略，不承诺开机问候。WebSocket 控制帧 ping/pong 与这些 JSON 消息不同。
+当前主接收循环处理的类型是 `device_hello`、`audio`、`camera_frame`、`pb_ack`、`rom_result`。没有应用层 `ping/pong`、`user_text` 或独立 `flush` 命令处理。新版 ROM 在 hello 内传递启动标识。旧版单独发来的 `boot_connect` 会被忽略。WebSocket 控制帧 ping/pong 与这些 JSON 消息不同。
 
 ## 6. PB 播放下行
 
@@ -220,7 +220,7 @@ ROM 收尾可发送 `audio.flush=1`，包括空媒体包；当前持久对话桥
 | ack_type | 语义 |
 |---|---|
 | `pb_chunk` | 非连续旧窗口流控确认；服务端仍保留此播放辅助路径 |
-| `pb_credit` | 累计接收／排队流控确认，不证明已播放 |
+| `pb_credit` | `idx` 确认累计接收到的分块，可选 `played_ms` 独立报告本轮 DMA 播放位置 |
 | `pb_started` | 首个对应 DMA 周期已完成输出 |
 | `pb_progress` | 实际 DMA 输出进度，带 played_ms |
 | `pb_audio_end` | 音频执行结束，动画／动作可能仍在继续 |
@@ -229,6 +229,8 @@ ROM 收尾可发送 `audio.flush=1`，包括空媒体包；当前持久对话桥
 | `pb_error` | 执行失败 |
 
 服务端连续流首块立即发出，随后控制在最多 4 块、累计约 1000ms 的在途窗口中；累计 credit 释放窗口。结束包可绕过普通窗口容量限制。ROM 根据音频缓存／执行队列发送 credit，不以动作尾段阻塞音频接收。
+
+版本 1 通常每两个可放行的音频块发一次累计 credit。只有一块时，ROM 在等待下一块满 100 ms 后也会尝试发送，避免大分块或低频生产者卡住窗口。播放已开始时，credit 可附带当前轮次的 `played_ms`。若 credit 已报告近期播放位置，扬声器可略过重复的常规 progress。尾包直接等待终态；开始、取消、错误及最终进度独立发送。
 
 `pb_progress` 在紧凑模式约每 200ms 报告，结束／取消强制报告最终进度；服务端不能用 credit 或下发字节推算“播完”。音频与全部执行器同刻结束时，紧凑模式可省略重复的 `pb_audio_end`。这些进度不是麦克风到扬声器的声学端到端测量。
 
@@ -247,7 +249,7 @@ ROM 收尾可发送 `audio.flush=1`，包括空媒体包；当前持久对话桥
 | 24 | 2 | 最小执行器可用 space |
 | 26 | 1 | 回执代码：按上表从0到7 |
 | 27 | 1 | flags，bit0 表示有效进度，其余位必须为0 |
-| 28 | 4 | queue_wait_ms，仅 bit0 有效时解释 |
+| 28 | 4 | queue_wait_ms，普通播放进度按 bit0 解释；累计 credit 忽略此字段 |
 
 服务端连接内最多保留 64 个 epoch→req 映射；未知 epoch、超前 idx、未知代码／版本／flags、非32字节消息丢弃。扩展错误详情、无 epoch 的回执使用基础 JSON。计数器为32位毫秒值，会回绕，不跨设备比较。
 

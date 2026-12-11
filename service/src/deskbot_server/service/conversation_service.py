@@ -3,39 +3,33 @@
 from __future__ import annotations
 
 import json
+from dataclasses import asdict
 from urllib.parse import urlencode, urlsplit
 
 from deskbot_server.client.flecket_live import is_cloud_endpoint, realtime_url
 from deskbot_server.config import get_config, read_secret
-from deskbot_server.dao.conversation_mapper import get_conversation, update_conversation, update_flecket_settings
+from deskbot_server.dao.conversation_mapper import get_conversation, update_conversation
 from deskbot_server.model.errors import DataAccessError
 from deskbot_server.model.realtime import (
-    DEFAULT_PROMPT,
+    AGENT_TOOL_GROUPS,
     DEFAULT_VOICE,
     FLECKET_CLOUD_URL,
     FLECKET_URL,
     MOSS_MODEL_IDS,
     MOSS_VOICES,
+    AgentPreferences,
     FlecketConfig,
     MossLiveConfig,
-    active_role,
-    roles_for,
 )
 from deskbot_server.utils.async_helpers import run_blocking
 
 
 def conversation_provider(device_id: str | None) -> str:
     row = get_conversation(device_id) if device_id else None
-    return _provider(row, active_role(row))
+    return _provider(row)
 
 
-def _provider(row, role) -> str:
-    if role:
-        return "moss-live" if role["model"] in MOSS_MODEL_IDS else "flecket"
-    return _base_provider(row)
-
-
-def _base_provider(row) -> str:
+def _provider(row) -> str:
     return row["conversation_provider"] if row and row["conversation_provider"] in {"moss-live", "flecket"} else "flecket"
 
 
@@ -45,6 +39,45 @@ def _params(row) -> dict:
         return value if isinstance(value, dict) else {}
     except (TypeError, ValueError):
         return {}
+
+
+def _agent_preferences(params: dict) -> AgentPreferences:
+    from deskbot_server.service.device_data_paths import load_llm_system_prompt
+
+    saved = params.get("agent") or {}
+    persona = saved.get("persona") or load_llm_system_prompt().partition("\n\n")[0].strip()
+    return AgentPreferences(
+        persona=persona or '你是"小歪"，桌面上活泼俏皮、温柔体贴的小型陪伴机器人。',
+        **{key: saved[key] for key in (*AGENT_TOOL_GROUPS, "face_greeting", "face_greeting_prompt") if key in saved},
+    )
+
+
+async def save_agent_preferences(device_id: str, changes: dict) -> dict:
+    if not device_id or not (row := get_conversation(device_id)):
+        raise ValueError("请先选择已绑定的设备")
+    if isinstance(changes, dict):
+        # Cached settings pages may still send the retired clock flag with the persona.
+        changes = {key: value for key, value in changes.items() if key != "include_time"}
+    if not isinstance(changes, dict) or not changes or changes.keys() - {"persona", "face_greeting", "face_greeting_prompt", *AGENT_TOOL_GROUPS}:
+        raise ValueError("无效的 Agent 设置")
+    params = _params(row)
+    saved = dict(params.get("agent") or {})
+    saved.pop("include_time", None)
+    for name, value in changes.items():
+        if name in {"persona", "face_greeting_prompt"}:
+            label, limit = ("人设", 4000) if name == "persona" else ("问候提示词", 1000)
+            if not isinstance(value, str) or not value.strip() or len(value) > limit:
+                raise ValueError(f"{label}需要 1～{limit} 个字符")
+            value = value.strip()
+        elif not isinstance(value, bool):
+            raise ValueError("开关必须为布尔值")
+        saved[name] = value
+    params["agent"] = saved
+    if not update_conversation(device_id, row["conversation_provider"], json.dumps(params, ensure_ascii=False),
+                               row["conversation_param"], row["conversation_provider"]):
+        raise ValueError("设备设置已更新，请刷新后重试")
+    await reconnect_conversation(device_id)
+    return asdict(_agent_preferences(params))
 
 
 def _flecket_defaults() -> dict:
@@ -72,36 +105,28 @@ def _cloud_device_key(raw: dict, url: str) -> str:
 
 def moss_config(device_id: str) -> MossLiveConfig:
     row = get_conversation(device_id)
-    role = active_role(row)
     raw = _params(row)
     return MossLiveConfig(
+        agent=_agent_preferences(raw),
         api_key=str(raw.get("api_key") or read_secret("MOSS_API_KEY")),
         voice=raw.get("voice") or DEFAULT_VOICE,
-        prompt=role["prompt"] if role and role["model"] in MOSS_MODEL_IDS else raw.get("prompt") or DEFAULT_PROMPT,
         camera=raw.get("camera") is True,
     )
 
 
 def flecket_config(device_id: str) -> FlecketConfig:
     row = get_conversation(device_id)
-    raw = _params(row).get("flecket") or {}
-    role = active_role(row)
+    params = _params(row)
+    raw = params.get("flecket") or {}
     url = raw.get("url") or _flecket_defaults().get("url") or FLECKET_URL
     device_key = _cloud_device_key(raw, url) if is_cloud_endpoint(url) else raw.get("api_key")
-    voice = raw.get("voice") or ""
-    prompt = raw.get("prompt") or ""
-    if role and role["model"] not in MOSS_MODEL_IDS:
-        role_url = _model_url(url, role["model"])
-        if role_url != realtime_url(url):
-            voice = ""
-        url, prompt = role_url, role["prompt"]
     return FlecketConfig(
         device_id=device_id,
+        agent=_agent_preferences(params),
         api_key=str(device_key or read_secret("FLECKET_API_KEY")),
         url=url,
         allow_barge_in=raw.get("allow_barge_in") is True,
-        voice=voice,
-        prompt=prompt,
+        voice=raw.get("voice") or "",
         camera=raw.get("camera") is True,
     )
 
@@ -118,7 +143,6 @@ def conversation_profiles(row: dict | None) -> dict:
             "configured": bool(raw.get("api_key") or read_secret("MOSS_API_KEY")),
             "voice": raw.get("voice") or DEFAULT_VOICE,
             "voices": MOSS_VOICES,
-            "prompt": raw.get("prompt") or DEFAULT_PROMPT,
             "camera": raw.get("camera") is True,
         },
         "flecket": {
@@ -128,7 +152,6 @@ def conversation_profiles(row: dict | None) -> dict:
             "agents": defaults.get("agents", []),
             "allow_barge_in": flecket.get("allow_barge_in") is True,
             "voice": flecket.get("voice") or "",
-            "prompt": flecket.get("prompt") or "",
             "camera": flecket.get("camera") is True,
         },
     }
@@ -137,15 +160,8 @@ def conversation_profiles(row: dict | None) -> dict:
 def conversation_status(device_id: str | None) -> dict:
     row = get_conversation(device_id) if device_id else None
     profiles = conversation_profiles(row)
-    role = active_role(row)
-    provider = _provider(row, role)
-    current = dict(profiles[provider])
-    if role:
-        current["prompt"] = role["prompt"]
-        if provider == "flecket":
-            current["url"] = _model_url(current["url"], role["model"])
-    return {"provider": provider, **current, "profiles": profiles, "active_role": role,
-            "default_provider": _base_provider(row)}
+    provider = _provider(row)
+    return {"provider": provider, "agent": asdict(_agent_preferences(_params(row))), **profiles[provider], "profiles": profiles, "default_provider": provider}
 
 
 async def provision_flecket(device_id: str, model: str, api_key: str, voice: str) -> None:
@@ -160,24 +176,14 @@ async def provision_flecket(device_id: str, model: str, api_key: str, voice: str
     current = params.get("flecket") or {}
     updated = {**current, "url": _model_url(FLECKET_CLOUD_URL, model), "cloud_api_key": api_key, "voice": voice}
     updated.pop("api_key", None)  # Retire the credential tied to the previous endpoint.
-    roles = roles_for(row)
-    role = next((item for item in roles if item["enabled"]), None)
-    saved_roles = row["agent_roles"]
-    if role and _provider(row, role) == "flecket" and role["model"] != model:
-        if model in MOSS_MODEL_IDS:
-            raise ValueError("请选择 Flecket 模型")
-        role["model"] = model
-        saved_roles = json.dumps(roles, ensure_ascii=False)
-    if current == updated and saved_roles == row["agent_roles"]:
+    if current == updated:
         return
     params["flecket"] = updated
-    saved = await run_blocking(
-        update_flecket_settings, device_id, json.dumps(params, ensure_ascii=False), saved_roles,
-        row["conversation_provider"], row["conversation_param"], row["agent_roles"],
-    )
+    saved = await run_blocking(update_conversation, device_id, row["conversation_provider"],
+                               json.dumps(params, ensure_ascii=False), row["conversation_param"], row["conversation_provider"])
     if not saved:
         raise DataAccessError("conflict")
-    if _provider(row, role) == "flecket":
+    if _provider(row) == "flecket":
         await reconnect_conversation(device_id)
 
 
@@ -208,7 +214,7 @@ async def save_conversation(device_id: str, body: dict, *, key_only: bool = Fals
             if not is_cloud_endpoint(previous_url):
                 target.pop("api_key", None)
             target["url"] = _model_url(FLECKET_CLOUD_URL, model)
-    for key in ("url", "voice", "prompt", "camera", "api_key", "allow_barge_in"):
+    for key in ("url", "voice", "camera", "api_key", "allow_barge_in"):
         if key not in body:
             continue
         value = body[key]
@@ -227,8 +233,6 @@ async def save_conversation(device_id: str, body: dict, *, key_only: bool = Fals
             if not 1 <= len(value.strip()) <= 2048:
                 raise ValueError("flecket 地址无效")
             value = realtime_url(value)
-        if key == "prompt" and not (0 if provider == "flecket" else 1) <= len(value.strip()) <= 4000:
-            raise ValueError("人设最多 4000 字，可留空使用 Agent 配置" if provider == "flecket" else "人设需要 1～4000 字")
         if key == "api_key":
             if not value.strip() or "*" in value or "•" in value:
                 continue  # Blank/masked form preserves the existing credential.
@@ -253,7 +257,7 @@ async def save_conversation(device_id: str, body: dict, *, key_only: bool = Fals
     if not update_conversation(device_id, saved_provider, json.dumps(raw, ensure_ascii=False),
                                row["conversation_param"], row["conversation_provider"]):
         raise ValueError("设备设置已更新，请刷新后重试")
-    key_used_now = provider == _provider(row, active_role(row)) and (provider != "flecket" or is_cloud_endpoint(previous_url))
+    key_used_now = provider == _provider(row) and (provider != "flecket" or is_cloud_endpoint(previous_url))
     if not key_only or key_used_now:
         await reconnect_conversation(device_id)
     return conversation_status(device_id)

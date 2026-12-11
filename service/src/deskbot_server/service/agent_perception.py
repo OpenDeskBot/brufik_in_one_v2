@@ -43,6 +43,11 @@ class AgentPerception:
         if not self.bridge._current(generation):
             return {"ok": False, "status": "cancelled", "error": "本轮已被打断或设备已重连"}
         if registering:
+            recorder = getattr(self.bridge, "memory", None)
+            if arguments.get("person_id"):
+                speaker = await recorder.speaker_for_tool(turn_id) if recorder else None
+                if not speaker or speaker["id"] != arguments["person_id"]:
+                    raise ValueError("只能关联本轮已确认的说话人")
             if name == "register_face":
                 if observation["state"] != "detected":
                     raise ValueError("当前没有新鲜可用的人脸，请正对镜头并确保人脸识别服务已开启")
@@ -50,10 +55,10 @@ class AgentPerception:
                 if face_id is not None and (type(face_id) is not int or face_id < 0):
                     raise ValueError("face_id 必须是当前画面的人脸整数编号")
                 result = await asyncio.to_thread(register_face_for_device, self.device_id, person,
-                                                 face_id=face_id, max_age_s=3, person_id=arguments.get("person_id"), memory_epoch=epoch)
+                                                 face_id=face_id, max_age_s=3, person_id=arguments.get("person_id"), memory_epoch=epoch, link_memory=getattr(recorder, "enabled", True))
             else:
                 result = await asyncio.to_thread(register_voice_for_device, self.device_id, person, request_id=turn_id,
-                                                 person_id=arguments.get("person_id"), memory_epoch=epoch)
+                                                 person_id=arguments.get("person_id"), memory_epoch=epoch, link_memory=getattr(recorder, "enabled", True))
                 # The enrollment and memory link report independent outcomes.
             return {"ok": True, "status": "registered", "name": result["profile"].get("name"),
                     "profile_id": result["profile"].get("id"),

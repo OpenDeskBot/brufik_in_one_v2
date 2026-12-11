@@ -80,8 +80,7 @@ def test_empty_catalog_does_not_advertise_tool(monkeypatch):
     assert performance.RobotPerformanceService("empty").schema() is None
 
 
-@pytest.mark.parametrize("prompt", ["", "设备覆盖人设"])
-def test_handshake_merges_saved_agent_tools_and_persona(catalog, monkeypatch, prompt):
+def test_handshake_merges_saved_agent_tools_and_persona(catalog, monkeypatch):
     async def run():
         ws = Socket()
         clock = {"type": "function", "name": "get_current_time", "parameters": {"type": "object"}}
@@ -90,12 +89,12 @@ def test_handshake_merges_saved_agent_tools_and_persona(catalog, monkeypatch, pr
         }]})
         connect = AsyncMock(return_value=ws)
         monkeypatch.setattr("deskbot_server.client.flecket_live.connect", connect)
-        value = FlecketLiveClient(FlecketConfig("test", prompt=prompt), robot_tool=catalog.schema(),
+        value = FlecketLiveClient(FlecketConfig("test"), robot_tool=catalog.schema(),
                                   robot_instructions=performance.ROBOT_TOOL_INSTRUCTIONS)
         await value.start()
         settings = ws.sent[0]["session"]
         assert settings["tools"] == [catalog.schema()]
-        assert settings["instructions"].startswith(prompt or "原有 Agent 人设")
+        assert settings["instructions"].startswith("原有 Agent 人设")
         assert "speak=false" in settings["instructions"]
         assert "voice" not in settings["audio"]["output"]
         await value.close()

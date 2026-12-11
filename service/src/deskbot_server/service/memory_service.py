@@ -20,6 +20,8 @@ from deskbot_server.model.memory import (
     clean_text,
     decode_line,
     encode_line,
+    fact_key,
+    indirect_statement,
     now_iso,
 )
 
@@ -117,8 +119,8 @@ def _ensure_person(files, state, name, *, identity=None, person_id=None, rename=
     else:
         candidates = [pid for pid, p in state["people"].items() if name in p["aliases"]]
         if identity:
-            modality = identity.split(":", 1)[0] + ":"
-            candidates = [pid for pid in candidates if not any(k.startswith(modality) and p == pid for k, p in state["identities"].items())]
+            # Only an explicit binding may join two biometric profiles.
+            candidates = []
         if len(candidates) > 1:
             raise ValueError("有同名人物，请指定人物编号")
         if candidates:
@@ -212,7 +214,9 @@ def read_person(device_id, person_id, *, section=None, include_history=False):
     if section is not None and section not in SECTIONS:
         raise ValueError("人物资料分块无效")
     with store.transaction(device_id) as files:
-        profile = _profile(files, _state(files), person_id)
+        state = _state(files)
+        profile = _profile(files, state, person_id)
+        profile["modalities"] = sorted({key.partition(":")[0] for key, pid in state["identities"].items() if pid == person_id})
         profile["entries"] = [{**e, "expired": bool(e.get("expires_at") and e["expires_at"] <= now_iso())}
                               for e in profile["entries"] if (include_history or e["status"] == "active")
                               and (section is None or e["section"] == section)]
@@ -230,6 +234,36 @@ def _chat_events(files, *, date_from=None, date_to=None):
         for line in files.read(name).splitlines():
             if value := decode_line(line):
                 yield name, value[0], value[1]
+
+
+def reserve_face_greeting(device_id, now, *, expected_epoch):
+    """Serialize greetings across reconnects and include recent pre-upgrade conversations."""
+    from deskbot_server.model.realtime import FACE_GREETING_GAP
+
+    cutoff = now - FACE_GREETING_GAP
+
+    def day(stamp):
+        return datetime.fromtimestamp(stamp, MEMORY_TZ).strftime("%Y%m%d")
+
+    with store.transaction(device_id) as files:
+        state = _state(files, expected_epoch)
+        last = state.get("last_face_greeting_at", 0)
+        for _, _, event in _chat_events(files, date_from=day(cutoff), date_to=day(now)):
+            if event["kind"] in {"user", "assistant", "playback"} and event["status"] != "erased":
+                last = max(last, datetime.fromisoformat(event["occurred_at"]).timestamp())
+        if last >= cutoff:
+            return False, last + FACE_GREETING_GAP
+        state["last_face_greeting_at"] = now
+        store.save_state(files, state)
+        return True, now + FACE_GREETING_GAP
+
+
+def release_face_greeting(device_id, stamp, *, expected_epoch):
+    with store.transaction(device_id) as files:
+        state = _state(files, expected_epoch)
+        if state.get("last_face_greeting_at") == stamp:
+            del state["last_face_greeting_at"]
+            store.save_state(files, state)
 
 
 def _find_event(files, event_id):
@@ -281,7 +315,7 @@ def record_chat_event(device_id, *, kind, text, external_id, person_id=None, ide
         return event
 
 
-def attribute_self_introduction(device_id, event_id, person_id, *, expected_epoch=None):
+def attribute_self_introduction(device_id, event_id, person_id, *, expected_epoch=None, confirmed_by_owner=False):
     """Bind an enrollment's explicit same-turn name, preserving an audit record."""
     with store.transaction(device_id) as files:
         state = _state(files, expected_epoch)
@@ -291,7 +325,7 @@ def attribute_self_introduction(device_id, event_id, person_id, *, expected_epoc
             return False
         if event.get("person_id"):
             return event["person_id"] == person_id
-        if not re.search(r"我(?:叫|的名字是)\s*" + re.escape(profile["name"]) + r"(?=[，,。！!？?；;\s]|$)", event["text"]):
+        if not confirmed_by_owner and not re.search(r"我(?:叫|的名字是)\s*" + re.escape(profile["name"]) + r"(?=[，,。！!？?；;\s]|$)", event["text"]):
             return False
         filename = f"chat_{event_id[:8]}.txt"
         lines = []
@@ -299,40 +333,50 @@ def attribute_self_introduction(device_id, event_id, person_id, *, expected_epoc
             if name != filename:
                 continue
             if value["id"] == event_id:
-                value = {**value, "person_id": person_id, "actor": profile["name"], "identity_basis": "self_declared"}
-                visible = value["occurred_at"][11:19] + f" {profile['name']}〔用户自述〕说：{value['text']}〔observed〕"
+                basis = "owner_confirmed" if confirmed_by_owner else "self_declared"
+                value = {**value, "person_id": person_id, "actor": profile["name"], "identity_basis": basis}
+                visible = value["occurred_at"][11:19] + f" {profile['name']} 说：{value['text']}"
             lines.append(encode_line(visible, value))
         files.write(filename, "".join(lines))
-        _append_event(files, state, kind="identity_revision", text=f"根据本轮自我介绍补充发言者：{profile['name']}",
+        _append_event(files, state, kind="identity_revision", text=f"已确认发言者：{profile['name']}",
                       actor="机器人", external_id="attribution:" + event_id, person_id=person_id,
                       source_ids=[event_id], turn_id=event.get("turn_id"))
         store.save_state(files, state)
         return True
 
 
-def search_chat(device_id, query="", *, person_id=None, date_from=None, date_to=None, limit=20, offset=0):
+def _private_event(event, person_id, hidden):
+    return (event.get("person_id") == person_id and event["kind"] == "user"
+            and event.get("identity_basis") != "self_declared" and event["id"] not in hidden)
+
+
+def search_chat(device_id, query="", *, person_id=None, date_from=None, date_to=None, limit=20, offset=0, private=False):
     if not isinstance(query, str) or len(query) > 200 or type(limit) is not int or not 1 <= limit <= 100 or type(offset) is not int or offset < 0:
         raise ValueError("搜索参数无效")
     terms = query.casefold().split()
     with store.transaction(device_id) as files:
+        hidden = set(_state(files).get("withdrawn_sources", [])) if private else set()
         events = [e for _, _, e in _chat_events(files, date_from=date_from, date_to=date_to)
                   if e["status"] != "erased" and (not person_id or e.get("person_id") == person_id)
+                  and (not private or _private_event(e, person_id, hidden))
                   and all(t in e["text"].casefold() for t in terms)]
     events.sort(key=lambda e: (e["occurred_at"], e["id"]), reverse=True)
     return {"events": [{**e, "text": e["text"][:1000], "truncated": len(e["text"]) > 1000} for e in events[offset:offset + limit]],
             "total": len(events), "has_more": offset + limit < len(events), "offset": offset}
 
 
-def read_chat(device_id, event_id, *, context=2):
+def read_chat(device_id, event_id, *, context=2, person_id=None):
     if type(context) is not int or not 0 <= context <= 10:
         raise ValueError("上下文条数需要 0～10")
     with store.transaction(device_id) as files:
+        hidden = set(_state(files).get("withdrawn_sources", [])) if person_id else set()
         target = _find_event(files, event_id)
-        if target is None or target["status"] == "erased":
+        if target is None or target["status"] == "erased" or (person_id and not _private_event(target, person_id, hidden)):
             raise ValueError("记录不存在或已遗忘")
         events = [e for _, _, e in _chat_events(files, date_from=event_id[:8], date_to=event_id[:8]) if e["status"] != "erased"]
         index = next(i for i, e in enumerate(events) if e["id"] == event_id)
-        return {"event": target, "context": events[max(0, index - context):index + context + 1]}
+        neighbors = events[max(0, index - context):index + context + 1]
+        return {"event": target, "context": [e for e in neighbors if not person_id or _private_event(e, person_id, hidden)]}
 
 
 def _request(state, key, payload):
@@ -396,6 +440,10 @@ def update_person(device_id, person_id, *, section, text, source_ids=None, entry
             source = _find_event(files, sid)
             if not source or source["status"] == "erased" or sid in state["erased"]:
                 raise ValueError("来源记录不存在或已遗忘")
+            if request_key and request_key.startswith("agent:") and (
+                    not _private_event(source, person_id, state.get("withdrawn_sources", ()))
+                    or indirect_statement(source["text"])):
+                raise ValueError("请引用本人明确表达且仍可使用的发言，转述不能写作本人事实")
             if source["status"] == "transcription_failed":
                 raise ValueError("来源没有有效转写，不能据此整理事实")
             if source.get("person_id") != person_id or source["kind"] not in {"user", "profile_revision", "legacy_import"}:
@@ -434,7 +482,7 @@ def update_person(device_id, person_id, *, section, text, source_ids=None, entry
             timestamp = now_iso()
             entry = {"id": "m" + uuid.uuid4().hex[:24], "person_id": person_id, "section": section, "text": text,
                      "source_ids": sources, "created_at": timestamp, "updated_at": timestamp,
-                     "observed_at": observed_at,
+                     "observed_at": observed_at, "fact_key": fact_key(section, text),
                      "expires_at": expires_at, "status": "active", "replaces": entry_id}
             profile["entries"].append(entry)
             profile["version"] += 1
@@ -450,7 +498,39 @@ def update_person(device_id, person_id, *, section, text, source_ids=None, entry
     return result
 
 
-def forget_memory(device_id, *, entry_ids=None, event_ids=None, person_id=None, expected_epoch=None):
+def retire_entries(device_id, person_id, entry_ids, *, expected_version=None, expected_epoch=None, wrong_person=False):
+    """Withdraw individual assertions while preserving the source and sibling facts."""
+    if not isinstance(entry_ids, list) or not 1 <= len(entry_ids) <= 100 or not all(isinstance(i, str) for i in entry_ids):
+        raise ValueError("请选择要移除的资料")
+    with store.transaction(device_id) as files:
+        state = _state(files, expected_epoch)
+        profile = _profile(files, state, person_id)
+        if expected_version is not None and expected_version != profile["version"]:
+            raise MemoryVersionConflict("资料已变化，请刷新")
+        entries = [e for e in profile["entries"] if e["id"] in entry_ids]
+        if len(entries) != len(set(entry_ids)):
+            raise ValueError("资料不属于当前人物")
+        status = "misattributed" if wrong_person else "retired"
+        if all(e["status"] == status for e in entries):
+            return {"status": status, "saved": True, "version": profile["version"]}
+        if any(e["status"] != "active" for e in entries):
+            raise ValueError("资料已被修改，请刷新")
+        hidden = set(state.get("withdrawn_sources", []))
+        for entry in entries:
+            entry["status"] = status
+            hidden.update(entry["source_ids"])
+        state["withdrawn_sources"] = sorted(hidden)
+        profile["version"] += 1
+        profile["updated_at"] = now_iso()
+        state["revision"] += 1
+        state["epoch"] = uuid.uuid4().hex
+        _save_profile(files, state, profile)
+        store.save_state(files, state)
+    _notify(device_id, reset=True)
+    return {"status": status, "saved": True, "version": profile["version"], "reset_session": True}
+
+
+def forget_memory(device_id, *, entry_ids=None, event_ids=None, person_id=None, expected_epoch=None, preview=False, confirmation=None):
     if not entry_ids and not event_ids and not person_id:
         raise ValueError("需要指定要遗忘的条目、事件或人物")
     if any(not isinstance(v, list) or len(v) > 100 or any(not isinstance(i, str) for i in v) for v in (entry_ids or [], event_ids or [])):
@@ -475,8 +555,8 @@ def forget_memory(device_id, *, entry_ids=None, event_ids=None, person_id=None, 
                     targets.update(e["source_ids"])
                     requested.add(e["id"])
         events = list(_chat_events(files))
-        turns = set(state.get("erased_turns", []))
-        output_turns = set(state.get("erased_output_turns", []))
+        turns = set()
+        output_turns = set()
         changed = True
         while changed:
             before = (len(targets), len(requested), len(turns), len(output_turns))
@@ -496,6 +576,14 @@ def forget_memory(device_id, *, entry_ids=None, event_ids=None, person_id=None, 
                             requested.add(e["replaces"])
                         targets.update(e["source_ids"])
             changed = (len(targets), len(requested), len(turns), len(output_turns)) != before
+        impact = {"entries": len(requested), "events": len(targets)}
+        if preview or confirmation is not None:
+            affected = [state["epoch"], sorted(requested), sorted(targets)]
+            digest = hashlib.sha256(json.dumps(affected).encode()).hexdigest()
+            if preview:
+                return {**impact, "confirmation": digest}
+            if confirmation != digest:
+                raise MemoryVersionConflict("受影响的记录已变化，请重新确认")
         rewritten = {}
         for filename, visible, e in events:
             if e["id"] in targets:
@@ -517,8 +605,8 @@ def forget_memory(device_id, *, entry_ids=None, event_ids=None, person_id=None, 
             state["identities"] = {key: pid for key, pid in state["identities"].items() if pid != person_id}
         state["erased"] = sorted(set(state["erased"]) | targets)
         state["erased_entries"] = sorted(set(state.get("erased_entries", [])) | requested)
-        state["erased_turns"] = sorted(turns)
-        state["erased_output_turns"] = sorted(output_turns)
+        state["erased_turns"] = sorted(set(state.get("erased_turns", [])) | turns)
+        state["erased_output_turns"] = sorted(set(state.get("erased_output_turns", [])) | output_turns)
         state["turn_sources"] = {turn: sources for turn, sources in state.get("turn_sources", {}).items() if turn not in turns | output_turns}
         state["epoch"] = uuid.uuid4().hex
         state["revision"] += 1
@@ -529,21 +617,62 @@ def forget_memory(device_id, *, entry_ids=None, event_ids=None, person_id=None, 
 
 def resolve_speaker(device_id, observation, *, expected_epoch=None):
     speaker = observation.get("speaker", {})
-    if speaker.get("state") != "found" or not speaker.get("name"):
+    if speaker.get("state") != "found" or not speaker.get("name") or not speaker.get("profile_id"):
+        return None
+    expires = speaker.get("expires_at")
+    if expires and datetime.fromisoformat(expires) <= datetime.now(MEMORY_TZ):
         return None
     try:
-        identity = "voice:" + str(speaker["profile_id"]) if speaker.get("profile_id") else None
+        identity = "voice:" + str(speaker["profile_id"])
         return ensure_person(device_id, speaker["name"], identity=identity, expected_epoch=expected_epoch)
     except ValueError:
         return None
 
 
-def person_context(device_id, observation, *, budget=4000, expected_epoch=None):
+def _terms(text):
+    words = re.findall(r"[a-z0-9]+|[\u3400-\u9fff]+", text.casefold())
+    return {term for word in words for term in ([word] if word.isascii() or len(word) == 1
+                                                else [word[i:i+2] for i in range(len(word)-1)])}
+
+
+def _related(question, entry):
+    text = entry["text"].removeprefix("用户自述：")
+    score = len(_terms(question) & _terms(text))
+    for topic in ("口味 饮品 饮料 喝 茶 咖啡", "称呼 名字 叫", "住 家乡 城市", "爱好 兴趣 喜欢"):
+        words = topic.split()
+        if any(w in question for w in words) and any(w in text for w in words):
+            score += 2
+    return score
+
+
+def recall_events(device_id, person_id, question, current_event):
+    if not re.search(r"上次|之前|我说过|聊过|昨天|前天|还记得|上回", question):
+        return []
+    if not re.search(r"怎么|什么|哪|为什|还记得|帮我(?:找|查|回忆)|回顾|复述|回忆一下|[吗么呢？?]", question):
+        return []
+    topic = re.sub(r"帮我(?:找|查|回忆)|回忆一下|还记得|记得|上次|上回|之前|昨天|前天|"
+                   r"说过|聊过|说了|聊了|什么|为什么|怎么|我们|咱们|内容|[我你的吗呢么是呀了说聊\s？?，。]", "", question)
+    now = datetime.now(MEMORY_TZ)
+    day = None
+    for word, days in (("前天", 2), ("昨天", 1)):
+        if word in question:
+            day = (now - timedelta(days=days)).strftime("%Y%m%d")
+    with store.transaction(device_id) as files:
+        hidden = set(_state(files).get("withdrawn_sources", []))
+        events = [e for _, _, e in _chat_events(files, date_from=day, date_to=day)
+                  if _private_event(e, person_id, hidden) and e["status"] == "observed" and e["id"] != current_event]
+    if topic:
+        events = [e for e in events if _related(topic, e) or topic in e["text"]]
+    events.sort(key=lambda e: (_related(topic, e), e["occurred_at"]), reverse=True)
+    return [{"id": e["id"], "date": e["occurred_at"][:10], "text": e["text"][:240]} for e in events[:3]]
+
+
+def person_context(device_id, observation, *, budget=4000, expected_epoch=None, question=None, current_event=None):
     selected = []
     if speaker := resolve_speaker(device_id, observation, expected_epoch=expected_epoch):
         selected.append((speaker, True))
     for face in observation.get("camera", {}).get("people", [])[:5]:
-        if not face.get("recognized") or not face.get("name"):
+        if not face.get("recognized") or not face.get("name") or not face.get("profile_id"):
             continue
         try:
             person = ensure_person(device_id, face["name"], identity="face:" + str(face["profile_id"]) if face.get("profile_id") else None,
@@ -557,8 +686,12 @@ def person_context(device_id, observation, *, budget=4000, expected_epoch=None):
         profile = read_person(device_id, person["id"])
         info = {"person_id": person["id"], "name": person["name"], "role": "speaker" if speaking else "visible_only",
                 "version": profile["version"], "entries": []}
-        for entry in profile["entries"]:
-            if entry["expired"] or (not speaking and entry["section"] != "基本信息"):
+        entries = profile["entries"] if speaking else []
+        if question is not None:
+            entries = [e for e in entries if current_event in e["source_ids"] or _related(question, e)]
+        for entry in sorted(entries, key=lambda e: (current_event in e["source_ids"], _related(question or "", e),
+                                                     e["updated_at"]), reverse=True):
+            if entry["expired"] or not speaking:
                 continue
             candidate = {"id": entry["id"], "section": entry["section"], "text": entry["text"],
                          "as_of": entry.get("observed_at", entry["updated_at"]), "source_ids": entry["source_ids"][-3:], "source_count": len(entry["source_ids"])}

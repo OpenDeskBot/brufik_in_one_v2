@@ -15,6 +15,7 @@ from deskbot_server.service.scheduled_task_service import (
     expire_overdue_active_tasks,
     finish_scheduled_task,
     get_scheduled_task,
+    retry_failed_delivery,
 )
 
 logger = logging.getLogger("deskbot-server")
@@ -76,6 +77,8 @@ class ExternalReminderScheduler:
             result = await announce(current["description"], task_id=task_id, scheduled_at=current["next_run_at"])
             if result.get("ok"):
                 await asyncio.to_thread(finish_scheduled_task, task_id, ok=True, summary="设备已确认播完提醒")
+            elif result.get("status") == "failed":
+                await asyncio.to_thread(retry_failed_delivery, task_id, str(result.get("error") or "提醒播报失败"))
             else:
                 await asyncio.to_thread(mapper.release_claim, task_id, "提醒延后："+str(result.get("error") or result.get("status") or "未播完")[:300])
         except asyncio.CancelledError:

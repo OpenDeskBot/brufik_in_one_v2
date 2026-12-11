@@ -358,8 +358,9 @@ def test_client_connection_failure_redacts_upstream_detail(monkeypatch):
 
 @pytest.mark.parametrize("provider", ["moss-live", "flecket"])
 @pytest.mark.parametrize("delayed_handshake", [False, True])
-@pytest.mark.parametrize("binary", [False, True])
-def test_moss_route_uses_packed_frames_without_local_pipeline(monkeypatch, delayed_handshake, binary, provider):
+@pytest.mark.parametrize("mode", ["legacy_json", "legacy_binary", "profile"])
+def test_moss_route_uses_packed_frames_without_local_pipeline(monkeypatch, delayed_handshake, mode, provider):
+    binary = mode != "legacy_json"
     from deskbot_server.dao import device_mapper, user_mapper
     from deskbot_server.dao.conversation_mapper import set_conversation
     from deskbot_server.pb.media_wire import ACK_HEADER, ACK_TYPES, AUDIO_HEADER, CAPABILITIES
@@ -419,6 +420,9 @@ def test_moss_route_uses_packed_frames_without_local_pipeline(monkeypatch, delay
                 ack = {"type": "pb_ack", "req": d["req"], "epoch": d["epoch"], "idx": d["idx"]}
                 if d["type"] == "pb_end":
                     self.put({**ack, "ack_type": "pb_end"})
+                elif mode == "profile":
+                    if d["type"] != "pb_cancel" and d["idx"] % 2 == 1:
+                        self.put({**ack, "ack_type": "pb_credit", "played_ms": d["pts_ms"]})
                 elif d["type"] != "pb_cancel":
                     self.put({**ack, "ack_type": "pb_credit"})
                     self.put({**ack, "ack_type": "pb_progress", "played_ms": d.get("pts_ms", 0) + d.get("chunk_ms", 0)})
@@ -449,16 +453,16 @@ def test_moss_route_uses_packed_frames_without_local_pipeline(monkeypatch, delay
         hub = DeviceWsService()
         handler = asyncio.create_task(hub.handle_asr_chat(rom, "robot"))
         try:
-            rom.put(
-                {
-                    "type": "device_hello",
-                    "capabilities": ["pb_stream_v1", "pb_playback_progress_v1", *(CAPABILITIES if binary else [])],
-                    "anim_version": "test",
-                }
-            )
+            await until(lambda: bool(rom.sent))
+            offer = json.loads(rom.sent[0])
+            assert offer["media_profile"] == 1 and set(CAPABILITIES) <= set(offer["capabilities"])
+            hello = ({"media_profile": offer["media_profile"], "boot_id": 1234} if mode == "profile" else
+                     {"capabilities": ["pb_stream_v1", "pb_playback_progress_v1", *(CAPABILITIES if binary else [])]})
+            rom.put({"type": "device_hello", **hello, "anim_version": "test"})
             await until(lambda: hub._devices.get("robot") and hub._devices["robot"].conversation_session is not None)
             bridge = hub._devices["robot"].conversation_session
             assert bridge.provider == provider
+            assert hub._devices["robot"].boot_id == (1234 if mode == "profile" else None)
             if delayed_handshake:
                 for _ in range(120):
                     rom.put({"type": "audio", "codec": "s16le", "sr": 16000, "ch": 1}, b"\x00" * 640)
@@ -472,7 +476,7 @@ def test_moss_route_uses_packed_frames_without_local_pipeline(monkeypatch, delay
                 rom.put({"type": "audio", "codec": "s16le", "sr": 16000, "ch": 1}, b"\x00" * 640)
             await until(lambda: len(client.uploaded) == 120)
             assert not rom.closed and bridge.audio_queue.empty()
-            client.emit("audio", {"run_id": "r", "turn_id": "t", "chunk_id": 1}, pcm(240))
+            client.emit("audio", {"run_id": "r", "turn_id": "t", "chunk_id": 1}, pcm(720))
             client.emit("response.audio.done", {"run_id": "r", "turn_id": "t"})
             await until(lambda: any(x["action"] == "playback.completed" for x in client.sent))
             assert (rom.binary_downlinks > 0) == binary
@@ -487,7 +491,8 @@ def test_moss_route_uses_packed_frames_without_local_pipeline(monkeypatch, delay
     asyncio.run(run())
 
 
-def test_stop_progress_is_partial_current_chunk_not_response_total(monkeypatch):
+@pytest.mark.parametrize("progress_kind", ["pb_progress", "pb_credit"])
+def test_stop_progress_is_partial_current_chunk_not_response_total(monkeypatch, progress_kind):
     async def run():
         _, _, bridge, client, sent, worker = await setup(monkeypatch)
         ctx = {"run_id": "partial", "turn_id": "t"}
@@ -496,7 +501,7 @@ def test_stop_progress_is_partial_current_chunk_not_response_total(monkeypatch):
                 client.emit("audio", {**ctx, "chunk_id": str(i)}, pcm(100))
             await until(lambda: len(sent) >= 3)
             r = bridge.runs[("partial", "t")]
-            bridge.offer_ack({"req": r.req, "epoch": r.stream.seq.epoch, "ack_type": "pb_progress", "played_ms": 235})
+            bridge.offer_ack({"req": r.req, "epoch": r.stream.seq.epoch, "ack_type": progress_kind, "played_ms": 235})
             await until(lambda: len(client.sent) == 2)
             client.emit("response.audio.stop", ctx)
             await until(lambda: any(x["action"] == "playback.stopped" for x in client.sent))

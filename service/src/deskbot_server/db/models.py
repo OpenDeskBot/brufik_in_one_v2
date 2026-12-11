@@ -71,7 +71,6 @@ class Device(Base):
     live_mode: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
     conversation_provider: Mapped[str] = mapped_column(String(32), default="flecket", server_default="flecket", nullable=False)
     conversation_param: Mapped[str | None] = mapped_column(Text, nullable=True)
-    agent_roles: Mapped[str | None] = mapped_column(Text, nullable=True)
     # 设备级 ASR provider：funasr（默认）/ doubao；空/NULL 按 funasr 处理
     asr_provider: Mapped[str] = mapped_column(String(32), default="funasr", server_default="funasr", nullable=False)
     # 设备级 ASR 参数（JSON：{"funasr": {"url"}, "doubao": {"api_key", ...}}），NULL=未配置
@@ -91,8 +90,6 @@ class Device(Base):
     decision_llm_provider: Mapped[str] = mapped_column(
         String(64), default="unee", server_default="unee", nullable=False
     )
-    # 设备绑定的剧情剧本名（对应 data/quest/{quest_id}.json）；空/NULL=未绑定
-    quest_id: Mapped[str | None] = mapped_column(String(64), nullable=True)
     claimed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     last_seen_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
@@ -122,6 +119,7 @@ class ScheduledTask(Base):
     next_run_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), nullable=False, index=True)
     session_id: Mapped[str | None] = mapped_column(String(36), nullable=True, index=True)
     status: Mapped[str] = mapped_column(String(16), nullable=False, default="active", index=True)
+    last_outcome: Mapped[str | None] = mapped_column(String(16), nullable=True)
     result_summary: Mapped[str | None] = mapped_column(Text, nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
     executed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
@@ -204,30 +202,3 @@ class DeviceSessionMessage(Base):
     role: Mapped[str] = mapped_column(String(16), nullable=False)
     content: Mapped[str] = mapped_column(Text, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
-
-
-class QuestInstance(Base):
-    """剧本任务实例：每设备每任务的运行状态与结果。
-
-    定义（type/prompt/next_task_ids 等）存于剧本 JSON 文件，
-    本表只存运行态：状态机 not_started → running → completed（仅一次性任务到终态；
-    日常/长期任务一旦 running 即永续，完成记录落在 per-user 文件）。
-    """
-
-    __tablename__ = "quest_instance"
-    __table_args__ = (
-        UniqueConstraint("device_id", "playbook", "task_id", name="uq_quest_instance_dev_play_task"),
-    )
-
-    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_new_id)
-    device_id: Mapped[str] = mapped_column(
-        String(128), ForeignKey("devices.device_id", onupdate="CASCADE", ondelete="RESTRICT"), nullable=False, index=True
-    )
-    playbook: Mapped[str] = mapped_column(String(64), nullable=False, default="default")
-    task_id: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
-    status: Mapped[str] = mapped_column(String(16), nullable=False, default="not_started", index=True)
-    started_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    finished_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-    result: Mapped[str | None] = mapped_column(Text, nullable=True)  # 完成原因（一次性任务 complete 时写入）
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow)

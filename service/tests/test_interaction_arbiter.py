@@ -81,10 +81,10 @@ def test_scheduled_event_waits_for_proactive_audio_already_started():
         proactive_started = asyncio.Event()
 
         async def _proactive() -> None:
-            lease = await arbiter.acquire("dev1", kind=InteractionKind.QUEST, request_id="quest")
+            lease = await arbiter.acquire("dev1", kind=InteractionKind.SOCIAL, request_id="social")
             assert lease is not None
             try:
-                arbiter.mark_current_speaking("dev1", request_id="quest")
+                arbiter.mark_current_speaking("dev1", request_id="social")
                 proactive_started.set()
                 await release_proactive.wait()
             finally:

@@ -87,7 +87,6 @@ def test_both_face_and_voice_users_injected_with_files(env, monkeypatch):
     sp = _build()
     assert "小红 的资料" in sp and "小明 的资料" in sp  # 两人档案块
     assert "小红 今日已完成记录" in sp
-    assert "剧情日常任务" in sp  # 新标签说明剧情日常任务也会记入同一文件
     assert "今日暂无主动互动记录" not in sp  # 两人今日都有记录
     assert "我叫小明，今年10岁，喜欢乐高" in sp
     assert "我问了小红中午吃了什么" in sp
@@ -176,8 +175,6 @@ def test_build_no_legacy_text_tools_ad(env):
     assert '{"tool":"register_face"' not in sp
     assert "register_face:" not in sp
     assert '{"tool":"memory_add"' not in sp
-    # 剧情工具文本契约段不再注入（native schema 已含契约）
-    assert "update_task_result：" not in sp
 
 
 def test_build_no_tools_mention_when_names_empty(env):

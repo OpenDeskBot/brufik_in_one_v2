@@ -18,6 +18,7 @@ def test_production_manager_excludes_voice_models(tmp_path):
     manager = ExternalServiceManager(EXTERNALS_DIR, tmp_path, allowed_names=PERCEPTION_SERVICES)
     manager.discover()
     assert set(manager.names()) == PERCEPTION_SERVICES
+    assert all(service.auto_start for service in manager.status_all())
     for name in ("funasr", "llm-realtime", "moss-tts-nano"):
         with pytest.raises(ServiceError):
             asyncio.run(manager.start(name))
@@ -67,6 +68,25 @@ def test_stale_pid_never_terminates_an_unverified_process(tmp_path, monkeypatch)
     manager._reap_orphan(handle)
     kill.assert_not_called()
     assert not path.exists()
+
+
+@pytest.mark.parametrize("ppid,script,own_log,expected", [
+    (1, "server.py", True, 123),
+    (42, "server.py", True, 0),
+    (1, "other.py", True, 0),
+    (1, "server.py", False, 0),
+])
+def test_mac_orphan_requires_parent_command_and_service_files(tmp_path, monkeypatch, ppid, script, own_log, expected):
+    from deskbot_server.service.external.manager import EXTERNALS_DIR, SERVICE_ROOT
+
+    manager = ExternalServiceManager(EXTERNALS_DIR, tmp_path, allowed_names=PERCEPTION_SERVICES)
+    manager.discover()
+    handle = manager._handles["wespeaker-resnet34"]
+    cwd = handle.manifest.resolve_workdir(SERVICE_ROOT)
+    log = handle.log_path(tmp_path) if own_log else tmp_path / "other.log"
+    replies = iter(["123", f"{ppid} /framework/Python .venv/bin/python {script} --host 127.0.0.1 --port 9104", f"n{cwd}\nn{log}"])
+    monkeypatch.setattr("subprocess.run", lambda *a, **kw: SimpleNamespace(stdout=next(replies)))
+    assert manager._mac_orphan_listener(handle) == expected
 
 
 def test_voiceprint_segments_are_bounded_and_ignore_playback(monkeypatch):

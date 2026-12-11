@@ -1,6 +1,15 @@
 {% extends "base_2c.html" %}
 {% block page_title %}提醒 · 小歪{% endblock %}
-{% block extra_head %}<script src="{{ url_for('static', filename='vendor/vue.global.prod.min.js') }}"></script>{% endblock %}
+{% block extra_head %}<script src="{{ url_for('static', filename='vendor/vue.global.prod.min.js') }}"></script>
+<style>
+.reminder-scroll{overflow-x:auto;border:var(--bw) solid var(--line);border-radius:var(--r);background:var(--panel)}
+.reminder-table{min-width:620px}
+.reminder-table code{white-space:pre;font-family:var(--mono)}
+.reminder-table small{display:block;color:var(--dim);margin-top:4px}
+.reminder-table .reminder-content{min-width:9em;overflow-wrap:anywhere;white-space:pre-wrap}
+.reminder-table .reminder-state{min-width:7em;overflow-wrap:anywhere}
+</style>
+{% endblock %}
 {% block content %}
 <div id="remindersApp">
   <div class="pagehd"><div><h1>提醒</h1><p v-if="total">共 [[ total ]] 条 · 北京时间</p></div></div>
@@ -8,18 +17,29 @@
   <p v-else-if="loading" role="status">正在读取提醒…</p>
   <button v-else-if="loadError" class="btn" @click="load(page)">重试加载</button>
   <p v-else-if="!total">还没有提醒。试着对小歪说“十分钟后提醒我起来活动”。</p>
-  <div class="tl" v-for="t in tasks" :key="t.id">
-    <div class="bar" :class="{off:!t.enabled || t.status==='completed' || t.status==='failed'}"></div>
-    <div class="body"><b>[[ t.description || '提醒' ]]</b>
-      <small>[[ stateLabel(t) ]] · [[ scheduleLabel(t) ]]</small>
-      <small v-if="t.enabled && t.status==='active'">下次提醒　[[ t.next_run_at ]]</small>
-      <details v-if="t.task_kind==='recurring' && scheduleLabel(t)==='周期提醒'" class="console-details">
-        <summary>查看重复规则</summary><code>[[ t.cron_expr || t.cron ]]</code>
-      </details>
-      <small v-if="t.executed_at && (t.status==='completed' || t.status==='failed')">执行时间　[[ t.executed_at ]]</small>
-      <small v-if="t.status==='failed' && t.result_summary">[[ t.result_summary ]]</small>
-      <button :disabled="loading || !!busyAction" class="btn ghost" @click="del(t)">删除</button>
-    </div>
+  <div v-if="tasks.length" class="reminder-scroll">
+    <table class="devtable reminder-table" aria-label="提醒列表">
+      <thead><tr>
+        <th scope="col">类型</th><th scope="col">Cron 表达式</th><th scope="col">提醒内容</th>
+        <th scope="col">是否启用</th><th scope="col">执行状态</th><th scope="col">操作</th>
+      </tr></thead>
+      <tbody><tr v-for="t in tasks" :key="t.id">
+        <td>[[ t.task_kind==='once' ? '一次性提醒' : '周期性提醒' ]]</td>
+        <td><code>[[ t.cron_expr || t.cron ]]</code>
+          <small v-if="t.task_kind==='once'">计划时间　[[ t.next_run_at ]]</small>
+          <small v-else-if="t.enabled">下次提醒　[[ t.next_run_at ]]</small>
+        </td>
+        <td class="reminder-content">[[ t.description ]]</td>
+        <td>[[ t.enabled ? '已启用' : '未启用' ]]</td>
+        <td class="reminder-state">
+          <strong>[[ stateLabel(t) ]]</strong>
+          <small v-if="t.task_kind==='recurring' && t.last_outcome">最近结果　[[ outcomeLabel(t.last_outcome) ]]</small>
+          <small v-if="t.executed_at && t.last_outcome!=='expired'">执行时间　[[ t.executed_at ]]</small>
+          <small v-if="t.result_summary">[[ t.result_summary ]]</small>
+        </td>
+        <td><button :disabled="loading || !!busyAction" class="btn ghost" @click="del(t)">删除</button></td>
+      </tr></tbody>
+    </table>
   </div>
   <nav class="btngroup" aria-label="提醒分页" v-if="pages>1">
     <button class="btn ghost" :disabled="page<=1 || loading || !!busyAction" @click="load(page-1)">上一页</button>
@@ -35,16 +55,16 @@ Vue.createApp({
   delimiters:['[[',']]'],
   data(){return {tasks:[], page:1, pages:1, total:0, noDevice:!{{ nav_current_device_id|tojson }}, msg:''};},
   methods:{
-    stateLabel(t){
-      if(t.status==='active') return t.enabled ? '待执行' : '已暂停';
-      return {running:'执行中',completed:'已完成',failed:'失败'}[t.status] || '状态未知';
+    outcomeLabel(status){
+      return {completed:'已完成', expired:'已失效', failed:'失败'}[status] || '状态未知';
     },
-    scheduleLabel(t){
-      if(t.task_kind==='once') return '一次性提醒';
-      const cron = (t.cron_expr || t.cron || '').trim();
-      const daily = /^(\d{1,2}) (\d{1,2}) \* \* \*$/.exec(cron);
-      if(daily) return '每天 '+daily[2].padStart(2,'0')+':'+daily[1].padStart(2,'0');
-      return '周期提醒';
+    stateLabel(t){
+      if(t.status==='active'){
+        if(!t.enabled) return '已暂停';
+        if(t.last_outcome==='failed' && t.executed_at >= t.next_run_at) return '等待重试';
+        return '待执行';
+      }
+      return t.status==='running' ? '执行中' : this.outcomeLabel(t.status);
     },
     async load(page=this.page){
       if(this.noDevice) return;

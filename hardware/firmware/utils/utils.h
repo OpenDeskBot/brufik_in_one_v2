@@ -27,7 +27,7 @@ struct PackedFrame {
  * 解析打包 BIN 为 PackedFrame。
  * 成功填充 out 并返回 true；失败返回 false（不依赖 out 内容）。
  */
-bool parse_packed_frame(uint8_t* data, size_t length, PackedFrame& out);
+bool parse_packed_frame(const uint8_t* data, size_t length, PackedFrame& out);
 
 /**
  * 分配并组装打包帧：``u32be(json_len) + json_utf8 + optional_bin``。

@@ -28,9 +28,8 @@ void rom_tools_report(const char* id,bool ok,const char* status,const char* erro
   for(auto& item:s_cache) if(strcmp(item.id,id)==0){strlcpy(item.json,json,sizeof(item.json));item.pending=false;break;}
   portEXIT_CRITICAL(&s_cache_lock);ws_transport_enqueue_state(json);
 }
-bool rom_tools_handle_frame(uint8_t* data,size_t length) {
-  PackedFrame frame;
-  if(!parse_packed_frame(data,length,frame) || strcmp(frame.doc["type"]|"","rom_command")!=0) return false;
+bool rom_tools_handle_frame(const PackedFrame& frame, const uint8_t* data, size_t length) {
+  if (strcmp(frame.doc["type"] | "", "rom_command") != 0) return false;
   const char* id=frame.doc["id"]|"";if(strlen(id)!=32) return true;
   for(size_t i=0;i<32;++i) if(!isxdigit((unsigned char)id[i])) return true;
   const uint32_t hash=fingerprint(data,length);

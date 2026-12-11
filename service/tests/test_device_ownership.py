@@ -9,7 +9,7 @@ from sqlalchemy.exc import IntegrityError
 from deskbot_server.dao import device_mapper
 from deskbot_server.db.device_ownership import DEVICE_DATA_TABLES, migrate_device_ownership
 from deskbot_server.db.engine import init_engine, reset_engine
-from deskbot_server.db.models import Base, Device, QuestInstance, ScheduledTask, User
+from deskbot_server.db.models import Base, Device, ScheduledTask, User
 from deskbot_server.service import face_profile_service as face
 from deskbot_server.service import memory_service as memory
 from deskbot_server.service import scheduled_task_service as reminder
@@ -31,8 +31,6 @@ def _seed(device_id):
     session = sessions.create_session(device_id)
     sessions.append_turn(device_id, session["session_id"], "你好", "你好呀")
     task = reminder.create_scheduled_task(device_id, "喝水", delay_minutes=10, session_id=session["session_id"])
-    with init_engine().begin() as conn:
-        conn.execute(QuestInstance.__table__.insert().values(device_id=device_id, playbook="demo", task_id="t1"))
     ddir = safe_device_data_dir(device_id)
     ddir.mkdir(parents=True, exist_ok=True)
     (ddir / "user_info_小明.txt").write_text("设备认识的小明", encoding="utf-8")
@@ -114,7 +112,6 @@ def test_database_rejects_unregistered_device(table):
         "device_profile_voice": dict(name="小明", descriptor="[]"),
         "device_session": dict(title="对话"),
         "scheduled_tasks": dict(description="提醒", next_run_at=reminder.cst_now()),
-        "quest_instance": dict(playbook="demo", task_id="t1"),
     }[table]
     for device_id in ("", "missing"):
         with pytest.raises(IntegrityError), init_engine().begin() as conn:

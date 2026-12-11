@@ -13,7 +13,7 @@
   避免引擎故障或未配置期间机器人对画面外的真实说话人「变哑」。
 
 本门控只挂在语音轮（``device_ws_service._run_asr_turn``）；主动问答
-（quest/social/scheduled）与 Web 文本轮不经此路径、不受影响。
+（social/scheduled）与 Web 文本轮不经此路径、不受影响。
 """
 
 from __future__ import annotations

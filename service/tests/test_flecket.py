@@ -93,7 +93,7 @@ def test_handshake_audio_format_and_upload(monkeypatch, endpoint):
         assert settings["audio"]["output"]["format"]["rate"] == 48000
         assert settings["audio"]["output"].get("voice") == ("Ting+ting" if endpoint == FLECKET_URL else None)
         assert settings["audio"]["input"]["turn_detection"]["interrupt_response"] is True
-        assert "instructions" not in settings and "tools" not in settings
+        assert settings["instructions"].startswith("当前时间：") and "tools" not in settings
         await value.send_audio(b"\x01\x00" * 320)
         assert base64.b64decode(ws.sent[-1]["audio"]) == b"\x01\x00" * 320
         assert ws.sent[-1]["type"] == "input_audio_buffer.append"

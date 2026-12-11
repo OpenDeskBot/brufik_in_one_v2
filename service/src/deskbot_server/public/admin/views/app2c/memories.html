@@ -11,8 +11,8 @@
 .mem-index small{display:block;color:var(--dim);font-family:var(--mono);margin-top:3px}
 .mem-document{min-width:0;padding:16px;max-height:65vh;overflow:auto}
 .mem-document h2{font-size:17px;margin:0 0 14px}
-.mem-document pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:0;font:13px/1.7 var(--mono)}
-@media(max-width:600px){.mem-reader{grid-template-columns:minmax(100px,34%) minmax(0,1fr)}.mem-index,.mem-document{padding:8px}}
+.mem-document li{margin:10px 0;overflow-wrap:anywhere}.mem-document details{margin:6px 0}.mem-document small{color:var(--dim)}.mem-document button,.mem-document select{margin:3px}.mem-document blockquote{white-space:pre-wrap}.mem-document pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:0;font:13px/1.7 var(--mono)}
+.mem-back{display:none}@media(max-width:600px){.mem-reader{display:block}.mem-reader.selected nav,.mem-reader:not(.selected) article{display:none}.mem-back{display:block}.mem-index,.mem-document{padding:8px}}
 </style>
 {% endblock %}
 {% block content %}
@@ -25,17 +25,56 @@
   <p v-else-if="indexBusy" role="status">正在读取列表…</p>
   <p v-else-if="indexError" role="alert">[[ indexError ]] <button class="btn" @click="openTab(tab)">重试</button></p>
   <p v-else-if="!items.length">[[ tab==='people' ? '暂无人物记忆。' : '暂无每日记录。' ]]</p>
-  <div v-else class="mem-reader">
+  <div v-else class="mem-reader" :class="{selected:current}">
     <nav class="mem-index" :aria-label="tabs[tab]">
       <button v-for="item in items" :key="item.id" :aria-current="item.id===current?.id" @click="openDocument(item)">
         [[ item.label ]]<small v-if="tab==='people'">[[ item.id ]]</small>
       </button>
     </nav>
-    <article class="mem-document" aria-label="记忆原文" aria-live="polite">
+    <article class="mem-document" aria-label="记忆详情" aria-live="polite">
+      <button class="btn ghost mem-back" @click="openTab(tab)">返回列表</button>
       <h2>[[ current?.label ]]</h2>
-      <p v-if="reading">正在读取原文…</p>
-      <p v-else-if="detailError" role="alert">[[ detailError ]] <button v-if="current" class="btn" @click="openDocument(current)">重试</button></p>
-      <pre v-else v-text="content"></pre>
+      <p v-if="reading">正在读取…</p>
+      <p v-if="detailError" role="alert">[[ detailError ]] <button @click="openDocument(current)">刷新</button></p>
+      <template v-if="profile && !reading">
+        <p>[[ profile.modalities.map(m=>m==='voice'?'已关联声纹':'已关联人脸').join(' · ') || '尚未关联识别档案' ]]</p>
+        <section v-for="group in groups" :key="group.label">
+          <h3>[[ group.label ]]</h3><p v-if="!group.entries.length">暂无记录</p>
+          <ul><li v-for="entry in group.entries" :key="entry.id">
+            [[ entry.text ]] <small>[[ entry.observed_at?.slice(0,10) ]] · [[ entry.section ]]</small>
+            <details @toggle="loadSources($event,entry)">
+              <summary>查看原话</summary>
+              <blockquote v-for="sid in entry.source_ids" :key="sid">
+                [[ sourceText[sid] || '读取中…' ]]
+              </blockquote>
+            </details>
+            <template v-if="entry.status==='active'">
+              <button :disabled="saving" @click="edit(entry)">纠正</button>
+              <button :disabled="saving" @click="manage(entry,'wrong_person')">归错人了</button>
+              <button :disabled="saving" @click="manage(entry,'retire')">移除</button>
+              <form v-if="editing===entry.id" @submit.prevent="manage(entry,'correct')">
+                <textarea v-model.trim="draft" aria-label="纠正后的资料" maxlength="2000" required></textarea>
+                <button :disabled="saving || !draft">保存</button><button type="button" @click="editing=null">取消</button>
+              </form>
+            </template>
+            <small v-else>[[ entry.status==='superseded'?'已纠正':entry.status==='misattributed'?'已标记归错人':'已移除' ]]</small>
+          </li></ul>
+        </section>
+      </template>
+      <template v-if="tab==='daily' && current && !reading">
+        <ol><li v-for="event in events" :key="event.id">
+          <small>[[ event.occurred_at.slice(11,19) ]]</small> <strong>[[ event.actor ]]</strong>　[[ event.text ]]
+          <button v-if="event.truncated" @click="expand(event)">全文</button>
+          <details><summary>详情</summary>[[ basis[event.identity_basis] || '未确认身份' ]] · [[ statuses[event.status] || event.status ]]
+            <button :disabled="saving" @click="erase(event)">删除原话及关联记录</button></details>
+          <label v-if="event.kind==='user' && !event.person_id && people.length">确认说话人
+            <select aria-label="选择说话人" v-model="selected[event.id]"><option disabled value="">选择人物</option>
+              <option v-for="p in people" :value="p.id" :key="p.id">[[ p.label ]] · [[ p.id.slice(-6) ]]</option></select>
+            <button :disabled="saving || !selected[event.id]" @click="assign(event)">确认</button>
+          </label>
+        </li></ol>
+        <button v-if="hasMore" class="btn ghost" :disabled="loadingMore" @click="more()">更早记录</button>
+      </template>
     </article>
   </div>
 </div>
@@ -44,34 +83,112 @@
 <script>
 Vue.createApp({
   delimiters:['[[',']]'],
-  data(){return {device:{{ nav_current_device_id|tojson }}, tabs:{people:'人物',daily:'每日记录'},tab:'people',
-    items:[],current:null,content:'',indexBusy:false,reading:false,indexError:'',detailError:'',generation:0};},
+  data(){return {device:{{ nav_current_device_id|tojson }},tabs:{people:'人物',daily:'每日记录'},tab:'people',
+    items:[],people:[],current:null,profile:null,events:[],sourceText:{},selected:{},draft:'',editing:null,
+    indexBusy:false,indexError:'',reading:false,detailError:'',generation:0,saving:false,hasMore:false,loadingMore:false,
+    basis:{voice:'本轮声纹识别',manual:'人工修订',owner_confirmed:'设备主人确认',self_declared:'本人自述',unknown:'身份未知'},
+    statuses:{observed:'已记录',generated_playback_unconfirmed:'已生成，播放待确认',generated_text_only:'文字回复',completed:'播放完成'}}},
+  computed:{
+    groups(){
+      const groups=['当前资料','近期动态','聊过的事','历史资料'].map(label=>({label,entries:[]}));
+      for(const e of [...(this.profile?.entries || [])].sort((a,b)=>b.updated_at.localeCompare(a.updated_at))){
+        const index=e.status!=='active'||e.expired?3:e.section==='经历'?2:e.expires_at?1:0;
+        groups[index].entries.push(e);
+      }
+      return groups.filter((g,i)=>i!==3 || g.entries.length);
+    }
+  },
   methods:{
-    async openTab(kind, person=null){
-      const generation=++this.generation;
-      this.tab=kind; this.items=[]; this.current=null; this.content=''; this.indexError='';
-      if(!this.device)return;
-      this.indexBusy=true;
+    async request(path,params={},body=null){
+      const query=new URLSearchParams({...params,device_id:this.device});
+      const res=await fetch('/app/api/memory/'+path+'?'+query,body?
+        {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{cache:'no-store'});
+      const data=await res.json();
+      if(!res.ok || !data.ok)throw new Error(data.error || '读取失败');
+      return data;
+    },
+    async openTab(kind,person=null){
+      const gen=++this.generation;
+      this.tab=kind;this.items=[];this.current=null;this.profile=null;this.indexError='';this.detailError='';this.indexBusy=true;
+      if(!this.device){this.indexBusy=false;return;}
       try{
-        const data=await (await fetch('/app/api/memory/documents/'+kind,{cache:'no-store'})).json();
-        if(generation!==this.generation)return;
-        this.items=data.items; this.indexBusy=false;
-        if(person){
-          const match=this.items.find(item=>item.id===person);
-          if(match) await this.openDocument(match);
-          else this.detailError='当前设备下找不到这份人物记忆。';
-        }else if(this.items.length) await this.openDocument(this.items[0]);
-      }catch(error){if(generation===this.generation){this.indexBusy=false;this.indexError=error.message;}}
+        const data=await this.request('documents/'+kind);
+        if(gen!==this.generation)return;
+        this.items=data.items;
+        this.people=kind==='people'?data.items:(await this.request('documents/people')).items;
+        if(gen!==this.generation)return;
+        this.indexBusy=false;
+        const item=person?this.items.find(p=>p.id===person):this.items[0];
+        if(person && !item)throw new Error('找不到该人物');
+        if(item && (person || !matchMedia('(max-width:600px)').matches))await this.openDocument(item);
+      }catch(e){if(gen===this.generation){this.indexBusy=false;this.indexError=e.message;}}
     },
     async openDocument(item){
-      const generation=++this.generation;
-      this.current=item; this.content=''; this.reading=true; this.detailError='';
+      if(!item)return;
+      const gen=++this.generation;
+      this.current=item;this.profile=null;this.events=[];this.selected={};this.editing=null;this.sourceText={};
+      this.reading=true;this.loadingMore=false;this.detailError='';this.hasMore=false;
       try{
-        const url='/app/api/memory/documents/'+this.tab+'?'+new URLSearchParams({key:item.id});
-        const data=await (await fetch(url,{cache:'no-store'})).json();
-        if(generation===this.generation)this.content=data.text;
-      }catch(error){if(generation===this.generation)this.detailError=error.message;}
-      finally{if(generation===this.generation)this.reading=false;}
+        if(this.tab==='people'){
+          const data=await this.request('people/'+item.id);
+          if(gen===this.generation)this.profile=data.person;
+        }else await this.more();
+      }catch(e){if(gen===this.generation)this.detailError=e.message;}
+      finally{if(gen===this.generation)this.reading=false;}
+    },
+    async more(){
+      const gen=this.generation,day=this.current.id;this.loadingMore=true;
+      try{
+        const data=await this.request('chat',{date_from:day,date_to:day,offset:this.events.length,limit:50});
+        if(gen===this.generation){this.events.push(...data.events);this.hasMore=data.has_more;}
+      }catch(e){if(gen===this.generation)this.detailError=e.message;}
+      finally{if(gen===this.generation)this.loadingMore=false;}
+    },
+    async expand(event){
+      try{const full=await this.request('chat/'+event.id);Object.assign(event,full.event,{truncated:false});}
+      catch(e){this.detailError=e.message;}
+    },
+    async loadSources(toggle,entry){
+      if(!toggle.target.open)return;
+      const gen=this.generation;
+      for(const id of entry.source_ids){
+        if(gen!==this.generation)return;
+        if(this.sourceText[id])continue;
+        try{
+          const {event}=await this.request('chat/'+id);
+          if(gen===this.generation)this.sourceText[id]=event.actor+' · '+(this.basis[event.identity_basis] || '身份未知')+'　'+event.text;
+        }catch(e){if(gen===this.generation)this.sourceText[id]=e.message;}
+      }
+    },
+    edit(entry){this.editing=entry.id;this.draft=entry.text;},
+    async manage(entry,action){
+      if(action!=='correct' && !confirm('将这条资料移出当前档案？每日原话及同句其他资料会保留。'))return;
+      const item=this.current,gen=this.generation;this.saving=true;
+      try{
+        await this.request('people/'+item.id+'/entries/'+entry.id,{},{
+          action,version:this.profile.version,section:entry.section,text:this.draft});
+        if(gen===this.generation)await this.openDocument(item);
+      }catch(e){if(gen===this.generation)this.detailError=e.message;}
+      finally{this.saving=false;}
+    },
+    async erase(event){
+      const gen=this.generation, path='chat/'+event.id+'/erase';
+      this.saving=true;
+      try{
+        const impact=await this.request(path,{},{});
+        if(gen!==this.generation || !confirm('将删除 '+impact.events+' 条记录及 '+impact.entries+' 条关联资料，确定删除？'))return;
+        await this.request(path,{},{confirmation:impact.confirmation});
+        if(gen===this.generation)await this.openDocument(this.current);
+      }catch(e){if(gen===this.generation)this.detailError=e.message;}
+      finally{this.saving=false;}
+    },
+    async assign(event){
+      const gen=this.generation;this.saving=true;
+      try{
+        await this.request('chat/'+event.id+'/speaker',{},{person_id:this.selected[event.id]});
+        if(gen===this.generation)await this.openDocument(this.current);
+      }catch(e){if(gen===this.generation)this.detailError=e.message;}
+      finally{this.saving=false;}
     }
   },
   mounted(){this.openTab(this.tab, {{ memory_person|tojson }});}

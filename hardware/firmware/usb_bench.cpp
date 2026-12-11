@@ -54,11 +54,7 @@ static void process_binary() {
     usb_bench_emit("{\"usb\":\"error\",\"reason\":\"invalid_packet\"}"); return;
   }
   const int idx=header["idx"]|0;
-  auto* owned=static_cast<uint8_t*>(heap_caps_malloc(s_binary_length,MALLOC_CAP_SPIRAM|MALLOC_CAP_8BIT));
-  if (!owned) { usb_bench_emit("{\"usb\":\"error\",\"reason\":\"no_memory\"}"); return; }
-  memcpy(owned,s_binary,s_binary_length);
-  const bool accepted=pb_runtime_enqueue_frame(owned,s_binary_length);
-  if (!accepted) free(owned);
+  const bool accepted = pb_runtime_enqueue_frame(s_binary, s_binary_length);
   char result[128];
   snprintf(result,sizeof(result),"{\"usb\":\"queued\",\"idx\":%d,\"accepted\":%s}",idx,accepted?"true":"false");
   usb_bench_emit(result);
@@ -89,7 +85,7 @@ static void process_line() {
   auto* packed = new_packed_bin(json.c_str(), pcm, actual, &length);
   heap_caps_free(pcm);
   const bool accepted = packed && pb_runtime_enqueue_frame(packed,length);
-  if (packed && !accepted) free(packed);
+  free(packed);
   char result[192];
   snprintf(result,sizeof(result),"{\"usb\":\"queued\",\"idx\":%d,\"accepted\":%s}",
       doc["pb"]["idx"]|0, accepted?"true":"false");

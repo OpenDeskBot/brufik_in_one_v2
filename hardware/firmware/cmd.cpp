@@ -156,8 +156,9 @@ void executeFactoryCommand(String cmd) {
     size_t packed_len = 0;
     uint8_t* packed = new_packed_bin(json.c_str(), nullptr, 0, &packed_len);
     if (!packed) { log_warn("[FACE] command allocation failed"); return; }
-    if (!pb_runtime_enqueue_frame(packed, packed_len)) {
-      free(packed);
+    const bool accepted = pb_runtime_enqueue_frame(packed, packed_len);
+    free(packed);
+    if (!accepted) {
       log_warn("[FACE] rejected id=%s", id.c_str());
       return;
     }

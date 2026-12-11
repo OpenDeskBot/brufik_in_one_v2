@@ -44,7 +44,8 @@ fi
 # 版本规格一律加引号：裸写 insightface>=0.7.3 会被 bash 把 > 解析成重定向（生成垃圾文件）
 .venv/bin/pip install \
   numpy==1.26.4 \
-  mediapipe==0.10.33 \
+  "mediapipe==1.3.0; sys_platform == 'darwin'" \
+  "mediapipe==0.10.33; sys_platform != 'darwin'" \
   "insightface>=0.7.3" \
   "onnxruntime>=1.17.0" \
   fastapi==0.139.2 \

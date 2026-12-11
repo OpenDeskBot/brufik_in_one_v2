@@ -35,12 +35,11 @@ def temp_db(monkeypatch):
 def data_root(tmp_path, monkeypatch):
     """隔离的 ``data/`` 根：含共享目录、种子模板与另一台设备的目录。"""
     root = tmp_path / "data"
-    for name in ("global", "quest", "services", "device"):
+    for name in ("global", "services", "device"):
         (root / name).mkdir(parents=True)
     for name in ("servo.json", "device_volume.json", "doubao_tts_speakers.json"):
         (root / name).write_text('{"seed": true}', encoding="utf-8")
     (root / "global" / "llm_system.txt").write_text("共享 prompt\n", encoding="utf-8")
-    (root / "quest" / "xiaoy.json").write_text('{"playbook": true}', encoding="utf-8")
     (root / OTHER).mkdir()
     (root / OTHER / "user_info_小明.txt").write_text("别人的数据", encoding="utf-8")
     monkeypatch.setattr("deskbot_server.service.device_data_paths.DATA_DIR", root)
@@ -92,7 +91,6 @@ def _seed_all_tables(device_id: str = DID) -> dict[str, int]:
         device_memory_mapper,
         device_profile_face_mapper,
         device_profile_voice_mapper,
-        quest_mapper,
     )
     from deskbot_server.dao import device_session_mapper as session_mapper
     from deskbot_server.db.models import _new_id
@@ -110,11 +108,6 @@ def _seed_all_tables(device_id: str = DID) -> dict[str, int]:
     session_mapper.insert_message(sid, "user", "你好")
     session_mapper.insert_message(sid, "assistant", "你好呀")
 
-    now_iso = "2026-09-10T00:00:00+00:00"
-    quest_mapper.insert_instance(
-        _new_id(), device_id, "xiaoy", "t1", "active", None, None, None, now_iso, now_iso
-    )
-
     create_scheduled_task(device_id, "喝水提醒", delay_minutes=10)
 
     return {
@@ -123,7 +116,6 @@ def _seed_all_tables(device_id: str = DID) -> dict[str, int]:
         "voice_profiles": 1,
         "session_messages": 2,
         "sessions": 1,
-        "quest_instances": 1,
         "scheduled_tasks": 1,
     }
 
@@ -145,7 +137,6 @@ def _count(device_id: str) -> dict[str, int]:
             "SELECT COUNT(*) FROM device_session_message WHERE session_id IN "
             "(SELECT id FROM device_session WHERE device_id = :d)",
         ),
-        ("quest_instances", "SELECT COUNT(*) FROM quest_instance WHERE device_id = :d"),
         ("scheduled_tasks", "SELECT COUNT(*) FROM scheduled_tasks WHERE device_id = :d"),
     ):
         out[label] = int(session.execute(text(sql), {"d": device_id}).scalar() or 0)
@@ -229,7 +220,6 @@ def test_clear_device_data_preserves_shared_and_other_devices(temp_db, data_root
     clear_device_data(DID)
 
     assert (data_root / "global" / "llm_system.txt").read_text(encoding="utf-8") == "共享 prompt\n"
-    assert (data_root / "quest" / "xiaoy.json").is_file()
     assert (data_root / "services").is_dir()
     assert (data_root / OTHER / "user_info_小明.txt").read_text(encoding="utf-8") == f"user_info:{OTHER}"
     assert (data_root / "device" / OTHER / "audio" / "req_bot.wav").is_file()
@@ -262,7 +252,6 @@ def test_clear_device_data_keeps_binding_and_settings(temp_db, data_root):
     device_mapper.update_volume(DID, 90)
     device_mapper.update_llm_provider(DID, "qwen")
     device_mapper.update_llm_param(DID, json.dumps({"context_window": 8192}))
-    device_mapper.update_quest_id(DID, "xiaoy")
     before = device_mapper.get_by_device_id(DID)
 
     clear_device_data(DID)
@@ -273,7 +262,6 @@ def test_clear_device_data_keeps_binding_and_settings(temp_db, data_root):
     assert after.volume == 90
     assert after.llm_provider == "qwen"
     assert after.llm_param == before.llm_param
-    assert after.quest_id == "xiaoy"
     assert after.display_name == before.display_name
 
 

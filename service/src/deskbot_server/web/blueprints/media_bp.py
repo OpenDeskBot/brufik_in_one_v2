@@ -45,7 +45,7 @@ async def media_list(request: Request, user: RequireUser):
     media = getattr(session, "media", None)
     return jsonify({"ok": True, "device_id": did, "assets": await asyncio.to_thread(store.list_assets, did),
                     "capabilities": sorted(entry.capabilities) if entry else [], "online": bool(entry and entry.ws),
-                    "playback": media.status if media else {"state": "idle"}})
+                    "can_stop": bool(media and media.can_stop), "playback": media.status if media else {"state": "idle"}})
 
 
 @router.post("/api/device-media")

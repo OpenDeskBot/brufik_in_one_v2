@@ -26,9 +26,7 @@ cp .env.example .env   # 配置 FLECKET_API_KEY 或 MOSS_API_KEY
 
 | 路径 | 说明 |
 |------|------|
-| `/robot-settings` | 机器人配置：模型选择后展开模型、音色、人设等使用设置；不显示服务地址和密钥 |
-| `/model-settings` | 开发者选项 → agent角色，管理当前设备的角色、system prompt 与外部模型 |
-| `/agent-roles/connections` | 开发者配置外部服务地址、密钥与默认会话参数 |
+| `/robot-settings` | 机器人配置：选择外部 Agent、设置密钥、音色和机器人行为 |
 | `/app` | 工作台 |
 | `/app/devices` | 我的设备：绑定、切换 `device_id` |
 | `/app/scheduled-tasks` | 定时任务：cron 任务列表（东八区），可删除 |
@@ -101,7 +99,7 @@ Flecket 保存的 Agent 管理基础人设、工具定义和音色。连接时�
 
 工具回传遵循 `function_call_output`。慢工具在独立任务中执行，不阻塞音频和打断接收；call_id 去重，重连或新输入阻止旧轮续写。所有工具可用 `speak=false` 安静执行。未知工具返回错误，不执行任意代码。ROM 工具只在设备声明对应能力时注册。
 
-不再注册 `get_current_time` 和旧 `memory` / `memory_add` / `memory_delete` / `memory_del`，也会移除上游保存的同名定义。北京时间、UTC 和星期在每轮用户回复、工具续答和提醒的 system instructions 中重新生成，避免长连接使用连接建立时的旧时间。
+不再注册 `get_current_time` 和旧 `memory` / `memory_add` / `memory_delete` / `memory_del`，也会移除上游保存的同名定义。所有设备的每轮回复、工具续答和提醒都会在系统提示词末尾追加当时的北京时间，如 `当前时间：2026-12-10T16:30:00+0800`。人设及记忆、米家、提醒、人脸、声纹、动作与表情、音量和媒体工具开关保存在设备的 `devices.conversation_param` JSON 的 `agent` 对象中。
 
 `speak` 默认 true；只有用户明确要求安静执行时才设 false，同批本项目工具统一保持安静。它只控制口播，不改变工具成功／失败结果。成功的只读查询可通过 `output_modalities=[text]` 继续必要工具步骤，并将安静标记传到后续动作；例如先安静查找歌曲，再安静播放，不能在查完列表时提前结束。终结动作完成后不再续答。自动识别始终复用原有感知服务：查询工具读取最新观察，最多等待 1.2 秒；人脸最多采用 3 秒内画面，声纹仅采用当前对话轮次。注册结果只返回姓名与档案 ID，不向模型返回特征向量或原始音视频。感知引擎未启用、样本不足和多张脸未选定都返回错误。
 
@@ -111,9 +109,9 @@ Flecket 保存的 Agent 管理基础人设、工具定义和音色。连接时�
 
 `robot_perform` 参数：`gesture`、`expression`（当前设备枚举，none 表示不使用）、`duration_ms`（200～3000）、`timing`（before_speech/with_speech/after_speech）、可选 `speak`。一轮最多一个表现计划；说话同时执行的轨迹和音频共用 PB/epoch，必要时补静音尾段维持设备时间轴，回传上游的已播放语音位置不包含补齐静音。纯动作等待 PB 完成回执；scheduled 只是已安排。
 
-新的外部提醒调度器默认每 5 秒轮询，由 `scheduler.external_poll_interval_sec` 调整（1～60）。只在一个实例启用，`DESKBOT_SCHEDULER_ENABLED=0` 可关闭。提醒通过连接中的 Flecket 发起新回复，真正播完才完成；用户交互、离线、打断时重试，默认超过 5 分钟未能播报的提醒按现有过期规则记为失败。重启会恢复未完成的 running 任务。不会调用旧 ChatService 或本地 TTS。剧情／社交主动对话仍停用。
+新的外部提醒调度器默认每 5 秒轮询，由 `scheduler.external_poll_interval_sec` 调整（1～60）。只在一个实例启用，`DESKBOT_SCHEDULER_ENABLED=0` 可关闭。提醒通过连接中的 Flecket 发起新回复，真正播完才完成；用户交互、离线、打断时重试，默认超过 5 分钟未能播报的提醒按现有过期规则记为失败。重启会恢复未完成的 running 任务。不会调用旧 ChatService 或本地 TTS。社交主动对话仍停用。
 
-媒体页面 `/my/media`，API：`GET/POST /api/device-media`、`GET /api/device-media/{id}/file`、`DELETE /api/device-media/{id}`、`POST /api/device-media/control`。均校验当前用户的设备归属。资源按设备隔离，Agent 使用 id 访问，不能传任意本地路径或下载 URL。上传上限 20 MB，音乐保留前 3 分钟，最多 100 个资源；ffmpeg 仅启用受限本地媒体格式。
+媒体页面 `/my/media`，API：`GET/POST /api/device-media`、`GET /api/device-media/{id}/file`、`DELETE /api/device-media/{id}`、`POST /api/device-media/control`。均校验当前用户的设备归属。资源按设备隔离，Agent 使用 id 访问，不能传任意本地路径或下载 URL。上传上限 5 MB，音乐保留前 3 分钟，最多 100 个资源；ffmpeg 仅启用受限本地媒体格式。
 
 MOSS Live 继续提供直接语音桥接，以上 Agent 工具和主动提醒目前接在 Flecket。旧本地 TTS、场景口播入口 `/api/device_tts`、`/api/scene_playbook/run` 返回 410；直接舵机、表情、PB 播放接口继续可用。
 

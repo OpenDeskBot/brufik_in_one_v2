@@ -49,11 +49,17 @@ static uint32_t s_started_epoch = 0;
 static uint32_t s_cancel_count = 0;
 
 static uint32_t s_report_epoch=0, s_report_played=0;
+static std::atomic<uint32_t> s_credit_epoch{0}, s_credit_played{0};
 static void report_audio(const char* kind, const pb_audio* audio, bool force=false) {
   const uint32_t played=s_timeline_ms.load();
   if (!force && ws_transport_compact_supported() && strcmp(kind,"pb_progress")==0 &&
       audio->epoch==s_report_epoch && played>=s_report_played &&
       played-s_report_played<200 && !speaker_task_done()) return;
+  if (!force && strcmp(kind, "pb_progress") == 0 && audio->epoch &&
+      s_credit_epoch.load() == audio->epoch && ws_transport_media_profile()) {
+    const uint32_t covered = s_credit_played.load();
+    if (played >= covered && played - covered < 200) return;
+  }
   s_report_epoch=audio->epoch; s_report_played=played;
   JsonDocument doc;
   doc["type"] = "pb_ack"; doc["ack_type"] = kind;
@@ -817,6 +823,11 @@ bool speaker_play_url(const char* url) {
     return false;
   }
   return true;
+}
+
+void speaker_note_credit_progress(uint32_t epoch, uint32_t played) {
+  s_credit_played.store(played);
+  s_credit_epoch.store(epoch);
 }
 
 uint32_t speaker_buffered_ms() { return s_buffered_ms.load(std::memory_order_acquire); }

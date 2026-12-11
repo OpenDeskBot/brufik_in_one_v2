@@ -37,6 +37,7 @@ static int s_ack_idx = 0;
 static uint32_t s_ack_epoch = 0;
 static bool s_ack_stream = false;
 static bool s_ack_local = false;
+static media_wire::StreamCredits s_credits;
 static LocalIdlePolicy s_idle;
 static std::atomic<uint32_t> s_last_remote_ms{0};
 static unsigned s_idle_clip=0;
@@ -79,6 +80,11 @@ static bool sendAck(const char* ack_type) {
   ack["ack_type"] = ack_type;
   ack["idx"] = s_ack_idx;
   if (s_ack_epoch) ack["epoch"] = s_ack_epoch;
+  int32_t played = -1;
+  if (ws_transport_media_profile() && strcmp(ack_type, "pb_credit") == 0) {
+    played = speaker_timeline_ms(s_ack_epoch);
+    if (played >= 0) ack["played_ms"] = played;
+  }
   ack["buffered_ms"] = speaker_buffered_ms();
   ack["device_ms"] = millis();
   if (!ws_transport_compact_supported()) {
@@ -91,12 +97,20 @@ static bool sendAck(const char* ack_type) {
     log_error("[PB_ACK] enqueue failed type=%s req=%s", ack_type, s_ack_req.c_str());
     return false;
   }
+  if (played >= 0) speaker_note_credit_progress(s_ack_epoch, played);
   log_info("[PB_ACK] %s req=%s space=%u", ack_type, s_ack_req.c_str(), space);
   s_dispatched_since_ack = 0;
   return true;
 }
 
+static void flush_stream_credit() {
+  if (!s_credits.due(millis())) return;
+  if (s_ack_epoch != s_latest_epoch.load() || s_ack_epoch <= s_cancelled_epoch.load() ||
+      sendAck("pb_credit")) s_credits.clear();
+}
+
 static void abortRound() {
+  s_credits.clear();
   s_idle.open_response=false;
   speaker_abort();
   display_abort();
@@ -121,34 +135,33 @@ struct WireMetadata {
   char req[37]{}, fmt[PB_MODEL_FMT_CAPACITY]{};
 };
 static WireMetadata s_wire_meta;
-static bool parse_frame_to_model(const uint8_t* data, size_t length, pb_model& out,
-                                 const char*& err) {
-  const uint32_t generation=s_wire_generation.load();
-  if (media_wire::magic(data,length)) {
-    media_wire::Audio a;
-    if (!ws_transport_binary_audio_supported() || !media_wire::audio_decode(data,length,a) ||
-        s_wire_meta.generation!=generation || !s_wire_meta.stream ||
-        a.epoch!=s_wire_meta.epoch || a.idx!=(uint32_t)s_wire_meta.idx+1 ||
-        a.pts<s_wire_meta.pts) { err="invalid binary audio or missing head"; return false; }
-    out.type=PB_MODEL_CHUNK; out.epoch=a.epoch; out.idx=a.idx; out.pts_ms=a.pts;
-    out.chunk_ms=a.duration; out.stream=true; out.level=s_wire_meta.level;
-    out.sr=s_wire_meta.sr; out.ch=s_wire_meta.ch;
-    strlcpy(out.req,s_wire_meta.req,sizeof(out.req)); strlcpy(out.fmt,s_wire_meta.fmt,sizeof(out.fmt));
-    out.audio=(pb_audio*)heap_caps_calloc(1,sizeof(pb_audio),MALLOC_CAP_SPIRAM);
-    if (!out.audio) return false;
-    out.audio->bin=(int8_t*)heap_caps_malloc(a.bytes,MALLOC_CAP_SPIRAM);
-    if (!out.audio->bin) { pb_model_free(out); return false; }
-    memcpy(out.audio->bin,data+media_wire::kAudioHeader,a.bytes);
-    out.audio->next_bin_len=a.bytes; out.audio->frames=a.frames; out.audio->sr=out.sr;
-    out.audio->ch=out.ch; strlcpy(out.audio->fmt,out.fmt,sizeof(out.audio->fmt));
-    out.audio->epoch=a.epoch; out.audio->idx=a.idx; out.audio->pts_ms=a.pts;
-    out.audio->duration_ms=a.duration; out.audio->received_ms=millis();
-    strlcpy(out.audio->req,out.req,sizeof(out.audio->req));
-    s_wire_meta.idx=a.idx; s_wire_meta.pts=a.pts;
-    return true;
-  }
-  PackedFrame frame;
-  if (!parse_packed_frame(const_cast<uint8_t*>(data),length,frame)) return false;
+static bool parse_binary_audio(const uint8_t* data, size_t length, pb_model& out, const char*& err) {
+  const uint32_t generation = s_wire_generation.load();
+  media_wire::Audio a;
+  if (!ws_transport_binary_audio_supported() || !media_wire::audio_decode(data,length,a) ||
+      s_wire_meta.generation!=generation || !s_wire_meta.stream ||
+      a.epoch!=s_wire_meta.epoch || a.idx!=(uint32_t)s_wire_meta.idx+1 ||
+      a.pts<s_wire_meta.pts) { err="invalid binary audio or missing head"; return false; }
+  out.type=PB_MODEL_CHUNK; out.epoch=a.epoch; out.idx=a.idx; out.pts_ms=a.pts;
+  out.chunk_ms=a.duration; out.stream=true; out.level=s_wire_meta.level;
+  out.sr=s_wire_meta.sr; out.ch=s_wire_meta.ch;
+  strlcpy(out.req,s_wire_meta.req,sizeof(out.req)); strlcpy(out.fmt,s_wire_meta.fmt,sizeof(out.fmt));
+  out.audio=(pb_audio*)heap_caps_calloc(1,sizeof(pb_audio),MALLOC_CAP_SPIRAM);
+  if (!out.audio) return false;
+  out.audio->bin=(int8_t*)heap_caps_malloc(a.bytes,MALLOC_CAP_SPIRAM);
+  if (!out.audio->bin) { pb_model_free(out); return false; }
+  memcpy(out.audio->bin,data+media_wire::kAudioHeader,a.bytes);
+  out.audio->next_bin_len=a.bytes; out.audio->frames=a.frames; out.audio->sr=out.sr;
+  out.audio->ch=out.ch; strlcpy(out.audio->fmt,out.fmt,sizeof(out.audio->fmt));
+  out.audio->epoch=a.epoch; out.audio->idx=a.idx; out.audio->pts_ms=a.pts;
+  out.audio->duration_ms=a.duration; out.audio->received_ms=millis();
+  strlcpy(out.audio->req,out.req,sizeof(out.audio->req));
+  s_wire_meta.idx=a.idx; s_wire_meta.pts=a.pts;
+  return true;
+}
+
+static bool parse_playback_json(PackedFrame& frame, pb_model& out, const char*& err) {
+  const uint32_t generation = s_wire_generation.load();
   const char* type=frame.doc["type"] | "";
   const bool continuation=strcmp(type,"pb_chunk")==0 || strcmp(type,"pb_end")==0;
   if (ws_transport_compact_supported() && continuation && frame.doc["level"].isNull()) {
@@ -283,8 +296,9 @@ static void task_loop_pb_runtime(void* /*arg*/) {
 
     /* 入队时已解析，出队直接分发。 */
     pb_model incoming{};
+    flush_stream_credit();
     if (xQueueReceive(s_model_q, &incoming, kIdleWaitTicks) != pdTRUE) {
-      if (!make_local_idle(incoming)) continue;
+      if (s_credits.blocks || !make_local_idle(incoming)) continue;
     }
 
     // A cancel may wake xQueueReceive after the top-of-loop flag check.
@@ -315,6 +329,7 @@ static void task_loop_pb_runtime(void* /*arg*/) {
         pb_model_free(incoming);continue;
       }
     }
+    if (incoming.epoch != s_ack_epoch || pb_model_is_chain_head(incoming)) s_credits.clear();
     s_ack_req = incoming.req; s_ack_idx = incoming.idx;
     s_ack_epoch = incoming.epoch; s_ack_stream = incoming.stream;
     if (incoming.volume >= 0) speaker_set_volume(incoming.volume);
@@ -383,7 +398,16 @@ static void task_loop_pb_runtime(void* /*arg*/) {
         }
         vTaskDelay(pdMS_TO_TICKS(2));
       }
-      if (!preempted) sendAck("pb_credit");
+      if (!preempted) {
+        if (!ws_transport_media_profile()) {
+          sendAck("pb_credit");
+        } else if (incoming_type == PB_MODEL_END || incoming_type == PB_MODEL_SINGLE) {
+          s_credits.clear();  // END bypasses the sending window and has a terminal receipt.
+        } else {
+          s_credits.add(millis());
+          flush_stream_credit();
+        }
+      }
     }
     if (!s_ack_stream && s_dispatched_since_ack >= kAckBatchSize) {
       const uint32_t wait_started = millis();
@@ -517,18 +541,24 @@ bool task_setup_pb_runtime(void) {
   return true;
 }
 
-bool pb_runtime_enqueue_frame(uint8_t* data, size_t length) {
-  if(!media_wire::magic(data,length) && rom_tools_handle_frame(data,length)){free(data);return true;}
-  /* 入队即解析：队列里直接存 pb_model，出队不再二次解析。
-   * 解析成功后原始缓冲立即释放（媒体已拷贝进模型）。 */
+bool pb_runtime_enqueue_frame(const uint8_t* data, size_t length) {
   pb_model model{};
   const char* err = nullptr;
-  if (!parse_frame_to_model(data, length, model, err)) {
+  bool parsed;
+  if (media_wire::magic(data, length)) {
+    parsed = parse_binary_audio(data, length, model, err);
+  } else {
+    PackedFrame frame;
+    if (!parse_packed_frame(data, length, frame)) return false;
+    if (rom_tools_handle_frame(frame, data, length)) return true;
+    parsed = parse_playback_json(frame, model, err);
+  }
+  if (!parsed) {
+    pb_model_free(model);
     log_warn("[PB] model parse rejected: %s", err ? err : "packed");
-    return false;  // 调用方（ws_transport）负责 free(data)
+    return false;
   }
   s_last_remote_ms.store(millis(),std::memory_order_release);
-  free(data);
   if (model.epoch) {
     const uint32_t latest = s_latest_epoch.load();
     if (model.epoch < latest || (model.type != PB_MODEL_CANCEL && model.epoch <= s_cancelled_epoch.load())) {

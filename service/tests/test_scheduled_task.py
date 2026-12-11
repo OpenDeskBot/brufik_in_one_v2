@@ -258,3 +258,48 @@ def test_finish_recurring_reschedules(temp_db):
     assert row is not None
     assert row["status"] == "active"
     assert row["enabled"] is True
+
+
+@pytest.mark.parametrize("kind", ["once", "recurring"])
+@pytest.mark.parametrize("delivery_failed", [True, False])
+def test_missed_window_distinguishes_delivery_failure_from_expiry(temp_db, monkeypatch, kind, delivery_failed):
+    from deskbot_server.service import scheduled_task_service as tasks
+
+    now = tasks.cst_now().replace(second=0, microsecond=0)
+    monkeypatch.setattr(tasks, "cst_now", lambda: now)
+    task = tasks.create_scheduled_task("robot", "喝水", cron="* * * * *", task_kind=kind)
+    now += timedelta(minutes=1)
+    if delivery_failed:
+        assert tasks.claim_due_tasks()[0]["id"] == task["id"]
+        tasks.retry_failed_delivery(task["id"], "未收到播放回执")
+        assert tasks.get_scheduled_task(task["id"], device_id="robot")["status"] == "active"
+    now += timedelta(minutes=6)
+    assert tasks.expire_overdue_active_tasks() == 1
+    row = tasks.get_scheduled_task(task["id"], device_id="robot")
+    expected = "failed" if delivery_failed else "expired"
+    assert row["last_outcome"] == expected
+    assert row["enabled"] == (kind == "recurring")
+    assert row["status"] == ("active" if kind == "recurring" else expected)
+    if kind == "recurring":
+        assert row["next_run_at"] > tasks.format_cst(now)
+        now += timedelta(minutes=10)
+        assert tasks.expire_overdue_active_tasks() == 1
+        assert tasks.get_scheduled_task(task["id"], device_id="robot")["last_outcome"] == "expired"
+
+
+def test_migrate_historical_reminder_results(temp_db):
+    from deskbot_server.db.engine import init_engine
+    from deskbot_server.db.init_db import _migrate_scheduled_tasks_schema
+    from deskbot_server.service import scheduled_task_service as tasks
+
+    engine = init_engine(temp_db)
+    for reason in ("超过执行窗口未执行", "设备播报失败"):
+        row = tasks.create_scheduled_task("robot", reason, delay_seconds=10)
+        tasks.finish_scheduled_task(row["id"], ok=False, summary=reason)
+    with engine.begin() as conn:
+        conn.exec_driver_sql("ALTER TABLE scheduled_tasks DROP COLUMN last_outcome")
+    _migrate_scheduled_tasks_schema(engine)
+    for row in tasks.list_scheduled_tasks_for_device("robot"):
+        expected = "expired" if row["description"] == "超过执行窗口未执行" else "failed"
+        assert row["status"] == row["last_outcome"] == expected
+        assert not row["enabled"]

@@ -7,7 +7,7 @@ import pytest
 from sqlalchemy import create_engine, text
 
 from deskbot_server.dao import device_mapper, user_mapper
-from deskbot_server.dao.conversation_mapper import get_conversation
+from deskbot_server.dao.conversation_mapper import get_conversation, set_conversation
 from deskbot_server.model.realtime import DEFAULT_VOICE
 from deskbot_server.service.conversation_service import conversation_provider, conversation_status, save_conversation
 from tests.test_controller_auth import _login
@@ -42,6 +42,8 @@ def test_default_switch_and_preserve_local_settings(device):
         )
         assert status["configured"] and status["camera"] and status["provider"] == "moss-live"
         assert "not-returned" not in json.dumps(status)
+        assert "prompt" not in status
+        assert "prompt" not in json.loads(get_conversation(device)["conversation_param"])
         with pytest.raises(ValueError, match="本地模型组合已移除"):
             await save_conversation(device, {"provider": "local", "api_key": ""})
         assert conversation_provider(device) == "moss-live"
@@ -129,6 +131,7 @@ def test_flecket_settings_are_independent_and_secret(device, monkeypatch):
             await save_conversation(device, {"provider": "flecket"})
         result = await save_conversation(device, {"provider": "flecket", "api_key": "flecket-secret",
             "url": "http://127.0.0.1:9110/", "voice": "Tingting", "prompt": "简洁回答", "camera": True})
+        assert "prompt" not in json.loads(get_conversation(device)["conversation_param"])["flecket"]
         assert result["provider"] == conversation_provider(device) == "flecket"
         assert result["url"] == FLECKET_URL and result["camera"]
         assert "flecket-secret" not in json.dumps(result) and "moss-secret" not in json.dumps(result)
@@ -195,7 +198,7 @@ def test_saved_agent_defaults_and_custom_endpoint_roundtrip(device, monkeypatch)
         status = await save_conversation(device, {"provider": "flecket", "prompt": "", "voice": ""})
         assert status["url"] == endpoint
         assert status["agents"] == [{"name": "Saved agent", "model": "agent_saved"}]
-        assert not service.flecket_config(device).prompt
+        assert "prompt" not in status and "prompt" not in status["profiles"]["flecket"]
         assert "server-secret" not in json.dumps(status)
         custom = "https://other.example/v1?model=agent_other"
         status = await save_conversation(device, {"provider": "flecket", "url": custom})
@@ -258,3 +261,36 @@ def test_public_catalog_and_device_key_replacement(api_client, monkeypatch):
     assert config.url == "wss://flecket.cn/v1/realtime?model=model%2BA"
     assert (config.device_id, config.voice, config.api_key) == ("device-owner", "voice/B", "replacement-key")
     assert calls == ["/v1/models"]
+
+
+
+def test_agent_preferences_are_device_scoped_and_independent_of_model_key(api_client):
+    from deskbot_server.service.conversation_service import flecket_config, moss_config
+
+    url = "/api/robot-settings/agent"
+    assert api_client.patch(url, json={"miot": True}).status_code == 401
+    _login(api_client, current_device_id="device-owner")
+    original = conversation_status("device-owner")["agent"]
+    assert original["persona"] and original["memory"] and not original["miot"]
+    assert "include_time" not in original
+    row = get_conversation("device-owner")
+    params = json.loads(row["conversation_param"] or "{}")
+    params["agent"] = {"include_time": False}
+    set_conversation("device-owner", row["conversation_provider"], json.dumps(params))
+    assert conversation_status("device-owner")["agent"] == original
+    changes = {"persona": "你是阿蓝。"}
+    assert api_client.patch(url, json={**changes, "include_time": False}).json()["agent"] == {**original, **changes}
+    assert "include_time" not in json.loads(get_conversation("device-owner")["conversation_param"])["agent"]
+    added = {"reminders", "face", "voiceprint", "performance", "volume", "media"}
+    assert all(original[name] is True for name in added)
+    tools = {"memory": False, "miot": True, **dict.fromkeys(added, False)}
+    result = api_client.patch(url, json=tools)
+    assert result.json()["agent"] == {**original, **changes, **tools}
+    assert api_client.patch(url, json={"miot": "true", "persona": "错误更新"}).status_code == 400
+    assert api_client.patch(url, json={"persona": ""}).status_code == 400
+    assert api_client.patch(url, json={"miot": True}, headers={"X-Deskbot-Device": "device-other"}).status_code == 403
+    assert conversation_status("device-other")["agent"] == original
+    assert api_client.post("/api/robot-settings/conversation", json={"provider": "moss-live", "api_key": "test-key"}).status_code == 200
+    prefs = moss_config("device-owner").agent
+    assert prefs == flecket_config("device-owner").agent
+    assert prefs.persona == changes["persona"] and prefs.miot and not prefs.memory

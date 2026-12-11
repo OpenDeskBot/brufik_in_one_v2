@@ -23,7 +23,7 @@ def temp_db(monkeypatch):
 PAGES = ["/home", "/expr", "/my/memories", "/my/reminders", "/my/people", "/my/devices", "/advanced", "/robot-settings"]
 
 # 开发者选项菜单下的页面：仅开发者身份可访问（导航隐藏不是门禁）
-DEV_PAGES = ["/quest", "/model-settings", "/agent-roles/connections"]
+DEV_PAGES = ["/perception-services"]
 
 
 @pytest.mark.parametrize("path", PAGES)
@@ -85,7 +85,7 @@ def test_2c_dev_pages_render_for_developer(temp_db, path):
     assert resp.status_code == 200
 
 
-def test_model_configuration_moves_connection_fields_out_of_robot_settings(temp_db):
+def test_robot_settings_renders_without_connection_settings(temp_db):
     from deskbot_server.web.app import create_app
     from tests._auth_compat import create_user
 
@@ -93,20 +93,19 @@ def test_model_configuration_moves_connection_fields_out_of_robot_settings(temp_
     client = create_app().test_client()
     client.post("/login", data={"email": "model-dev@example.com", "password": "password1234"})
     consumer = client.get("/robot-settings").get_data(as_text=True)
-    developer = client.get("/model-settings").get_data(as_text=True)
+    assert client.get("/model-settings").status_code == 404
     assert 'id="agent-settings"' in consumer
     for field in ('id="agent-provider"', 'id="provider-key"', 'id="robot-agent"'):
         assert field in consumer
-    assert 'id="realtime-prompt"' in consumer
+    assert 'id="realtime-prompt"' not in consumer
     for legacy in ('value="local"', 'id="llm-model"', 'id="tts-voice"', 'id="selected-asr"'):
         assert legacy not in consumer
-        assert legacy not in developer
-    connections = client.get("/agent-roles/connections").get_data(as_text=True)
     for field in ('id="flecket-agent"', 'id="flecket-url"', 'id="realtime-key"'):
         assert field not in consumer
-        assert field in connections
-    assert 'href="/model-settings"' in developer
-    assert '<h1>对话角色</h1>' in developer
+    assert 'href="/model-settings"' not in consumer
+    assert '对话角色' not in consumer
+    assert '/agent-roles' not in consumer
+
 
 def test_2c_advanced_json_apis(temp_db):
     from tests.device_bind_helpers import bind_device_online
@@ -132,7 +131,7 @@ def test_2c_advanced_json_apis(temp_db):
     profile = client.patch("/api/advanced/profile", json={"display_name": "新名字"})
     assert profile.status_code == 200
     assert profile.get_json()["user"]["display_name"] == "新名字"
-    assert profile.get_json()["user"]["display_name"] == "新名字"
+
 
 def test_2c_tts_config_does_not_reuse_system_ark_key(temp_db, monkeypatch):
     from tests._auth_compat import create_user
@@ -164,7 +163,7 @@ def test_2c_tts_config_does_not_reuse_system_ark_key(temp_db, monkeypatch):
     assert payload["ok"] is True
     # ARK_API_KEY 不应充当豆包 TTS Key；此处强制空 key 以隔离本地 .env 残留。
     assert payload["config"]["api_key_set"] is False
-    assert payload["config"]["api_key_set"] is False
+
 
 def test_2c_advanced_is_account_page_without_debug(temp_db):
     from tests._auth_compat import create_user
@@ -193,7 +192,7 @@ def test_2c_advanced_is_account_page_without_debug(temp_db):
     assert "runDebugSimulation" not in html
     assert "开发者调试" not in html
     assert "/api/debug/reset-account" not in html
-    assert "/api/debug/reset-account" not in html
+
 
 def test_2c_lab_removed(temp_db):
     from tests._auth_compat import create_user
@@ -211,7 +210,7 @@ def test_2c_lab_removed(temp_db):
     assert 'href="/lab"' not in html
     for path in ("/lab", "/api/pages/lab", "/api/pipeline_audio"):
         assert client.get(path).status_code == 404
-        assert client.get(path).status_code == 404
+
 
 def test_2c_home_bottom_is_five_quick_entries_without_face_editor(temp_db):
     from tests._auth_compat import create_user
@@ -241,7 +240,7 @@ def test_2c_home_bottom_is_five_quick_entries_without_face_editor(temp_db):
     assert 'class="browse-shortcut camera-browse"' not in html
     assert "摄像头浏览" not in html
     assert "/lab?tab=" not in html
-    assert "/lab?tab=" not in html
+
 
 def test_2c_home_embeds_live_camera_view_under_stage(temp_db):
     from tests._auth_compat import create_user
@@ -265,7 +264,7 @@ def test_2c_home_embeds_live_camera_view_under_stage(temp_db):
     assert "cameraViewWsBase" in html
     assert "openHomeCamera()" in html
     assert "closeHomeCamera()" in html
-    assert "closeHomeCamera()" in html
+
 
 def test_2c_home_shows_face_and_camera_without_3d(temp_db):
     from tests._auth_compat import create_user
@@ -285,7 +284,7 @@ def test_2c_home_shows_face_and_camera_without_3d(temp_db):
     assert 'v-html="homeFaceSvg"' in html
     assert "three.module.js" not in html
     assert "homeRobotInit3d" not in html
-    assert "homeRobotInit3d" not in html
+
 
 def test_2c_home_has_quick_send_panels_and_no_old_bottom_sections(temp_db):
     from tests._auth_compat import create_user
@@ -317,10 +316,10 @@ def test_2c_home_has_quick_send_panels_and_no_old_bottom_sections(temp_db):
     assert "runQuickServoPreset" in html
     assert "sendQuickPbScene" in html
     assert "sendQuickTts" not in html
-    assert "sendQuickTts" not in html
+
 
 def test_2c_scene_playbook_export_plan_requires_developer(temp_db):
-    """编排导出（表情设计/剧情设计的调试链路）：普通用户 403，开发者可用。"""
+    """编排导出（表情设计的调试链路）：普通用户 403，开发者可用。"""
     from tests.device_bind_helpers import bind_device_online
     from tests._auth_compat import create_user
     from deskbot_server.web.app import create_app
@@ -356,7 +355,7 @@ def test_2c_scene_playbook_export_plan_requires_developer(temp_db):
     assert resp_payload["device_id"] == "deskbot_lab_export"
     assert resp_payload["playbook"]["name"] == "demo_export"
     assert "phases" in resp_payload
-    assert "phases" in resp_payload
+
 
 def test_2c_theme_uses_bold_retro_tokens():
     web_dir = Path(__file__).resolve().parents[1] / "src" / "deskbot_server" / "web"
@@ -384,7 +383,7 @@ def test_2c_theme_uses_bold_retro_tokens():
     assert ".home-media{display:grid" in css
     assert "app2c.css" in base or "stylesheet" in base.lower()
     assert "auth" in auth_base.lower() or "login" in auth_base.lower()
-    assert "auth" in auth_base.lower() or "login" in auth_base.lower()
+
 
 def test_doubao_tts_speakers_api_can_return_consumer_ready_presets(temp_db):
     import json
@@ -419,7 +418,7 @@ def test_doubao_tts_speakers_api_can_return_consumer_ready_presets(temp_db):
     assert "ICL_zh_male_bujiqingnian_tob" not in ids
     assert all(item["resource_id"] == "seed-tts-2.0" for item in payload["speakers"])
     assert all((item["scene"] or "").strip() for item in payload["speakers"])
-    assert all((item["scene"] or "").strip() for item in payload["speakers"])
+
 
 def test_doubao_tts_speakers_api_returns_full_local_preset_file(temp_db):
     import json
@@ -442,7 +441,7 @@ def test_doubao_tts_speakers_api_returns_full_local_preset_file(temp_db):
     assert payload["ok"] is True
     assert len(payload["speakers"]) == expected_count
     assert expected_count >= 300
-    assert expected_count >= 300
+
 
 def test_2c_voice_tts_synthesize_endpoint_returns_wav(temp_db, monkeypatch):
     from tests._auth_compat import create_user
@@ -472,7 +471,7 @@ def test_2c_voice_tts_synthesize_endpoint_returns_wav(temp_db, monkeypatch):
     assert payload["ok"] is True
     assert payload["wav_base64"]
     assert payload["sample_rate"] == 16000
-    assert payload["sample_rate"] == 16000
+
 
 def test_2c_face_config_read_consumer_but_writes_developer_only(temp_db, tmp_path, monkeypatch):
     """表情场景读接口保留给消费端首页；场景/口型库写入（表情设计编辑器）仅开发者。"""
@@ -535,7 +534,7 @@ def test_2c_face_config_read_consumer_but_writes_developer_only(temp_db, tmp_pat
     save_mouth = dev.post("/api/face_mouth_by_phoneme", json=mouth_payload)
     assert save_mouth.status_code == 200
     assert save_mouth.get_json()["mouth_by_phoneme_groups"][0]["states"] == ["a"]
-    assert save_mouth.get_json()["mouth_by_phoneme_groups"][0]["states"] == ["a"]
+
 
 def test_2c_advanced_keeps_account_forms_visible(temp_db):
     from tests._auth_compat import create_user
@@ -559,7 +558,7 @@ def test_2c_advanced_keeps_account_forms_visible(temp_db):
     assert "/api/paddlespeech/phoneme_tts" not in html
     assert "用量看板" not in html
     assert "生成新 Key" not in html
-    assert "生成新 Key" not in html
+
 
 def test_2c_consumer_apis_are_not_developer_locked(temp_db, monkeypatch):
     """消费侧白名单 API 普通用户可用；AI 表情生成（表情设计编辑器）仅开发者。"""
@@ -596,7 +595,7 @@ def test_2c_consumer_apis_are_not_developer_locked(temp_db, monkeypatch):
     ai = dev.post("/api/face_design/generate", json={"device_id": "deskbot_consumer_dev", "prompt": "生成开心表情"})
     assert ai.status_code == 200
     assert ai.get_json()["ok"] is True
-    assert ai.get_json()["ok"] is True
+
 
 def test_2c_debug_phoneme_endpoint_returns_json_when_tts_adapter_fails(temp_db, monkeypatch):
     from tests._auth_compat import create_user
@@ -620,7 +619,7 @@ def test_2c_debug_phoneme_endpoint_returns_json_when_tts_adapter_fails(temp_db, 
     assert payload["ok"] is False
     assert payload["error"] == "upstream_error"
     assert "no tts adapter" not in resp.text
-    assert "no tts adapter" not in resp.text
+
 
 def test_face_design_generate_endpoint_uses_llm_and_returns_design(temp_db, monkeypatch):
     from tests.device_bind_helpers import bind_device_online
@@ -665,7 +664,7 @@ def test_face_design_generate_endpoint_uses_llm_and_returns_design(temp_db, monk
     assert "VisemeSync JSON" in joined
     assert "phonemes" in joined
     assert "emotions" in joined
-    assert "emotions" in joined
+
 
 def test_face_design_generate_endpoint_allows_browsing_without_device(temp_db, monkeypatch):
     from tests._auth_compat import create_user
@@ -695,7 +694,7 @@ def test_face_design_generate_endpoint_allows_browsing_without_device(temp_db, m
     assert payload["device_id"] == ""
     assert payload["design"]["emotions"][0]["name"] == "happy"
     assert captured["device_id"] is None
-    assert captured["device_id"] is None
+
 
 def test_2c_face_preview_helper_exposes_frame_reader():
     helper = (
@@ -703,7 +702,7 @@ def test_2c_face_preview_helper_exposes_frame_reader():
     ).read_text(encoding="utf-8")
 
     assert "frameElements," in helper
-    assert "frameElements," in helper
+
 
 def test_2c_advanced_page_has_account_only(temp_db):
     from tests._auth_compat import create_user
@@ -726,7 +725,7 @@ def test_2c_advanced_page_has_account_only(temp_db):
     assert ">模型配置<" not in html
     assert "生成新 Key" not in html
     assert "llmForm" not in html
-    assert "llmForm" not in html
+
 
 def test_2c_advanced_summary_has_user_only(temp_db):
     from tests.device_bind_helpers import bind_device_online
@@ -747,7 +746,7 @@ def test_2c_advanced_summary_has_user_only(temp_db):
     assert "devices" not in payload
     assert "current_device_id" not in payload
     assert "llm" not in payload
-    assert "llm" not in payload
+
 
 def test_old_app_pages_removed_but_apis_kept(temp_db):
     from tests.device_bind_helpers import bind_device_online
@@ -778,7 +777,7 @@ def test_old_app_pages_removed_but_apis_kept(temp_db):
     assert client.get("/app/api/llm-models?device_id=deskbot_retire").status_code == 404
     # TTS 已设备级化（robot-settings 配置），全局 /app/api/tts/* 端点一并移除
     assert client.get("/app/api/tts/speakers").status_code == 404
-    assert client.get("/app/api/tts/speakers").status_code == 404
+
 
 def test_2c_device_manage_has_clear_data_button_and_confirm_modal(temp_db):
     """设备页提供独立的清除确认，并把初始焦点放在取消按钮。"""
@@ -801,12 +800,10 @@ def test_2c_device_manage_has_clear_data_button_and_confirm_modal(temp_db):
         "长期记忆与对话记录",
         "人脸档案与人声纹档案",
         "定时提醒任务",
-        "剧本任务进度",
         "米家绑定与授权",
         "设备配置文件（舵机/场景等）",
     ):
         assert item in html, item
 
     # 危险操作不绑 Enter 提交，避免误触回车毁数据
-    assert '@keyup.enter="clearDeviceData"' not in html
     assert '@keyup.enter="clearDeviceData"' not in html

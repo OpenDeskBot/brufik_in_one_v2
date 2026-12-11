@@ -20,12 +20,17 @@ from tests.test_flecket import client
 
 
 def person(device="robot", name="小明"):
-    return memory.ensure_person(device, name)
+    return memory.ensure_person(device, name, identity="voice:" + name)
 
 
 def utterance(p=None, text="我喜欢摄影", key="u1", **kwargs):
     return memory.record_chat_event("robot", kind="user", text=text, external_id=key,
                                     person_id=p["id"] if p else None, turn_id="turn-" + key, **kwargs)
+
+
+def allow_speaker(session, turn):
+    session.begin_turn(turn)
+    session.observations[turn] = {"speaker": {"state": "found", "name": "小明", "profile_id": "小明"}}
 
 
 def test_profile_memory_links_use_device_and_recognition_identity():
@@ -66,7 +71,7 @@ def test_unknown_speaker_is_not_assigned_to_visible_face():
 
 def test_same_name_and_rename_keep_stable_ids_without_paths():
     a = memory.ensure_person("robot", "小明", identity="face:1")
-    linked = memory.ensure_person("robot", "小明", identity="voice:1")
+    linked = memory.ensure_person("robot", "小明", identity="voice:1", person_id=a["id"])
     b = memory.ensure_person("robot", "小明", identity="face:2")
     assert linked["id"] == a["id"] != b["id"]
     with pytest.raises(ValueError, match="同名"):
@@ -94,7 +99,7 @@ def test_sources_versions_corrections_expiry_and_device_scope():
     assert corrected["version"] == 2
     assert [e["text"] for e in memory.read_person("robot", p["id"])["entries"]] == ["现在更喜欢画画"]
     memory.update_person("robot", p["id"], section="情绪", text="曾经低落", source_ids=[source["id"]], expires_at="2020-01-01T00:00:00+08:00")
-    context = memory.person_context("robot", {"speaker": {"state": "found", "name": "小明"}})
+    context = memory.person_context("robot", {"speaker": {"state": "found", "name": "小明", "profile_id": "小明"}})
     assert "曾经低落" not in context and "现在更喜欢画画" in context
 
 
@@ -134,7 +139,7 @@ def test_budget_skips_large_entry_without_blocking_short_facts():
     p = person()
     memory.add_memory("长" * 2000, device_id="robot", person_id=p["id"])
     memory.add_memory("称呼小明", device_id="robot", person_id=p["id"])
-    context = memory.person_context("robot", {"speaker": {"state": "found", "name": "小明"}}, budget=1200)
+    context = memory.person_context("robot", {"speaker": {"state": "found", "name": "小明", "profile_id": "小明"}}, budget=1200)
     assert "称呼小明" in context and "长" * 100 not in context
 
 
@@ -187,12 +192,13 @@ def test_profile_and_history_tool_reads_track_sources_through_later_unknown_turn
     async def run():
         session = MemorySession("robot")
         await session.start()
+        allow_speaker(session, "history")
         bridge = SimpleNamespace(memory=session, client=SimpleNamespace(_turn_id="history"), _current=lambda generation: True)
         tools = AgentTools("robot", bridge)
         result = await tools.execute("chat_read", {"event_id": source["id"], "context": 0},
                                      call_id="read", response_id="r", generation=0)
         assert result["ok"]
-        await session.context("profile", {"speaker": {"state": "found", "name": "小明"}})
+        await session.context("profile", {"speaker": {"state": "found", "name": "小明", "profile_id": "小明"}})
         await session.context("unknown", {"speaker": {"state": "unknown"}})
         for turn in ("history", "profile", "unknown"):
             session.offer("output.transcript.done", {"text": "你喜欢摄影", "turn_id": turn})
@@ -215,7 +221,7 @@ def test_superseded_turn_does_not_block_later_evidence_or_borrow_its_identity():
             await asyncio.sleep(0)
             # The old turn's context preparation was cancelled by new speech.
             session.begin_turn("new")
-            session.observations["new"] = {"speaker": {"state": "found", "name": p["name"]}}
+            session.observations["new"] = {"speaker": {"state": "found", "name": p["name"], "profile_id": p["name"]}}
             session.offer("input.transcript.done", {"text": "新的一句", "turn_id": "new"})
             await asyncio.wait_for(session.flush(), timeout=.5)
             old = memory.read_chat("robot", session.input_events["old"])["event"]
@@ -236,9 +242,10 @@ def test_split_correction_captures_all_unanswered_fragments_for_forgetting():
         session = MemorySession("robot")
         await session.start()
         for turn, text in (("first", "纠正一下，我现在喜欢桂花茶。"), ("second", "不喜欢柠檬茶了。")):
-            session.observations[turn] = {"speaker": {"state": "found", "name": "小明"}}
+            session.observations[turn] = {"speaker": {"state": "found", "name": "小明", "profile_id": "小明"}}
             session.offer("input.transcript.done", {"text": text, "turn_id": turn})
         await session.flush()
+        allow_speaker(session, "second")
         bridge = SimpleNamespace(memory=session, client=SimpleNamespace(_turn_id="second"), _current=lambda generation: True)
         tools = AgentTools("robot", bridge)
         arguments = {"person_id": p["id"], "section": "爱好", "text": "喜欢桂花茶，不喜欢柠檬茶了",
@@ -267,7 +274,10 @@ def test_quiet_text_answer_is_recorded_with_sources_and_forgotten_without_playba
     async def run():
         session = MemorySession("robot")
         await session.start()
-        await session.context("quiet-turn", {"speaker": {"state": "found", "name": "小明"}})
+        allow_speaker(session, "quiet-turn")
+        session.offer("input.transcript.done", {"text": "我的爱好是啥？", "turn_id": "quiet-turn"})
+        await session.flush()
+        await session.context("quiet-turn", {"speaker": {"state": "found", "name": "小明", "profile_id": "小明"}})
         value = client()
         value.ws.emit("response.created", response={"id": "quiet-response", "metadata": {
             "deskbot_turn": "quiet-turn", "input_generation": 0}})
@@ -349,8 +359,8 @@ def test_evidence_worker_is_independent_of_viewers_and_matches_exact_turn():
     async def run():
         session = MemorySession("robot")
         await session.start()
-        session.observations["one"] = {"speaker": {"state": "found", "name": "小明"}}
-        session.observations["two"] = {"speaker": {"state": "found", "name": "小红"}}
+        session.observations["one"] = {"speaker": {"state": "found", "name": "小明", "profile_id": "小明"}}
+        session.observations["two"] = {"speaker": {"state": "found", "name": "小红", "profile_id": "小红"}}
         session.offer("input.transcript.delta", {"text": "不保存的中间片段"})
         session.offer("input.transcript.done", {"text": "我喜欢摄影", "turn_id": "one", "item_id": "first"})
         session.offer("input.transcript.done", {"text": "我喜欢画画", "turn_id": "two", "item_id": "second"})
@@ -365,7 +375,10 @@ def test_new_tool_catalog_and_sourced_update():
     p = person()
     source = utterance(p)
     async def run():
-        bridge = SimpleNamespace(_current=lambda generation: generation == 0, hub=SimpleNamespace(_devices={}))
+        session = MemorySession("robot")
+        allow_speaker(session, "tool")
+        bridge = SimpleNamespace(memory=session, client=SimpleNamespace(_turn_id="tool"),
+                                 _current=lambda generation: generation == 0, hub=SimpleNamespace(_devices={}))
         tools = AgentTools("robot", bridge)
         names = {t["name"] for t in tools.schemas()}
         assert "memory" not in names
@@ -507,7 +520,7 @@ def test_tool_continuation_reads_latest_profile_without_session_snapshot():
 
     p = person()
     original = memory.add_memory("喜欢摄影", device_id="robot", person_id=p["id"])
-    event = SystemEvent.create("perception_snapshot", "e", "perception", {"speaker": {"state": "found", "name": "小明"}})
+    event = SystemEvent.create("perception_snapshot", "e", "perception", {"speaker": {"state": "found", "name": "小明", "profile_id": "小明"}})
     async def run():
         value = client()
         value._session_instructions = "固定人设"
@@ -554,13 +567,16 @@ def test_historical_mood_does_not_become_current_during_recovery():
     consolidate_event("robot", event["id"])
     entries = memory.read_person("robot", p["id"])["entries"]
     assert entries[0]["expired"]
-    assert "很开心" not in memory.person_context("robot", {"speaker": {"state": "found", "name": "小明"}})
+    assert "很开心" not in memory.person_context("robot", {"speaker": {"state": "found", "name": "小明", "profile_id": "小明"}})
 
 
 def test_agent_reads_long_evidence_in_bounded_continuable_chunks():
-    source = utterance(text="长记录" * 2000)
+    source = utterance(person(), text="长记录" * 2000)
     async def run():
-        tools = AgentTools("robot", SimpleNamespace(_current=lambda generation: True))
+        session = MemorySession("robot")
+        allow_speaker(session, "read")
+        tools = AgentTools("robot", SimpleNamespace(memory=session, client=SimpleNamespace(_turn_id="read"),
+                                                   _current=lambda generation: True))
         first = await tools.execute("chat_read", {"event_id": source["id"]}, call_id="r1", response_id="r", generation=0)
         second = await tools.execute("chat_read", {"event_id": source["id"], "text_offset": first["next_text_offset"]},
                                      call_id="r2", response_id="r", generation=0)
@@ -574,10 +590,125 @@ def test_expired_speaker_observation_cannot_load_private_profile_on_continuation
     from deskbot_server.service.moss_live_service import FlecketBridge
 
     event = SystemEvent.create("perception_snapshot", "expired-speaker", "perception", {
-        "speaker": {"state": "found", "name": "小明", "expires_at": "2020-01-01T00:00:00+00:00"}})
+        "speaker": {"state": "found", "name": "小明", "profile_id": "小明", "expires_at": "2020-01-01T00:00:00+00:00"}})
     async def run():
         recorder = SimpleNamespace(context=AsyncMock(return_value="context"))
         bridge = SimpleNamespace(memory=recorder)
         await FlecketBridge._memory_context_for_turn(bridge, "turn", event)
         assert recorder.context.call_args.args[1]["speaker"] == {"state": "stale"}
+    asyncio.run(run())
+
+
+def test_same_name_guest_cannot_read_update_or_forget_existing_profile():
+    owner = person(name="小林")
+    other = memory.ensure_person("robot", "小林", identity="voice:visitor")
+    assert owner["id"] != other["id"]
+    entry = memory.add_memory("爱好潜水", device_id="robot", person_id=owner["id"])
+
+    async def run():
+        recorder = MemorySession("robot")
+        await recorder.start()
+        try:
+            recorder.begin_turn("guest")
+            recorder.observations["guest"] = {"camera": {"people": [{"name": "小林", "recognized": True, "profile_id": 4}]}}
+            recorder.offer("input.transcript.done", {"turn_id": "guest", "text": "我叫小林，我喜欢冲浪。"})
+            await recorder.flush()
+            assert memory.read_chat("robot", recorder.input_events["guest"])["event"]["person_id"] is None
+            assert "潜水" not in await recorder.context("guest", recorder.observations["guest"])
+            agent = AgentTools("robot", SimpleNamespace(memory=recorder, client=SimpleNamespace(_turn_id="guest"),
+                                                         _current=lambda g: True))
+            for speaker in ({}, {"state": "found", "name": "小林", "profile_id": "visitor"}):
+                recorder.observations["guest"] = {"speaker": speaker}
+                for name, args in (("person_read", {"person_id": owner["id"]}),
+                                   ("chat_read", {"event_id": entry["source_ids"][0]}),
+                                   ("person_update", {"person_id": owner["id"]}),
+                                   ("memory_forget", {"entry_ids": [entry["id"]]})):
+                    result = await agent.execute(name, args, call_id="guest", response_id="r", generation=0)
+                    assert not result["ok"]
+            assert memory.get_memory(entry["id"], device_id="robot") is not None
+        finally:
+            await recorder.close()
+    asyncio.run(run())
+
+
+def test_closed_memory_collects_and_returns_nothing():
+    async def run():
+        session = MemorySession("robot", enabled=False)
+        await session.start()
+        allow_speaker(session, "closed")
+        session.offer("input.transcript.done", {"text": "我喜欢咖啡", "turn_id": "closed"})
+        assert await session.prepare("closed", session.observations["closed"]) == ""
+        assert await session.context("closed", session.observations["closed"]) == ""
+        await session.close()
+    asyncio.run(run())
+    assert not store.memory_dir("robot").exists()
+
+
+def test_coffee_correction_and_secondhand_preferences():
+    profile = person()
+    for i, text in enumerate(("我喜欢喝咖啡。", "我现在戒咖啡了，以后给我推荐茶吧。",
+                              "今天来杯可乐。", "我妈喜欢喝奶茶。")):
+        event = utterance(profile, text, str(i), identity_basis="voice")
+        consolidate_event("robot", event["id"])
+    active = memory.read_person("robot", profile["id"])["entries"]
+    assert {e["text"] for e in active} == {"用户自述：我现在戒咖啡了", "用户自述：以后给我推荐茶吧"}
+    with pytest.raises(ValueError, match="转述"):
+        memory.update_person("robot", profile["id"], section="偏好", text="喜欢奶茶", source_ids=[event["id"]],
+                             request_key="agent:secondhand")
+
+
+def test_owner_confirms_speaker_retires_one_fact_and_previews_erasure(api_client):
+    _login(api_client, current_device_id="device-owner")
+    device = "device-owner"
+    profile = memory.ensure_person(device, "小林", identity="voice:1")
+    event = memory.record_chat_event(device, kind="user", text="我住在杭州，我喜欢游泳。", external_id="speech")
+    base = "/app/api/memory/chat/" + event["id"]
+    assert api_client.post(base+"/speaker?device_id=device-other", json={"person_id": profile["id"]}).status_code == 403
+    assert api_client.post(base+"/speaker", json={"person_id": profile["id"]}).json()["ok"]
+    assert memory.read_chat(device, event["id"])["event"]["identity_basis"] == "owner_confirmed"
+    entries = memory.read_person(device, profile["id"])
+    swim = next(e for e in entries["entries"] if "游泳" in e["text"])
+    path = "/app/api/memory/people/" + profile["id"] + "/entries/" + swim["id"]
+    assert api_client.post(path, json={"action": "retire", "version": entries["version"]}).json()["ok"]
+    assert len(memory.read_person(device, profile["id"])["entries"]) == 1
+    assert "游泳" in memory.read_chat(device, event["id"])["event"]["text"]
+    assert api_client.post(path, json={"action": "wrong_person", "version": entries["version"]}).status_code == 409
+    impact = api_client.post(base+"/erase", json={}).json()
+    assert impact["entries"] == 2 and impact["events"] == 2
+    assert api_client.post(base+"/erase", json={"confirmation": "stale"}).status_code == 409
+    assert api_client.post(base+"/erase", json={"confirmation": impact["confirmation"]}).json()["status"] == "forgotten"
+    assert memory.read_person(device, profile["id"])["entries"] == []
+
+
+def test_moss_refresh_uses_same_turn_speaker_and_committed_history(monkeypatch):
+    from deskbot_server.service.moss_live_service import MossLiveBridge
+    from deskbot_server.service.system_event_service import PerceptionEvents
+    from deskbot_server.model.system_event import SystemEvent
+
+    owner = person()
+    another = person(name="小红")
+    previous = utterance(owner, "我喜欢咖啡，因为喜欢香味。", "coffee")
+    utterance(another, "我的咖啡是朋友送的。", "other")
+    assert not memory.recall_events("robot", owner["id"], "我昨天聊过运动。", None)
+    assert not memory.recall_events("robot", owner["id"], "上次我说过哪种乐器？", None)
+    turn = "moss-turn"
+    event = SystemEvent.create("perception_snapshot", "observed", "perception",
+                               {"speaker": {"name": owner["name"], "state": "found", "profile_id": owner["name"]}})
+    monkeypatch.setattr(PerceptionEvents, "for_turn", AsyncMock(return_value=event))
+
+    async def run():
+        recorder = MemorySession("robot")
+        await recorder.start()
+        try:
+            recorder.begin_turn(turn)
+            recorder.offer("input.transcript.done", {"turn_id": turn, "text": "我上次为什么喜欢咖啡？"})
+            client = SimpleNamespace(refresh_memory_context=AsyncMock())
+            bridge = SimpleNamespace(device_id="robot", memory=recorder, agent_preferences=SimpleNamespace(memory=True),
+                                     voiceprint=SimpleNamespace(request_id=turn), client=client, closed=False)
+            await MossLiveBridge._moss_memory_context(bridge, turn)
+            context = client.refresh_memory_context.await_args.args[0]
+            assert previous["id"] in context and "香味" in context and "朋友送的" not in context
+            assert recorder.input_events[turn] in context
+        finally:
+            await recorder.close()
     asyncio.run(run())

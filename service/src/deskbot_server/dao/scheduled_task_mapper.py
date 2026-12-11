@@ -56,7 +56,7 @@ def create(
 
 @db_update("""UPDATE scheduled_tasks SET description=:description,cron_expr=:cron,task_kind=:kind,
 enabled=:enabled,next_run_at=:next_run,session_id=:session_id,status=:status,
-result_summary=:summary,executed_at=:executed_at WHERE id=:task_id AND device_id=:device_id""")
+last_outcome=:last_outcome,result_summary=:summary,executed_at=:executed_at WHERE id=:task_id AND device_id=:device_id""")
 def save(
     task_id: str,
     description: str,
@@ -66,6 +66,7 @@ def save(
     next_run: str,
     session_id: str | None,
     status: str,
+    last_outcome: str | None,
     summary: str | None,
     executed_at: str | None,
     device_id: str,
@@ -93,9 +94,17 @@ def pending(before: str, after: str | None, limit: int): ...
 def claim(task_id: str) -> int: ...
 
 
-@db_update("UPDATE scheduled_tasks SET status='active',result_summary=:summary WHERE id=:task_id AND status='running' AND enabled=1")
+@db_update("""UPDATE scheduled_tasks SET status='active',last_outcome='failed',
+result_summary=:summary,executed_at=:attempted_at WHERE id=:task_id AND status='running' AND enabled=1""")
+def retry_failed_delivery(task_id: str, summary: str, attempted_at: str) -> int: ...
+
+
+@db_update("""UPDATE scheduled_tasks SET status='active',
+result_summary=CASE WHEN last_outcome='failed' AND executed_at>=next_run_at THEN result_summary ELSE :summary END
+WHERE id=:task_id AND status='running' AND enabled=1""")
 def release_claim(task_id: str, summary: str) -> int: ...
 
 
-@db_update("UPDATE scheduled_tasks SET status='active',result_summary='服务重启后等待播报' WHERE status='running' AND enabled=1")
+@db_update("""UPDATE scheduled_tasks SET status='active',
+result_summary=COALESCE(result_summary,'服务重启后等待播报') WHERE status='running' AND enabled=1""")
 def recover_running() -> int: ...

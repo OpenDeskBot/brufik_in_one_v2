@@ -36,6 +36,25 @@ def _migrate_legacy_schema(engine) -> None:
                 conn.execute(text("ALTER TABLE users ADD COLUMN is_developer BOOLEAN NOT NULL DEFAULT 0"))
 
 
+def _remove_conversation_roles(engine) -> None:
+    from sqlalchemy import inspect
+
+    with engine.begin() as conn:
+        conn.exec_driver_sql("BEGIN IMMEDIATE")
+        columns = {column["name"] for column in inspect(conn).get_columns("devices")}
+        if "agent_roles" in columns:
+            conn.exec_driver_sql("ALTER TABLE devices DROP COLUMN agent_roles")
+        if "conversation_param" in columns:
+            # Older installations can have an empty or non-JSON settings value.
+            conn.exec_driver_sql("""
+                UPDATE devices
+                SET conversation_param = json_remove(conversation_param, '$.prompt', '$.flecket.prompt')
+                WHERE CASE WHEN json_valid(conversation_param) THEN
+                    json_type(conversation_param, '$.prompt') IS NOT NULL OR
+                    json_type(conversation_param, '$.flecket.prompt') IS NOT NULL END
+            """)
+
+
 def _migrate_devices_schema(engine) -> None:
     from sqlalchemy import inspect, text
 
@@ -62,8 +81,6 @@ def _migrate_devices_schema(engine) -> None:
             conn.execute(text("ALTER TABLE devices ADD COLUMN conversation_provider VARCHAR(32) NOT NULL DEFAULT 'flecket'"))
         if "conversation_param" not in cols:
             conn.execute(text("ALTER TABLE devices ADD COLUMN conversation_param TEXT"))
-        if "agent_roles" not in cols:
-            conn.execute(text("ALTER TABLE devices ADD COLUMN agent_roles TEXT"))
         # Retire the in-process ASR/LLM/TTS route without touching saved secrets.
         conn.execute(text(
             "UPDATE devices SET conversation_provider='flecket' "
@@ -86,8 +103,6 @@ def _migrate_devices_schema(engine) -> None:
                     "VARCHAR(64) NOT NULL DEFAULT 'unee'"
                 )
             )
-        if "quest_id" not in cols:
-            conn.execute(text("ALTER TABLE devices ADD COLUMN quest_id VARCHAR(64)"))
 
 
 def _migrate_scheduled_tasks_schema(engine) -> None:
@@ -98,6 +113,8 @@ def _migrate_scheduled_tasks_schema(engine) -> None:
         return
     cols = {c["name"] for c in insp.get_columns("scheduled_tasks")}
     stmts: list[str] = []
+    if "last_outcome" not in cols:
+        stmts.append("ALTER TABLE scheduled_tasks ADD COLUMN last_outcome VARCHAR(16)")
     if "cron_expr" not in cols:
         stmts.append("ALTER TABLE scheduled_tasks ADD COLUMN cron_expr VARCHAR(128)")
     if "task_kind" not in cols:
@@ -130,6 +147,13 @@ def _migrate_scheduled_tasks_schema(engine) -> None:
         if "enabled" in cols:
             conn.execute(text("UPDATE scheduled_tasks SET enabled = 1 WHERE enabled IS NULL"))
         conn.execute(text("UPDATE scheduled_tasks SET status = 'active' WHERE status = 'pending'"))
+        conn.execute(text("""UPDATE scheduled_tasks SET status='expired'
+            WHERE task_kind='once' AND status='failed' AND result_summary='超过执行窗口未执行'"""))
+        conn.execute(text("""UPDATE scheduled_tasks SET last_outcome=status
+            WHERE last_outcome IS NULL AND status IN ('completed','failed','expired')"""))
+        conn.execute(text("""UPDATE scheduled_tasks SET last_outcome='completed'
+            WHERE task_kind='recurring' AND executed_at IS NOT NULL
+            AND last_outcome IS NULL AND result_summary='设备已确认播完提醒'"""))
     _migrate_scheduled_tasks_drop_legacy_run_at(engine)
 
 
@@ -154,6 +178,7 @@ def _migrate_scheduled_tasks_drop_legacy_run_at(engine) -> None:
         next_run_sel = "next_run_at"
     else:
         next_run_sel = "run_at"
+    outcome_sel = "last_outcome" if "last_outcome" in cols else "NULL"
     session_sel = "session_id" if "session_id" in cols else "NULL"
 
     with engine.begin() as conn:
@@ -170,6 +195,7 @@ def _migrate_scheduled_tasks_drop_legacy_run_at(engine) -> None:
                     next_run_at DATETIME NOT NULL,
                     session_id VARCHAR(36),
                     status VARCHAR(16) NOT NULL DEFAULT 'active',
+                    last_outcome VARCHAR(16),
                     result_summary TEXT,
                     created_at DATETIME NOT NULL,
                     executed_at DATETIME
@@ -182,7 +208,7 @@ def _migrate_scheduled_tasks_drop_legacy_run_at(engine) -> None:
                 f"""
                 INSERT INTO scheduled_tasks_new (
                     id, device_id, description, cron_expr, task_kind, enabled,
-                    next_run_at, session_id, status, result_summary, created_at, executed_at
+                    next_run_at, session_id, status, last_outcome, result_summary, created_at, executed_at
                 )
                 SELECT
                     id,
@@ -194,6 +220,7 @@ def _migrate_scheduled_tasks_drop_legacy_run_at(engine) -> None:
                     {next_run_sel},
                     {session_sel},
                     CASE WHEN status = 'pending' THEN 'active' ELSE status END,
+                    {outcome_sel},
                     result_summary,
                     created_at,
                     executed_at
@@ -329,72 +356,15 @@ def _migrate_memory_to_db(engine) -> None:
         logger.info("已迁移 %d 条记忆到 device_memory 表", migrated)
 
 
-def _migrate_quest_instance_schema(engine) -> None:
-    """剧本实例表迁移到新状态机：success/failed → completed，并移除分数/策略遗留列。
+def _remove_quest_schema(engine) -> None:
+    from sqlalchemy import inspect
 
-    旧状态机 not_started → running → success/failed（带 current_score/strategy_override）；
-    新状态机 not_started → running → completed（仅一次性任务到终态），
-    current_score/strategy_override 两列删除（SQLite 用重建表模式，同
-    _migrate_scheduled_tasks_drop_legacy_run_at 先例）。
-    """
-    from sqlalchemy import inspect, text
-
-    insp = inspect(engine)
-    if "quest_instance" not in insp.get_table_names():
-        return
-    cols = {c["name"] for c in insp.get_columns("quest_instance")}
     with engine.begin() as conn:
-        conn.execute(
-            text("UPDATE quest_instance SET status = 'completed' WHERE status IN ('success', 'failed')")
-        )
-    if "current_score" not in cols:
-        return  # 新库/已迁移：只做状态归一，幂等返回
-
-    logger.info("迁移 quest_instance：移除遗留 current_score/strategy_override 列")
-    with engine.begin() as conn:
-        conn.execute(
-            text(
-                """
-                CREATE TABLE quest_instance_new (
-                    id VARCHAR(36) NOT NULL PRIMARY KEY,
-                    device_id VARCHAR(128) NOT NULL,
-                    playbook VARCHAR(64) NOT NULL DEFAULT 'default',
-                    task_id VARCHAR(64) NOT NULL,
-                    status VARCHAR(16) NOT NULL DEFAULT 'not_started',
-                    started_at DATETIME,
-                    finished_at DATETIME,
-                    result TEXT,
-                    created_at DATETIME,
-                    updated_at DATETIME
-                )
-                """
-            )
-        )
-        conn.execute(
-            text(
-                """
-                INSERT INTO quest_instance_new (
-                    id, device_id, playbook, task_id, status,
-                    started_at, finished_at, result, created_at, updated_at
-                )
-                SELECT
-                    id, device_id, playbook, task_id, status,
-                    started_at, finished_at, result, created_at, updated_at
-                FROM quest_instance
-                """
-            )
-        )
-        conn.execute(text("DROP TABLE quest_instance"))
-        conn.execute(text("ALTER TABLE quest_instance_new RENAME TO quest_instance"))
-        conn.execute(
-            text(
-                "CREATE UNIQUE INDEX IF NOT EXISTS uq_quest_instance_dev_play_task "
-                "ON quest_instance (device_id, playbook, task_id)"
-            )
-        )
-        conn.execute(text("CREATE INDEX IF NOT EXISTS ix_quest_instance_device_id ON quest_instance (device_id)"))
-        conn.execute(text("CREATE INDEX IF NOT EXISTS ix_quest_instance_task_id ON quest_instance (task_id)"))
-        conn.execute(text("CREATE INDEX IF NOT EXISTS ix_quest_instance_status ON quest_instance (status)"))
+        conn.exec_driver_sql("BEGIN IMMEDIATE")
+        conn.exec_driver_sql("DROP TABLE IF EXISTS quest_instance")
+        conn.exec_driver_sql("DROP TABLE IF EXISTS quest_instance_new")
+        if "quest_id" in {c["name"] for c in inspect(conn).get_columns("devices")}:
+            conn.exec_driver_sql("ALTER TABLE devices DROP COLUMN quest_id")
 
 
 def _remove_usage_schema(engine) -> None:
@@ -419,9 +389,10 @@ def init_database() -> None:
     _remove_usage_schema(engine)
     _migrate_legacy_schema(engine)
     Base.metadata.create_all(bind=engine)
+    _remove_conversation_roles(engine)
     _migrate_devices_schema(engine)
     _migrate_scheduled_tasks_schema(engine)
-    _migrate_quest_instance_schema(engine)
+    _remove_quest_schema(engine)
     from deskbot_server.db.device_ownership import migrate_device_ownership
 
     migrate_device_ownership(engine)

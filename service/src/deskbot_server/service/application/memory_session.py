@@ -5,7 +5,6 @@ from __future__ import annotations
 import asyncio
 import json
 import logging
-import re
 import uuid
 from collections import OrderedDict
 
@@ -17,7 +16,8 @@ logger = logging.getLogger("deskbot-server")
 
 
 class MemorySession:
-    def __init__(self, device_id):
+    def __init__(self, device_id, *, enabled=True):
+        self.enabled = enabled
         self.device_id = device_id
         self.session_id = uuid.uuid4().hex
         self.epoch = None
@@ -39,11 +39,13 @@ class MemorySession:
         self.changed.set()
 
     async def start(self):
+        if not self.enabled:
+            return
         self.epoch = await asyncio.to_thread(memory.memory_epoch, self.device_id)
         self.worker = asyncio.create_task(self._run())
 
     def offer(self, action, data):
-        if self.invalidated:
+        if not self.enabled or self.invalidated:
             return
         if action not in {"input.transcript.done", "output.transcript.done", "memory.action", "memory.playback"}:
             return
@@ -55,6 +57,8 @@ class MemorySession:
         self.queue.put_nowait((action, value))
 
     async def prepare(self, turn_id, observation, *, budget=4000):
+        if not self.enabled or self.invalidated:
+            return ""
         self.observations[turn_id] = observation
         while len(self.observations) > 128:
             self.observations.popitem(last=False)
@@ -71,19 +75,35 @@ class MemorySession:
         return await self.context(turn_id, observation, budget=budget)
 
     async def context(self, turn_id, observation, *, budget=4000):
-        if budget < 200 or self.invalidated:
+        if not self.enabled or self.invalidated or budget < 200:
             return ""
         event_id = self.input_events.get(turn_id)
-        if event_id and observation.get("speaker", {}).get("state") != "found":
-            source = await asyncio.to_thread(memory.read_chat, self.device_id, event_id, context=0)
-            if source["event"].get("person_id") and source["event"]["identity_basis"] == "self_declared":
-                observation = {**observation, "speaker": {"state": "found", "name": source["event"]["actor"]}}
-        context = await asyncio.to_thread(memory.person_context, self.device_id, observation, budget=max(0, budget-180), expected_epoch=self.epoch)
+        question = ""
+        if event_id:
+            record = await asyncio.to_thread(memory.read_chat, self.device_id, event_id, context=0)
+            question = record["event"]["text"]
+        context = await asyncio.to_thread(memory.person_context, self.device_id, observation, budget=max(0, budget-180),
+                                          expected_epoch=self.epoch, question=question, current_event=event_id)
         profiles = json.loads(context.split("\n", 1)[1])
-        await self.link_sources(turn_id, [sid for profile in profiles for entry in profile["entries"] for sid in entry["source_ids"]])
+        sources = [sid for profile in profiles for entry in profile["entries"] for sid in entry["source_ids"]]
+        speaker = next((p for p in profiles if p["role"] == "speaker"), None)
+        if speaker and question:
+            history = await asyncio.to_thread(memory.recall_events, self.device_id, speaker["person_id"], question, event_id)
+            for record in history:
+                line = "\n本人历史发言：" + json.dumps(record, ensure_ascii=False)
+                if len(context) + len(line) + 90 <= budget:
+                    context += line
+                    sources.append(record["id"])
+        await self.link_sources(turn_id, sources)
         if event_id:
             context += "\n本轮用户发言来源事件编号：" + event_id
         return context
+
+    async def speaker_for_tool(self, turn_id):
+        if not self.enabled or self.invalidated or self.current_turn != turn_id:
+            return None
+        return await asyncio.to_thread(memory.resolve_speaker, self.device_id, self.observations.get(turn_id, {}),
+                                       expected_epoch=self.epoch)
 
     async def link_sources(self, turn_id, source_ids):
         # Earlier tool results remain in this upstream conversation even when a
@@ -146,14 +166,6 @@ class MemorySession:
             person = await asyncio.to_thread(memory.resolve_speaker, self.device_id, self.observations.get(turn_id, {}), expected_epoch=self.epoch)
             if person:
                 basis = "voice"
-        if action == "input.transcript.done" and person is None:
-            # An explicit self-introduction is a different attribution basis
-            # from face/voice inference. Do not infer names from other clauses.
-            declaration = re.search(r"(?:^|[，,。\s])我(?:叫|的名字是)([^，,。！!？?；;\n]{1,12})(?:[，,。！!；;]|$)", text.strip())
-            if (declaration and not any(w in text for w in ("如果", "假如", "他说", "她说", "开玩笑", "“", '"'))
-                    and not any(w in declaration[1] for w in ("喜欢", "住在", "正在", "准备", "想要"))):
-                person = await asyncio.to_thread(memory.ensure_person, self.device_id, declaration[1].strip(), expected_epoch=self.epoch)
-                basis = "self_declared"
         if action != "input.transcript.done" and turn_id in self.input_events:
             source = await asyncio.to_thread(memory.read_chat, self.device_id, self.input_events[turn_id], context=0)
             if pid := source["event"].get("person_id"):
@@ -181,6 +193,8 @@ class MemorySession:
                     break
 
     async def attribute_enrollment(self, person_id, turn_id):
+        if not self.enabled:
+            return
         await self.flush()
         event_id = self.input_events.get(turn_id)
         if event_id and await asyncio.to_thread(memory.attribute_self_introduction, self.device_id, event_id, person_id, expected_epoch=self.epoch):

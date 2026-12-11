@@ -1,8 +1,8 @@
 """设备数据清除：删除某台设备的全部云端数据。
 
 **保留绑定与设备设置**——``devices`` 行上的 ``display_name`` / ``volume`` /
-``asr``·``tts``·``llm`` 的 provider 与 param / ``quest_id`` 一概不动，只清「跑出来的
-内容数据」：记忆、对话、人脸与声纹档案、提醒、剧本进度、米家授权、
+``asr``·``tts``·``llm`` 的 provider 与 param 一概不动，只清「跑出来的
+内容数据」：记忆、对话、人脸与声纹档案、提醒、米家授权、
 ``data/{device_id}/`` 目录。
 
 刻意为空转的几处（勿"顺手修好"）：
@@ -19,7 +19,7 @@ import shutil
 from collections.abc import Callable
 from typing import Any
 
-from deskbot_server.dao import device_memory_mapper, quest_mapper
+from deskbot_server.dao import device_memory_mapper
 from deskbot_server.dao import device_session_mapper as session_mapper
 from deskbot_server.dao.memory_file_store import device_guard
 from deskbot_server.service import (
@@ -43,7 +43,6 @@ def _db_steps(device_id: str) -> list[tuple[str, Callable[[], int]]]:
         # 顺序有要求：device_session_message 无 device_id，靠 session_id 关联子查询定位
         ("session_messages", lambda: session_mapper.delete_messages_by_device(device_id)),
         ("sessions", lambda: session_mapper.delete_sessions_by_device(device_id)),
-        ("quest_instances", lambda: quest_mapper.delete_instances_by_device(device_id)),
     ]
 
 

@@ -1,7 +1,7 @@
 import json
 from unittest.mock import AsyncMock
 
-from deskbot_server.dao.conversation_mapper import get_conversation, replace_roles, set_conversation
+from deskbot_server.dao.conversation_mapper import get_conversation, set_conversation
 from deskbot_server.service import conversation_service as service
 from tests.test_controller_auth import _login
 from tests.test_controller_auth import api_client as api_client
@@ -39,8 +39,7 @@ def test_provisioning_updates_only_selected_device_and_reconnects_once(api_clien
         assert response.json() == {"ok": True, "device_id": "device-other", "model": "agent+A", "voice": "voice/B"}
     config = service.flecket_config("device-other")
     assert config.url == "wss://flecket.cn/v1/realtime?model=agent%2BA"
-    assert (config.api_key, config.voice, config.camera) == ("device-secret", "voice/B", True)
-    assert json.loads(get_conversation("device-other")["conversation_param"])["agent"]["persona"] == "小歪"
+    assert (config.api_key, config.voice, config.camera, config.agent.persona) == ("device-secret", "voice/B", True, "小歪")
     assert service.moss_config("device-other").api_key == "moss-secret"
     assert get_conversation("device-owner") == owner_before
     reconnect.assert_awaited_once_with("device-other")
@@ -61,25 +60,6 @@ def test_invalid_provisioning_and_conflicts_do_not_overwrite_settings(api_client
         assert response.status_code == 422 and "device-secret" not in response.text
     assert api_client.put(PATH, headers=AUTH, json={"model": "a"}).status_code == 422
     assert api_client.put(PATH.replace("device-other", "missing"), headers=AUTH, json=BODY).status_code == 404
-    monkeypatch.setattr(service, "update_flecket_settings", lambda *args: 0)
+    monkeypatch.setattr(service, "update_conversation", lambda *args: 0)
     assert api_client.put(PATH, headers=AUTH, json=BODY).status_code == 409
     assert get_conversation("device-other") == before
-
-def test_provisioning_honors_active_roles(api_client, monkeypatch):
-    monkeypatch.setenv(ENV, "provisioning-test-token")
-    reconnect = AsyncMock()
-    monkeypatch.setattr(service, "reconnect_conversation", reconnect)
-    active = {"id": "pilot", "enabled": True, "model": "old", "prompt": "小歪"}
-    inactive = {"id": "guest", "enabled": False, "model": "other", "prompt": "你好"}
-    assert replace_roles("device-other", None, json.dumps([active, inactive]))
-    assert api_client.put(PATH, headers=AUTH, json=BODY).status_code == 200
-    config = service.flecket_config("device-other")
-    assert config.url.endswith("?model=agent%2BA") and config.voice == "voice/B" and config.prompt == "小歪"
-    row = get_conversation("device-other")
-    assert json.loads(row["agent_roles"]) == [{**active, "model": BODY["model"]}, inactive]
-    moss_roles = json.dumps([{**active, "model": "moss-live-1.1"}, inactive])
-    assert replace_roles("device-other", row["agent_roles"], moss_roles)
-    assert api_client.put(PATH, headers=AUTH, json={**BODY, "model": "next"}).status_code == 200
-    assert get_conversation("device-other")["agent_roles"] == moss_roles
-    assert service.conversation_provider("device-other") == "moss-live"
-    reconnect.assert_awaited_once_with("device-other")

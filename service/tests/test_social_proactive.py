@@ -1,6 +1,5 @@
 """社交主动问候：LiveService 节流调度 + SocialProactiveRunner + run_chat_turn 行为。
 
-调度分支沿用 test_quest_proactive.py 的 FakeHub / FakeRunner 隔离；
 chat_flow 行为（社交轮静默退出 / last_talk 打点）用 FakeChat 直驱 run_chat_turn。
 """
 
@@ -57,53 +56,48 @@ def _reset_live() -> None:
     LiveService.reset_instance()
 
 
-def _new_live(monkeypatch, *, quest: bool = True, social: bool = True, runner_result: bool = True):
-    """隔离的 LiveService：可选绑定 quest/social FakeRunner，live_mode 恒开。"""
+def _new_live(monkeypatch, *, social: bool = True, runner_result: bool = True):
+    """隔离的 LiveService：可选绑定 社交 FakeRunner，live_mode 恒开。"""
     from deskbot_server.service.live_service import LiveService
 
     monkeypatch.setattr("deskbot_server.service.live_service.get_live_mode", lambda dev: True)
     _reset_live()
     svc = LiveService()
     hub = FakeHub()
-    quest_runner = FakeRunner(result=runner_result) if quest else None
     social_runner = FakeRunner(result=runner_result) if social else None
     svc.bind(hub)
-    if quest_runner is not None:
-        svc.bind_quest_runner(quest_runner)
     if social_runner is not None:
         svc.bind_social_runner(social_runner)
-    return svc, hub, quest_runner, social_runner
+    return svc, hub, social_runner
 
 
 # ---------------------------------------------------------------------------
-# LiveService 调度（社交与 quest 并列）
+# LiveService 主动问候调度
 # ---------------------------------------------------------------------------
 
 
-def test_social_spawned_after_cold_and_quest_deferred(monkeypatch):
-    svc, hub, quest, social = _new_live(monkeypatch)
+def test_social_spawned_after_cold(monkeypatch):
+    svc, hub, social = _new_live(monkeypatch)
     _patch_faces(monkeypatch, ["小明"])
 
     async def _go():
         hub.set_convo_ts("dev1", time.time())  # 刚对话过 → 不触发
-        await svc._maybe_quest_attempt("dev1")
+        await svc._check_social_greeting("dev1")
         await asyncio.sleep(0.05)
-        assert social.calls == [] and quest.calls == []
-        # 冷场成立 → 社交优先 spawn，本 tick 不再起 quest
-        await svc._maybe_quest_attempt("dev2")
+        assert social.calls == []
+        await svc._check_social_greeting("dev2")
         await asyncio.sleep(0.05)
         assert social.calls == ["dev2"]
-        assert quest.calls == []  # 同 tick social 已占坑
 
     asyncio.run(_go())
 
 
 def test_social_no_known_face_cooldown(monkeypatch):
-    svc, hub, quest, social = _new_live(monkeypatch, quest=False)
+    svc, hub, social = _new_live(monkeypatch)
     _patch_faces(monkeypatch, [])  # 无已识别已知用户
 
     async def _go():
-        await svc._maybe_quest_attempt("dev1")
+        await svc._check_social_greeting("dev1")
         await asyncio.sleep(0.05)
         assert social.calls == []
         assert svc._social_next_ok.get("dev1", 0.0) > time.monotonic()  # 60s 空转冷却
@@ -114,47 +108,33 @@ def test_social_no_known_face_cooldown(monkeypatch):
 def test_social_gap_limits_and_face_change_retry(monkeypatch):
     from deskbot_server.service.live_service import SOCIAL_RETRY_GAP_SEC
 
-    svc, hub, quest, social = _new_live(monkeypatch, quest=False)
+    svc, hub, social = _new_live(monkeypatch)
     _patch_faces(monkeypatch, ["小明"])
 
     async def _go():
-        svc._quest_last_check.pop("dev1", None)  # 绕过 5s 检查节流
-        await svc._maybe_quest_attempt("dev1")
+        svc._social_last_check.pop("dev1", None)  # 绕过 5s 检查节流
+        await svc._check_social_greeting("dev1")
         await asyncio.sleep(0.05)
         assert social.calls == ["dev1"]
         # 间隔不足（同面孔 300s 内）不重复
-        svc._quest_last_check.pop("dev1", None)
-        await svc._maybe_quest_attempt("dev1")
+        svc._social_last_check.pop("dev1", None)
+        await svc._check_social_greeting("dev1")
         await asyncio.sleep(0.05)
         assert social.calls == ["dev1"]
         # 面孔集合变化 + 超过 RETRY_GAP → 允许提前重试（返回的老朋友 / 新面孔）
         svc._social_last_attempt_m["dev1"] = time.monotonic() - SOCIAL_RETRY_GAP_SEC - 10
         svc._social_last_names["dev1"] = frozenset({"小红"})
         _patch_faces(monkeypatch, ["小明"])
-        svc._quest_last_check.pop("dev1", None)
-        await svc._maybe_quest_attempt("dev1")
+        svc._social_last_check.pop("dev1", None)
+        await svc._check_social_greeting("dev1")
         await asyncio.sleep(0.05)
         assert social.calls == ["dev1", "dev1"]
 
     asyncio.run(_go())
 
 
-def test_social_no_runner_keeps_quest_behavior(monkeypatch):
-    """不绑 social runner → 只走 quest（旧行为不变）。"""
-    svc, hub, quest, social = _new_live(monkeypatch, social=False)
-    _patch_faces(monkeypatch, ["小明"])
-
-    async def _go():
-        await svc._maybe_quest_attempt("dev1")
-        await asyncio.sleep(0.05)
-        assert quest.calls == ["dev1"]
-        assert social is None
-
-    asyncio.run(_go())
-
-
 def test_on_face_tick_wires_social(monkeypatch):
-    svc, hub, quest, social = _new_live(monkeypatch, quest=False)
+    svc, hub, social = _new_live(monkeypatch)
     _patch_faces(monkeypatch, ["小明"])
 
     async def _go():
@@ -301,7 +281,7 @@ def _run_turn(monkeypatch, chat, user_text, *, device_id="dev_chat", known_users
     monkeypatch.setattr(cf, "_run_pb_playback", _fake_playback)
 
     async def _go():
-        return await cf.run_chat_turn(dl, chat, user_text, device_id=device_id, force_voice=True)
+        return await cf._run_chat_turn_unarbitrated(dl, chat, user_text, device_id=device_id, force_voice=True)
 
     return asyncio.run(_go()), dl
 
@@ -334,10 +314,10 @@ def test_user_round_stamps_last_talk(temp_env, monkeypatch):
 
 
 def test_system_rounds_do_not_stamp(temp_env, monkeypatch):
-    """三种系统前缀轮（定时/剧情/主动问候）都不打点 last_talk。"""
+    """定时和主动问候轮都不打点 last_talk。"""
     from deskbot_server.service.application import chat_flow as cf
 
-    for prefix in ("[系统定时任务]", "[系统剧情推进]", "[系统主动问候]"):
+    for prefix in ("[系统定时任务]", "[系统主动问候]"):
         chat = _FakeChat(json.dumps({"need_reply": False, "tts": "", }, ensure_ascii=False))
         _run_turn(monkeypatch, chat, f"{prefix} 试试", known_users=("小明",))
         assert not (temp_env / "dev_chat" / "user_last_talk_小明.txt").exists(), prefix

@@ -141,7 +141,7 @@ def test_user_management_api_requires_developer(temp_db):
 
 
 def test_dev_menu_apis_require_developer(temp_db):
-    """开发者选项（表情设计/剧情设计）的全部写 API 仅开发者可调用。
+    """开发者选项（表情设计）的全部写 API 仅开发者可调用。
 
     读接口例外：GET /api/face_expr_scenes、GET /api/emotion_expr_map 供消费端
     首页 3D 表情预览使用，普通用户应可达（无设备时 400 校验错误而非 403）。
@@ -164,11 +164,6 @@ def test_dev_menu_apis_require_developer(temp_db):
 
     # ── 普通用户：开发者菜单全部写 API → 403 ──
     blocked = [
-        ("GET", "/api/quest/playbooks"),
-        ("POST", "/api/quest/playbooks"),
-        ("DELETE", "/api/quest/playbooks/whatever"),
-        ("POST", "/api/quest/playbooks/whatever/tasks"),
-        ("POST", "/api/quest/playbooks/whatever/simulate/t1"),
         ("POST", "/api/face_expr_scenes"),
         ("POST", "/api/emotion_expr_map"),
         ("GET", "/api/face_mouth_by_phoneme"),
@@ -192,10 +187,8 @@ def test_dev_menu_apis_require_developer(temp_db):
 
     # ── 开发者：可访问页面与列表 API ──
     assert dev.get("/expr").status_code == 200
-    assert dev.get("/quest").status_code == 200
-    resp = dev.get("/api/quest/playbooks")
-    assert resp.status_code == 200
-    assert resp.get_json()["ok"] is True
+    for path in ("/quest", "/api/quest/playbooks"):
+        assert dev.get(path).status_code == 404
 
 
 def test_local_service_management_is_removed(temp_db):

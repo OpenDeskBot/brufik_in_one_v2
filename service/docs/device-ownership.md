@@ -4,7 +4,7 @@
 
 ## 规则与实现
 
-账号只拥有设备；设备拥有记忆、提醒、人脸/声纹档案、对话、剧情运行状态、媒体、米家授权及设备目录中的人物记录。人物名字、`person_id` 和对话角色不等于账号所有权，不用它们跨设备找数据。默认模板、共享素材和模型进程属于服务公共资源。
+账号只拥有设备；设备拥有记忆、提醒、人脸/声纹档案、对话、媒体、米家授权及设备目录中的人物记录。人物名字、`person_id` 和对话角色不等于账号所有权，不用它们跨设备找数据。默认模板、共享素材和模型进程属于服务公共资源。
 
 - `devices` 允许所有者为空，以表达未绑定设备；首次连接或首次产生业务数据登记设备身份，不绑定虚构账号。
 - 解绑保留设备行、配置、数据和文件；重新绑定原子更新所有者，竞争绑定只有一个账号成功。清除数据与解绑是两个独立操作。
@@ -31,7 +31,7 @@
 
 ```bash
 .venv/bin/ruff check src
-.venv/bin/pytest tests/test_device_ownership.py tests/test_memory_store.py tests/test_face_profiles_store.py tests/test_voiceprint_service.py tests/test_session_store.py tests/test_scheduled_task.py tests/test_auth.py tests/test_device_clear_data.py tests/test_quest_service.py tests/test_quest_db_migration.py tests/test_controller_auth.py tests/test_device_data.py tests/test_pb_and_camera.py -q
+.venv/bin/pytest tests/test_device_ownership.py tests/test_memory_store.py tests/test_face_profiles_store.py tests/test_voiceprint_service.py tests/test_session_store.py tests/test_scheduled_task.py tests/test_auth.py tests/test_device_clear_data.py tests/test_quest_db_migration.py tests/test_controller_auth.py tests/test_device_data.py tests/test_pb_and_camera.py -q
 ```
 
 本地 `data/opendesk.db` 使用 SQLite 只读连接备份到临时库后，执行两次完整 `init_database()`：7 张业务表的记录数不变，外键检查无错误。副本中有 2 条提醒引用已删除会话，已按上述规则解除失效引用；原数据库不变。

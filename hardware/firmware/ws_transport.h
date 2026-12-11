@@ -14,7 +14,7 @@
 
 /** 实时链路 TX 类型：state / audio 经 FIFO 发送。相机使用独立连接。 */
 enum class WsTxType : uint8_t {
-  kState = 0,   // pb_ack / boot_connect / audio_cancel
+  kState = 0,   // device_hello / pb_ack / rom_result
   kAudio = 1,   // Opus batch / flush
 };
 
@@ -66,6 +66,7 @@ bool ws_transport_enqueue_state(const char* json);
 bool ws_transport_enqueue_audio(const char* json, const uint8_t* bin, size_t bin_len);
 
 /** Negotiated per main connection; reset before reconnect. */
+bool ws_transport_media_profile(void);
 bool ws_transport_compact_supported(void);
 bool ws_transport_binary_audio_supported(void);
 bool ws_transport_enqueue_ack(const JsonDocument& ack);

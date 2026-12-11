@@ -1,14 +1,14 @@
 """主动社交问候推进：冷场且识别到认识的人在面前时，发起一轮「主动问候」轮。
 
-由 LiveService（on_face_tick 冷场判定，与 quest 共用节流通道）调度调用。识别到
+由 LiveService（on_face_tick 冷场判定）调度调用。识别到
 已知用户时 system prompt 会自动注入按人档案/今日记录与「你的当前任务」规则
 （client/llm/utils.py 的 llm_user_social_context / llm_social_active_tasks
-附录），因此这里只需像 QuestProactiveRunner 一样发起一轮 run_chat_turn：LLM
+附录），因此这里只需发起一轮 run_chat_turn：LLM
 依据规则自行判断此刻是否该主动问候/关心——该开口就先调 update_daily_task
 记账再口播；无话可说时不输出任何文字，静默退出。
 
 user_text 以 ``_SOCIAL_PROACTIVE_PREFIX``（[系统主动问候]）开头：chat_flow 对社交
-前缀轮**不**强制开口（区别于定时/剧情轮），并把 meta 汇报类文案兜底为静默，
+前缀轮**不**强制开口（区别于定时轮），并把 meta 汇报类文案兜底为静默，
 避免「已问候」式文案被照字朗读。
 """
 

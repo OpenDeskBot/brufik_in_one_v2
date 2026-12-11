@@ -23,6 +23,7 @@ _STATUS_ACTIVE = "active"
 _STATUS_RUNNING = "running"
 _STATUS_COMPLETED = "completed"
 _STATUS_FAILED = "failed"
+_STATUS_EXPIRED = "expired"
 
 _TASK_ONCE = "once"
 _TASK_RECURRING = "recurring"
@@ -282,7 +283,7 @@ def update_scheduled_task(task_id: str, *, device_id: str | None = None, descrip
                     raise ValueError("相对延迟只用于一次性提醒，周期提醒请使用 cron")
                 task_kind = _TASK_ONCE
             row.status = _STATUS_ACTIVE
-            row.executed_at = row.result_summary = None
+            row.executed_at = row.result_summary = row.last_outcome = None
             if enabled is None:
                 row.enabled = True
         if task_kind is not None:
@@ -291,8 +292,9 @@ def update_scheduled_task(task_id: str, *, device_id: str | None = None, descrip
             if not isinstance(enabled, bool):
                 raise ValueError("enabled 必须为布尔值")
             row.enabled = enabled
-            if row.enabled and row.status in (_STATUS_COMPLETED, _STATUS_FAILED):
+            if row.enabled and row.status in (_STATUS_COMPLETED, _STATUS_FAILED, _STATUS_EXPIRED):
                 row.status = _STATUS_ACTIVE
+                row.executed_at = row.result_summary = row.last_outcome = None
         if session_id is not None:
             row.session_id = session_id.strip() or None
             _validate_session(device_id, row.session_id, transaction=tx)
@@ -383,17 +385,22 @@ def execute_schedule_task_tool(
 
 
 def expire_overdue_active_tasks(*, lookback_minutes: float = 5.0) -> int:
-    """一次性任务超过回溯窗口未执行则标为失败；周期性任务跳到下一触发点。"""
+    """一次性任务超过回溯窗口未执行则标为失效；周期性任务跳到下一触发点。"""
     now = cst_now()
     cutoff = now - timedelta(minutes=max(1.0, float(lookback_minutes)))
     with db_transaction() as tx:
         rows = mapper.pending(_sql_time(cutoff), None, 10000, transaction=tx)
         for row in rows:
+            failed_this_run = (row.last_outcome == _STATUS_FAILED and row.executed_at is not None
+                               and _as_cst(row.executed_at) >= _as_cst(row.next_run_at))
+            if not failed_this_run:
+                row.last_outcome = _STATUS_EXPIRED
+                row.result_summary = "超过执行窗口未执行"
+                row.executed_at = None
             if row.task_kind == _TASK_RECURRING:
                 row.next_run_at = compute_next_run(row.cron_expr, base=now)
             else:
-                row.status, row.enabled = _STATUS_FAILED, False
-                row.executed_at, row.result_summary = now, "超过执行窗口未执行"
+                row.status, row.enabled = row.last_outcome, False
             _save_task(row, tx)
         return len(rows)
 
@@ -411,6 +418,10 @@ def claim_due_tasks(*, limit: int = 10, lookback_minutes: float = 5.0) -> list[d
         return claimed
 
 
+def retry_failed_delivery(task_id: str, reason: str) -> None:
+    mapper.retry_failed_delivery(task_id, reason[:4000], _sql_time(cst_now()))
+
+
 def finish_scheduled_task(task_id: str, *, ok: bool, summary: str | None = None) -> None:
     tid = str(task_id or "").strip()
     if not tid:
@@ -421,12 +432,13 @@ def finish_scheduled_task(task_id: str, *, ok: bool, summary: str | None = None)
             return
         now = cst_now()
         row.executed_at = now
+        row.last_outcome = _STATUS_COMPLETED if ok else _STATUS_FAILED
         row.result_summary = (summary or "")[:4000] or None
         if row.task_kind == _TASK_RECURRING and row.enabled:
             row.status = _STATUS_ACTIVE
             row.next_run_at = compute_next_run(row.cron_expr, base=now + timedelta(seconds=1))
         else:
-            row.status = _STATUS_COMPLETED if ok else _STATUS_FAILED
+            row.status = row.last_outcome
             row.enabled = False
         _save_task(row, tx)
 
@@ -437,7 +449,7 @@ def _sql_time(value):
 
 def _save_task(row, tx):
     mapper.save(row.id, row.description, row.cron_expr, row.task_kind, bool(row.enabled), _sql_time(row.next_run_at),
-                row.session_id, row.status, row.result_summary, _sql_time(row.executed_at), row.device_id, transaction=tx)
+                row.session_id, row.status, row.last_outcome, row.result_summary, _sql_time(row.executed_at), row.device_id, transaction=tx)
 
 
 def _task_to_dict(row: ScheduledTask) -> dict[str, Any]:
@@ -452,6 +464,7 @@ def _task_to_dict(row: ScheduledTask) -> dict[str, Any]:
         "next_run_at": format_cst(row.next_run_at),
         "session_id": row.session_id,
         "status": row.status,
+        "last_outcome": row.last_outcome,
         "result_summary": row.result_summary,
         "created_at": format_cst(row.created_at),
         "executed_at": format_cst(row.executed_at),

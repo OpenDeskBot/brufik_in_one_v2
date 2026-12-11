@@ -1,0 +1,22 @@
+{
+  "status": "passed",
+  "scope": "design_contract_only",
+  "tests_run": 35,
+  "event_types": 61,
+  "curated_wire_events": 65,
+  "continuous_turns_in_abstract_model": 50,
+  "validated_files_sha256": {
+    "protocol.md": "4ff4707a99dc88b6d76523ede3f4e645b545f81b1909f07cdaf75f5b425321ab",
+    "schemas.json": "b6886f4d686ae241aae66db8abe4fdfcd8fb8f38c0e254d9652ba40489acf183",
+    "examples.json": "c21c8f4c4660169ca39178addc3c910f8e1ce0fbf5d92a2abbc067d9e5f8792e",
+    "verify_contract.py": "e3170ab2e585fa32863f584dcc2bc4d39950fbb704821345aa8feb98a4b9d159"
+  },
+  "not_verified": [
+    "production_server_implementation",
+    "native_model_quality",
+    "real_network_latency",
+    "acoustic_echo_cancellation",
+    "physical_playback",
+    "page_rendering"
+  ]
+}

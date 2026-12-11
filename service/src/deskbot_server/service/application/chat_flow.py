@@ -46,13 +46,7 @@ if TYPE_CHECKING:
 logger = logging.getLogger("deskbot-server")
 
 _SCHEDULED_TASK_PREFIX = "[系统定时任务]"
-_QUEST_PROACTIVE_PREFIX = "[系统剧情推进]"
-# 社交/剧情主动轮：不进 _SYSTEM_INITIATED_PREFIXES —— 不强制开口，
-# LLM 判定此刻无话可说时不输出任何文字（静默退出，区别于定时轮必须口播）
-# （剧情任务重构后日常/长期任务永续 running，是否开口须由模型结合今日记录判断）
 _SOCIAL_PROACTIVE_PREFIX = "[系统主动问候]"
-_SYSTEM_INITIATED_PREFIXES = (_SCHEDULED_TASK_PREFIX, _QUEST_PROACTIVE_PREFIX)
-_ALL_SYSTEM_PREFIXES = _SYSTEM_INITIATED_PREFIXES + (_SOCIAL_PROACTIVE_PREFIX,)
 
 _EXPLICIT_SILENCE_PATTERNS = (
     "别说话", "不要说话", "不用回答", "不用回复", "安静一下", "保持安静", "你安静", "请安静",
@@ -413,8 +407,7 @@ def _cap_session_line(text: str) -> str:
 def _session_user_text(user_text: str, *, is_system_round: bool) -> str:
     """系统轮归档进会话历史时的紧凑形式。
 
-    整段系统指令以 ``role=user`` 进历史会污染模型上下文——它会把「剧情任务 prompt
-    原文」当成主人说过的话，也会让主动轮的指令在后续每轮被反复喂回。这里只留可
+    整段系统指令以 ``role=user`` 进历史会污染模型上下文——它会把系统指令原文当成主人说过的话，也会让主动轮的指令在后续每轮被反复喂回。这里只留可
     辨识的最小标识（任务号/人物），用户真实语音轮原样返回。
 
     **幂等**：对已压缩过的文本再调用必须返回原值。清洗脚本会反复跑，非幂等会让
@@ -425,18 +418,6 @@ def _session_user_text(user_text: str, *, is_system_round: bool) -> str:
         return text
     if text.startswith(_SCHEDULED_TASK_PREFIX):
         return f"{_SCHEDULED_TASK_PREFIX} {_scheduled_task_description(text)}".strip()
-    if text.startswith(_QUEST_PROACTIVE_PREFIX):
-        # 原始形态含任务号：重构前 ``[g_city] 位置``、重构后 ``[g_task3]（长期）``。
-        # id 限定 ASCII——``\w`` 会匹配中文，把前缀 ``[系统剧情推进]`` 自己吞掉。
-        rest = text[len(_QUEST_PROACTIVE_PREFIX):].strip()
-        m = re.search(r"\[([A-Za-z0-9_]+)\]\s*([^\n]*)", rest)
-        if m:
-            label = m.group(2).strip()
-            inner = re.match(r"^（([^）]+)）", label)
-            label = inner.group(1) if inner else label.split("：")[0].split(":")[0].strip()
-            return f"{_QUEST_PROACTIVE_PREFIX} {m.group(1)} {label[:_SESSION_LABEL_MAX]}".strip()
-        # 没有任务号：已是紧凑形式（如 ``g_city 位置``）或未知形态，按首行截断保留
-        return f"{_QUEST_PROACTIVE_PREFIX} {_cap_session_line(rest)}".strip()
     if text.startswith(_SOCIAL_PROACTIVE_PREFIX):
         rest = text[len(_SOCIAL_PROACTIVE_PREFIX):].strip()
         m = re.search(r"认识的人（([^）]+)）", rest)
@@ -877,8 +858,6 @@ def _interaction_kind(user_text: str) -> InteractionKind:
     text = str(user_text or "").strip()
     if text.startswith(_SCHEDULED_TASK_PREFIX):
         return InteractionKind.SCHEDULED
-    if text.startswith(_QUEST_PROACTIVE_PREFIX):
-        return InteractionKind.QUEST
     if text.startswith(_SOCIAL_PROACTIVE_PREFIX):
         return InteractionKind.SOCIAL
     return InteractionKind.USER
@@ -988,9 +967,8 @@ async def _run_chat_turn_unarbitrated(
     tts_prefetch = None
     interim_tasks: list[asyncio.Task] = []
     is_scheduled = _is_scheduled_task_user_text(user_text)
-    is_quest_proactive = str(user_text or "").strip().startswith(_QUEST_PROACTIVE_PREFIX)
     is_social_proactive = str(user_text or "").strip().startswith(_SOCIAL_PROACTIVE_PREFIX)
-    is_system_round = is_scheduled or is_quest_proactive or is_social_proactive
+    is_system_round = is_scheduled or is_social_proactive
     sched_desc = _scheduled_task_description(user_text) if is_scheduled else ""
 
     # 语音轮在 asr 完成后「一次性装配」user 消息（含该时刻的人脸识别）：
@@ -1347,11 +1325,7 @@ async def _run_chat_turn_unarbitrated(
             )
         if is_scheduled:
             need_reply = True  # 定时提醒轮必须开口，禁止静默
-        # 剧情/社交主动轮允许静默退出：剧情任务（尤其永续的日常/长期）推进与否由
-        # 模型依据 system 里的任务与今日记录判断（不输出任何文字即静默收尾，
-        # 下方兜底口播语仅在需要开口且文本为空/汇报腔时启用）。
-        # 社交轮额外：meta 汇报语/空文案一律按不开口处理
-        # （防「已问候」类汇报语被照字朗读；有动作则走下方静默分支只下发动作）
+        # 社交问候允许静默，避免朗读内部汇报。
         if is_social_proactive and _social_tts_looks_like_meta_report(reply_text):
             need_reply = False
 
@@ -1439,7 +1413,7 @@ async def _run_chat_turn_unarbitrated(
             await _save_history()
 
         # 用户发起的对话轮识别出已知用户 → 打点该用户「上次对话时间」。
-        # 系统前缀轮（定时提醒/剧情推进/主动问候）是机器人单方面开口，不计为对话；
+        # 系统前缀轮（定时提醒/主动问候）是机器人单方面开口，不计为对话；
         # LLM 判定无需回复（need_reply=false）的轮次也算对话（用户确实说了话）。
         if device_id and recognized_users and not is_system_round and result.status != "error":
             from deskbot_server.dao.user_social_store import stamp_user_last_talk
@@ -1535,17 +1509,13 @@ async def _run_chat_turn_unarbitrated(
             return result
 
         playback_text = (reply_text or "").strip()
-        if (is_scheduled or is_quest_proactive) and (
+        if is_scheduled and (
             not playback_text or _scheduled_tts_looks_like_meta_report(playback_text)
         ):
-            playback_text = (
-                _scheduled_reminder_tts(sched_desc)
-                if is_scheduled
-                else "主人，来和我一起推进一个小任务好吗？"
-            )
+            playback_text = _scheduled_reminder_tts(sched_desc)
             logger.info(
-                "[scheduler] 系统轮使用兜底口播语 device_id=%s req=%s tts=%r is_quest=%s",
-                device_id, request_id, playback_text, is_quest_proactive,
+                "[scheduler] 系统轮使用兜底口播语 device_id=%s req=%s tts=%r",
+                device_id, request_id, playback_text,
             )
         if not playback_text:
             # 无口播文本：看决策模型是否给出了动作（有则用占位 TTS 播动作链）

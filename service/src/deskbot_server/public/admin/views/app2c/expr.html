@@ -1,5 +1,5 @@
 {% extends "base_2c.html" %}
-{% block page_title %}表情设计与安装 · 小歪{% endblock %}
+{% block page_title %}表情设计 · 小歪{% endblock %}
 {% block extra_head %}
 <script src="{{ url_for('static', filename='vendor/vue.global.prod.min.js') }}"></script>
 <script src="{{ url_for('static', filename='face-library-preview.js') }}"></script>
@@ -14,7 +14,7 @@
 {% endblock %}
 {% block content %}
 <div id="faceLibrary" class="face-import">
-  <div class="pagehd"><div><h1>表情设计与安装</h1><p>把设计指引交给 AI，生成完整表情包，再导入这里检查。</p></div></div>
+  <div class="pagehd"><div><h1>表情设计</h1><p>把设计指引交给 AI，生成完整表情包，再导入这里检查。</p></div></div>
   <section><h2>设计文件</h2><div class="face-actions">
     <a class="btn" href="/api/face-library/guide" download="SKILL.md">下载 SKILL.md</a>
     <a class="btn ghost" href="/api/face-library/example" download="deskbot-face-example.zip">下载示例 ZIP</a>

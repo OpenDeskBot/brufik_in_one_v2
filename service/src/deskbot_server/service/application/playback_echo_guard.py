@@ -42,7 +42,7 @@ class PlaybackEchoGuard:
         if kind == "pb_started":
             self._active_req = req
             self._windows.append([req, now, now + 45])
-        elif kind == "pb_progress" and req == self._active_req and self._windows:
+        elif (kind == "pb_progress" or (kind == "pb_credit" and "played_ms" in ack)) and req == self._active_req and self._windows:
             self._windows[-1][2] = now + 45
         elif kind in {"pb_audio_end", "pb_end", "pb_cancelled", "pb_error"} and req == self._active_req and self._windows:
             self._windows[-1][2] = now + .45

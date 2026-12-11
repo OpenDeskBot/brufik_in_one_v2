@@ -27,14 +27,11 @@ WANDER_MAX_CYCLES = 3
 SLEEP_MIN_SEC = 30.0
 SLEEP_MAX_SEC = 60.0
 
-# ── 剧情主动推进（冷场触发）──
-QUEST_ATTEMPT_IDLE_SEC = 60.0        # 距最后一轮对话超过此时长才尝试推进剧情
-QUEST_CHECK_SEC = 5.0                # 人脸帧内检查节流
-QUEST_NO_TASK_COOLDOWN_SEC = 60.0    # 无 running 任务 / 设备离线时空转冷却（避免高频查库）
-QUEST_ATTEMPT_COOLDOWN_SEC = 300.0   # 成功/静默发起一轮后的冷却（日常任务永续，防高频骚扰）
-_QUEST_DB_TS_CACHE_SEC = 30.0        # DB 会话表兜底时间戳的内存缓存时长
+# 主动问候的冷场判定和节流
+SOCIAL_IDLE_SEC = 60.0        # 距最后一轮对话超过此时长才尝试问候
+SOCIAL_CHECK_SEC = 5.0                # 人脸帧内检查节流
+_SOCIAL_DB_TS_CACHE_SEC = 30.0        # DB 会话表兜底时间戳的内存缓存时长
 
-# ── 社交主动问候（与 quest 共用冷场判定/节流；SOCIAL_* 控制问候频率）──
 SOCIAL_MIN_GAP_SEC = 300.0           # 相邻主动问候 attempt 的最小间隔（同在场面孔时）
 SOCIAL_RETRY_GAP_SEC = 120.0         # 面孔集合变化（新面孔出现/返回）时的最短重试间隔
 SOCIAL_NO_FACE_COOLDOWN_SEC = 60.0   # 无已识别已知用户 / 设备离线时空转冷却
@@ -114,13 +111,8 @@ class LiveService(metaclass=SingletonMeta):
     def __init__(self) -> None:
         self._hub: Any = None
         self._devs: dict[str, _Dev] = {}
-        # ── 剧情主动推进（_quest_runner 异步 attempt(device_id) -> bool）──
-        self._quest_runner: Any = None
-        self._quest_inflight: set[str] = set()
-        self._quest_last_check: dict[str, float] = {}
-        self._quest_next_ok: dict[str, float] = {}
-        self._quest_db_ts: dict[str, tuple[float, float]] = {}
-        # ── 社交主动问候（与 quest 共用冷场判定；节流状态独立）──
+        self._social_last_check: dict[str, float] = {}
+        self._social_db_ts: dict[str, tuple[float, float]] = {}
         self._social_runner: Any = None
         self._social_inflight: set[str] = set()
         self._social_last_attempt_m: dict[str, float] = {}
@@ -129,10 +121,6 @@ class LiveService(metaclass=SingletonMeta):
 
     def bind(self, hub: Any) -> None:
         self._hub = hub
-
-    def bind_quest_runner(self, runner: Any) -> None:
-        """注入剧本主动推进器（冷场 1 分钟且用户在时由 LiveService 调度调用）。"""
-        self._quest_runner = runner
 
     def bind_social_runner(self, runner: Any) -> None:
         """注入社交主动问候推进器（冷场 1 分钟且识别到认识的人在面前时调度）。"""
@@ -209,60 +197,23 @@ class LiveService(metaclass=SingletonMeta):
         dev = str(device_id or "").strip()
         if not dev or not self.active(dev) or not analysis.get("landmarks"):
             return
-        # 用户在面前且长时间无对话 → 剧本主动推进（与 gaze 独立）
-        await self._maybe_quest_attempt(dev)
+        # 用户在面前且长时间无对话 → 尝试主动问候
+        await self._check_social_greeting(dev)
         st = self._ensure(dev)
         if st.mode == LiveState.GAZE:
             await self._send_gaze(dev, analysis, st)
             return
         st.mode = LiveState.GAZE
 
-    # ── 剧情主动推进（冷场 ≥1 分钟触发一轮任务尝试）──
-
-    async def _maybe_quest_attempt(self, device_id: str) -> None:
-        """人脸 tick 内节流判定；满足冷场条件时 spawn 一次主动尝试。
-
-        社交问候优先于剧情推进：同一次 5s 节流内先试 social，social 已 spawn
-        本 tick 就不再起 quest（两者共用 convo_ts 冷场时钟，quest 自然排队）。
-        """
-        if self._hub is None or (self._quest_runner is None and self._social_runner is None):
+    async def _check_social_greeting(self, device_id: str) -> None:
+        if self._hub is None or self._social_runner is None or device_id in self._social_inflight:
             return
-        dev = str(device_id or "").strip()
-        if not dev or dev in self._quest_inflight or dev in self._social_inflight:
+        now = time.monotonic()
+        if now - self._social_last_check.get(device_id, 0.0) < SOCIAL_CHECK_SEC:
             return
-        now_m = time.monotonic()
-        if now_m - self._quest_last_check.get(dev, 0.0) < QUEST_CHECK_SEC:
-            return
-        self._quest_last_check[dev] = now_m
-        idle = await self._quiet_seconds(dev)
-        if idle < QUEST_ATTEMPT_IDLE_SEC:
-            return  # 最近 1 分钟内有对话轮
-
-        await self._maybe_social_attempt(dev)
-        if dev in self._social_inflight:
-            return  # 本 tick 已 spawn 社交问候轮，不再起 quest
-        if self._quest_runner is None:
-            return
-        if now_m < self._quest_next_ok.get(dev, 0.0):
-            return  # quest 空转冷却（无任务/离线），不重复打扰
-        self._quest_inflight.add(dev)
-        asyncio.create_task(self._run_quest_attempt(dev), name=f"quest_attempt_{dev[:8]}")
-
-    async def _run_quest_attempt(self, device_id: str) -> None:
-        try:
-            started = await self._quest_runner.attempt(device_id)
-            # 无论是否开口都落冷却：静默轮（daily 今日已记录等）不能让 5s 节流
-            # 变成高频重试；无任务/离线用短冷却尽快复查
-            gap = QUEST_ATTEMPT_COOLDOWN_SEC if started else QUEST_NO_TASK_COOLDOWN_SEC
-            self._quest_next_ok[device_id] = time.monotonic() + gap
-        except asyncio.CancelledError:
-            raise
-        except Exception:
-            logger.exception("[live] quest attempt 异常 device_id=%s", device_id)
-        finally:
-            self._quest_inflight.discard(device_id)
-
-    # ── 社交主动问候（冷场 + 识别到认识的人时触发）──
+        self._social_last_check[device_id] = now
+        if await self._quiet_seconds(device_id) >= SOCIAL_IDLE_SEC:
+            await self._maybe_social_attempt(device_id)
 
     @staticmethod
     def _known_face_names(device_id: str) -> list[str]:
@@ -337,8 +288,8 @@ class LiveService(metaclass=SingletonMeta):
 
     async def _db_last_convo_ts(self, device_id: str) -> float:
         now = time.time()
-        cached = self._quest_db_ts.get(device_id)
-        if cached is not None and now - cached[1] < _QUEST_DB_TS_CACHE_SEC:
+        cached = self._social_db_ts.get(device_id)
+        if cached is not None and now - cached[1] < _SOCIAL_DB_TS_CACHE_SEC:
             return cached[0]
         try:
             from deskbot_server.service.session_service import get_current_session
@@ -348,7 +299,7 @@ class LiveService(metaclass=SingletonMeta):
             ts = float((sess or {}).get("updated_at") or 0.0)
         except Exception:
             ts = 0.0
-        self._quest_db_ts[device_id] = (ts, time.time())
+        self._social_db_ts[device_id] = (ts, time.time())
         return ts
 
     def on_face_lost(self, device_id: str) -> None:

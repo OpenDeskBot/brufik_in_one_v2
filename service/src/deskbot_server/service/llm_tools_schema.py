@@ -91,13 +91,8 @@ def _batch1_schemas() -> list[dict[str, Any]]:
 
 # ───────────────────── 第二批（A2 阶段启用）─────────────────────
 
-def _batch2_schemas(*, device_id: str | None = None, quest_tasks: list[dict] | None = None) -> list[dict[str, Any]]:
-    """register_face / register_voiceprint + 剧情任务工具 complete_task。
-
-    ``quest_tasks`` 为 ``[{"task_id", "type"}]``（进行中任务），非空才产出
-    complete_task；任务 id 与类型动态注入 description，不进 parameters enum。
-    """
-    out: list[dict[str, Any]] = [
+def _batch2_schemas() -> list[dict[str, Any]]:
+    return [
         _fn(
             "register_face",
             "把当前画面中的人脸注册/更新到档案。省略 face_id = 当前画面唯一人脸；"
@@ -116,27 +111,6 @@ def _batch2_schemas(*, device_id: str | None = None, quest_tasks: list[dict] | N
             {"name": {"type": "string", "description": "姓名"}},
         ),
     ]
-    if quest_tasks:
-        from deskbot_server.service.quest_service import TYPE_LABELS
-
-        ids_text = ", ".join(f"{t['task_id']}({TYPE_LABELS.get(t.get('type', 'once'), '一次性')})" for t in quest_tasks)
-        out.append(
-            _fn(
-                "complete_task",
-                f"完成/记录进行中剧情任务的推进（当前可用任务：{ids_text}）。"
-                "一次性(once)：本次对话目标达成才调用，reason 写达成内容，完成后自动接续其后继任务；"
-                "日常(daily)：对当前用户今日完成一次调一次（若服务端返回 deduped 表示今日已记录，勿重复调）；"
-                "长期(long_term)：有实质新进展才调用，可对不同用户/不同时间多次累计记录。"
-                "user 填当前对话用户（daily/long_term 必填，once 可空）。",
-                ["task_id", "reason"],
-                {
-                    "task_id": {"type": "string", "description": "目标任务 id（见上方可用任务）"},
-                    "user": {"type": "string", "description": "当前对话用户（日常/长期任务必填）"},
-                    "reason": {"type": "string", "description": "完成内容/达成结果/新进展（口语转述，必填）"},
-                },
-            )
-        )
-    return out
 
 
 # ───────────────────── 第三批：用户社交（按人归档）工具 ─────────────────────
@@ -206,22 +180,14 @@ def build_native_tool_schemas(
 ) -> list[dict[str, Any]]:
     """输出当前启用的原生工具 schema（供每轮 tools 参数）。
 
-    batch1 = 纯函数六工具；batch2 = 人脸/声纹注册 + 剧情任务（无 running 任务时
-    quest 工具不产出；任务 id/类型动态注入 description，不进 parameters enum）；
+    batch1 = 纯函数六工具；batch2 = 人脸/声纹注册；
     batch3（随 batch2 开关）= 用户社交按人归档两工具，恒在；
     batch4 = ``say`` 过渡语工具，仅首轮工具轮产出（``is_tool_round=True``），
     恒排在末尾——batch1 前缀顺序与集合不受影响。
     """
     schemas = _batch1_schemas()
     if include_batch2:
-        quest_tasks: list[dict] | None = None
-        if device_id:
-            from deskbot_server.service.quest_service import QuestService
-
-            calls = QuestService().get_tool_calls(str(device_id))
-            if calls:
-                quest_tasks = calls[0].get("tasks") or []
-        schemas += _batch2_schemas(device_id=device_id, quest_tasks=quest_tasks)
+        schemas += _batch2_schemas()
         schemas += _user_social_schemas()
     if is_tool_round:
         schemas.append(_say_schema())

@@ -21,6 +21,11 @@ class DeviceMedia:
         self.stream = None
         self.started = None
         self.status = {"state": "idle"}
+        self.image_until = 0.0
+
+    @property
+    def can_stop(self):
+        return (self.task is not None and not self.task.done()) or time.monotonic() < self.image_until
 
     def offer_ack(self, ack):
         if (self.stream and ack.get("req") == self.stream.seq.req and ack.get("epoch") == self.stream.seq.epoch
@@ -94,13 +99,17 @@ class DeviceMedia:
         raw = await asyncio.to_thread(store.asset_path(self.bridge.device_id, asset_id, "rgb565").read_bytes)
         if generation is not None and not self.bridge._current(generation):
             return {"ok": False, "status": "cancelled"}
-        await self.bridge.hub.rom_command(self.bridge.device_id, "stop_image", {}, expected_generation=self.bridge.generation)
+        stopped = await self.bridge.hub.rom_command(self.bridge.device_id, "stop_image", {}, expected_generation=self.bridge.generation)
+        if stopped.get("ok"):
+            self.image_until = 0.0
         if generation is not None and not self.bridge._current(generation):
             return {"ok": False, "status": "cancelled"}
         result = await self.bridge.hub.rom_command(self.bridge.device_id, "image", {
             "width": item["width"], "height": item["height"], "duration_ms": duration_ms,
         }, media=raw, expected_generation=self.bridge.generation)
-        if not result.get("ok"):
+        if result.get("ok"):
+            self.image_until = time.monotonic() + duration_ms / 1000
+        else:
             await self.bridge.hub.rom_command(self.bridge.device_id, "stop_image", {}, expected_generation=self.bridge.generation)
         return result
 
@@ -120,4 +129,5 @@ class DeviceMedia:
             if not result.get("ok"):
                 return {"ok": False, "status": "unconfirmed", "music_stopped": True,
                         "image_stopped": False, "error": result.get("error") or "设备未确认图片已停止"}
+        self.image_until = 0.0
         return {"ok": True, "status": "stopped"}

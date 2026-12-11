@@ -1,0 +1,573 @@
+{
+  "report": "project-analysis-2026-11-18.md",
+  "report_version": "1.0",
+  "report_date": "2026-11-18",
+  "timezone": "Asia/Shanghai",
+  "workspace": "/Users/mi/work/src/brufik_in_one_v2",
+  "git_head": "8973b5b8eedd088b74988452f963f50bfe2cdd33",
+  "basis": "Working tree including pre-existing modified and untracked materials; not a clean commit snapshot. Hashes captured during final report verification.",
+  "project_tests_rerun": false,
+  "external_services_contacted": false,
+  "hardware_connected": false,
+  "read_scope": "Report section 7.1 specifies actual adopted documents, code ranges and record fields. Discovery searches and unrelated files are outside analytical coverage.",
+  "pre_existing_worktree_status_at_verification": [
+    " M README.md",
+    " M README_zh.md",
+    " M hardware/firmware/audio_frontend_esp_sr.cpp",
+    " M hardware/firmware/audio_frontend_esp_sr.h",
+    " M hardware/firmware/boot_guide.cpp",
+    " M hardware/firmware/camera_ws_transport.cpp",
+    " M hardware/firmware/cmd.cpp",
+    " M hardware/firmware/deskbot_config.h",
+    " M hardware/firmware/deskbot_rom.ino",
+    " M hardware/firmware/display.cpp",
+    " M hardware/firmware/display.h",
+    " M hardware/firmware/head.cpp",
+    " M hardware/firmware/head.h",
+    " M hardware/firmware/mic.cpp",
+    " M hardware/firmware/mic.h",
+    " M hardware/firmware/pb_model.cpp",
+    " M hardware/firmware/pb_model.h",
+    " M hardware/firmware/pb_runtime.cpp",
+    " M hardware/firmware/speaker.cpp",
+    " M hardware/firmware/speaker.h",
+    " M hardware/firmware/task_trace.cpp",
+    " M hardware/firmware/task_trace.h",
+    " M hardware/firmware/utils/html.cpp",
+    " M hardware/firmware/utils/utils.cpp",
+    " M hardware/firmware/utils/utils.h",
+    " M hardware/firmware/wifi_portal.cpp",
+    " M hardware/firmware/ws_transport.cpp",
+    " M hardware/firmware/ws_transport.h",
+    " M hardware/platformio.ini",
+    " M service/config.yaml",
+    " M service/data/global/deskbot-face.json",
+    " M service/src/deskbot_server/dao/face_asset_catalog.py",
+    " M service/src/deskbot_server/model/face_package.py",
+    " M service/tests/test_device_bootstrap.py",
+    "?? .agents/",
+    "?? hardware/FACE_ASSETS.md",
+    "?? hardware/USB_AUDIO_TEST.md",
+    "?? hardware/firmware/audio_lipsync.h",
+    "?? hardware/firmware/bootstrap_config.h",
+    "?? hardware/firmware/device_bootstrap.cpp",
+    "?? hardware/firmware/device_bootstrap.h",
+    "?? hardware/firmware/face_assets.cpp",
+    "?? hardware/firmware/face_assets.h",
+    "?? hardware/firmware/face_cache_policy.h",
+    "?? hardware/firmware/face_package.cpp",
+    "?? hardware/firmware/face_package.h",
+    "?? hardware/firmware/face_package_data.h",
+    "?? hardware/firmware/face_transition.h",
+    "?? hardware/firmware/generated/",
+    "?? hardware/firmware/local_idle_policy.h",
+    "?? hardware/firmware/media_wire.h",
+    "?? hardware/firmware/rom_control.h",
+    "?? hardware/firmware/rom_tools.cpp",
+    "?? hardware/firmware/rom_tools.h",
+    "?? hardware/firmware/server_tls.h",
+    "?? hardware/firmware/usb_bench.cpp",
+    "?? hardware/firmware/usb_bench.h",
+    "?? hardware/firmware/usb_trace_filter.h",
+    "?? hardware/scripts/generate_face_assets.py",
+    "?? hardware/tests/",
+    "?? hardware/tools/",
+    "?? hardware/usb_test.sh",
+    "?? service/data/.scheduler.lock",
+    "?? service/docs/aec-calibration-2026-11-10.json",
+    "?? service/docs/agent-tools-deployment-2026-11-17.json",
+    "?? service/docs/barge-in-physical-2026-11-10.json",
+    "?? service/docs/barge-in-preview-2026-11-10.json",
+    "?? service/docs/device-bootstrap-http-2026-11-11.json",
+    "?? service/docs/device-playback-cancel-race-2026-11-10.json",
+    "?? service/docs/device-playback-initial-failure-2026-11-10.json",
+    "?? service/docs/device-playback-verification-2026-11-10.json",
+    "?? service/docs/device-setup-2026-11-17.json",
+    "?? service/docs/device-streaming-goal-audit-2026-11-11.json",
+    "?? service/docs/echo-regression-2026-11-10.xml",
+    "?? service/docs/latency-regression-2026-11-09.xml",
+    "?? service/docs/latency-runtime-2026-11-09.json",
+    "?? service/docs/latency-uncontrolled-2026-11-09.json",
+    "?? service/docs/latency-verification-2026-11-09.json",
+    "?? service/docs/media-wire-validation-2026-11-11.json",
+    "?? service/docs/microphone-comparison-2026-11-10.json",
+    "?? service/docs/model-settings-ui.md",
+    "?? service/docs/moss-live-integration-2026-11-11.json",
+    "?? service/docs/moss-live-integration.md",
+    "?? service/docs/overnight-polish-2026-11-11.json",
+    "?? service/docs/pcm-lipsync-flash-2026-11-11.json",
+    "?? service/docs/pcm-lipsync-implementation.md",
+    "?? service/docs/pcm-lipsync-rom-2026-11-11.json",
+    "?? service/docs/perception-services-2026-11-17.json",
+    "?? service/docs/playback-regression-2026-11-10.xml",
+    "?? service/docs/playback-rollout-2026-11-10.json",
+    "?? service/docs/proposals/",
+    "?? service/docs/raw-preview-exact-replay-2026-11-10.json",
+    "?? service/docs/raw-preview-replay-2026-11-10.json",
+    "?? service/docs/raw-preview-replay-fast-2026-11-10.json",
+    "?? service/docs/real-device-gate-fix-2026-11-09.json",
+    "?? service/docs/realtime-aec-fd-voice-2026-11-10.json",
+    "?? service/docs/realtime-aec-nlp-voice-2026-11-10.json",
+    "?? service/docs/realtime-aec-voice-2026-11-10.json",
+    "?? service/docs/realtime-echo-device-2026-11-10.json",
+    "?? service/docs/realtime-echo-device-initial-2026-11-10.json",
+    "?? service/docs/realtime-migration-2026-11-10.json",
+    "?? service/docs/realtime-raw-barge-connected-2026-11-10.json",
+    "?? service/docs/realtime-raw-barge-final-2026-11-10.json",
+    "?? service/docs/realtime-raw-barge-voice-2026-11-10.json",
+    "?? service/docs/realtime-regression-2026-11-10.xml",
+    "?? service/docs/realtime-tools-2026-11-10.json",
+    "?? service/docs/realtime-tts-cache-2026-11-10.json",
+    "?? service/docs/realtime-voice-device-2026-11-10.json",
+    "?? service/docs/sop-verification-2026-11-10.json",
+    "?? service/docs/usb-audio-bench-2026-11-11.json",
+    "?? service/docs/vowel-lipsync-initial-physical-2026-11-11.json",
+    "?? service/docs/vowel-lipsync-physical-2026-11-11.json"
+  ],
+  "sources": [
+    {
+      "reference": "S01",
+      "path": "README_zh.md",
+      "entry_line": 1,
+      "sha256": "3ef8bcb045d465f51562d38449a032c4f2aa2aaa815ba5d2395454fc66987e96",
+      "bytes": 13125,
+      "scope": "See report section 7.1; hashing full file does not imply full reading."
+    },
+    {
+      "reference": "S02",
+      "path": "service/README.md",
+      "entry_line": 1,
+      "sha256": "f9d8cdde30af68f1154f9b5a04f80f7e288a9da8d5e447554529763031795280",
+      "bytes": 12872,
+      "scope": "See report section 7.1; hashing full file does not imply full reading."
+    },
+    {
+      "reference": "S03",
+      "path": "service/docs/SERVER.md",
+      "entry_line": 1,
+      "sha256": "0b235ffa28032a0284e12524bb9e023abb7b7b591ba54e14b5942acfc20b8a74",
+      "bytes": 8530,
+      "scope": "See report section 7.1; hashing full file does not imply full reading."
+    },
+    {
+      "reference": "S04",
+      "path": "service/docs/ARCHITECTURE.md",
+      "entry_line": 1,
+      "sha256": "d1830ca5f307de42afd62f391a9d3cf544015585b946270cc5b02879c4157bad",
+      "bytes": 5431,
+      "scope": "See report section 7.1; hashing full file does not imply full reading."
+    },
+    {
+      "reference": "S05",
+      "path": "docs/superpowers/specs/2026-06-26-web-console-2c-redesign-design.md",
+      "entry_line": 1,
+      "sha256": "55c5b1d16eb0768c3601b45bd36aa6937ea42832c2346763fd3d5d9c8130f914",
+      "bytes": 9350,
+      "scope": "See report section 7.1; hashing full file does not imply full reading."
+    },
+    {
+      "reference": "S06",
+      "path": "service/docs/esp32_pb_protocol.md",
+      "entry_line": 1,
+      "sha256": "3537c4df1edb3575e3c53becdc6519cb14e15bb02b7b249820e0b21ee82b3a8f",
+      "bytes": 36868,
+      "scope": "See report section 7.1; hashing full file does not imply full reading."
+    },
+    {
+      "reference": "S07",
+      "path": "hardware/FACE_ASSETS.md",
+      "entry_line": 1,
+      "sha256": "ac7c22ff56af004c02738bb9c1774f436c41a1837287e6aa13a21666886b2f1f",
+      "bytes": 16554,
+      "scope": "See report section 7.1; hashing full file does not imply full reading."
+    },
+    {
+      "reference": "S08",
+      "path": "hardware/README_zh.md",
+      "entry_line": 1,
+      "sha256": "80feb3eb09c37fd12aeda25ca7472149c751c46acb94144f2bbf83244b41c8ce",
+      "bytes": 7323,
+      "scope": "See report section 7.1; hashing full file does not imply full reading."
+    },
+    {
+      "reference": "S10",
+      "path": "service/src/deskbot_server/main.py",
+      "entry_line": 26,
+      "sha256": "4989f4785b0462697716b3be582da3bbaf13f5f9fef1c1eda5401a8c06bdfb69",
+      "bytes": 4180,
+      "scope": "See report section 7.1; hashing full file does not imply full reading."
+    },
+    {
+      "reference": "S11",
+      "path": "service/src/deskbot_server/service/conversation_service.py",
+      "entry_line": 22,
+      "sha256": "c93058ba121986cc280fd4477a9bfbcb2171de0d5662b3cd8a744946073f77ca",
+      "bytes": 6614,
+      "scope": "See report section 7.1; hashing full file does not imply full reading."
+    },
+    {
+      "reference": "S12",
+      "path": "service/src/deskbot_server/client/flecket_live.py",
+      "entry_line": 275,
+      "sha256": "db0966740086f20327c0350e3d5889709bc591a7c426061234c36dbb6694d7a8",
+      "bytes": 33219,
+      "scope": "See report section 7.1; hashing full file does not imply full reading."
+    },
+    {
+      "reference": "S13",
+      "path": "service/src/deskbot_server/service/device_ws_service.py",
+      "entry_line": 251,
+      "sha256": "ed5d71d11b436cf71b623be8ee1d447a04568361bf6dfa8d22737b70df701ba4",
+      "bytes": 61124,
+      "scope": "See report section 7.1; hashing full file does not imply full reading."
+    },
+    {
+      "reference": "S14",
+      "path": "service/src/deskbot_server/service/device_bootstrap_service.py",
+      "entry_line": 19,
+      "sha256": "439e160638eaa5e5c2895048b7b86bb06056f7703086f8d0976e3f70bc6a771b",
+      "bytes": 2333,
+      "scope": "See report section 7.1; hashing full file does not imply full reading."
+    },
+    {
+      "reference": "S14b",
+      "path": "service/src/deskbot_server/controller/device_bootstrap_controller.py",
+      "entry_line": 13,
+      "sha256": "fa5e779ef357bfb887ca96e4725a26b26c6c24781e02624c7e1c53dbc15ed624",
+      "bytes": 1570,
+      "scope": "See report section 7.1; hashing full file does not imply full reading."
+    },
+    {
+      "reference": "S15",
+      "path": "hardware/firmware/device_bootstrap.cpp",
+      "entry_line": 130,
+      "sha256": "33400eec8887b1219c429a39550b12447a519cbd369fc5f034f3554a38885472",
+      "bytes": 10550,
+      "scope": "See report section 7.1; hashing full file does not imply full reading."
+    },
+    {
+      "reference": "S16",
+      "path": "hardware/firmware/deskbot_rom.ino",
+      "entry_line": 41,
+      "sha256": "1247e4901a074cd6d41325c0950d172a5a0f5e4ca647590d0aa57073376ab26e",
+      "bytes": 6611,
+      "scope": "See report section 7.1; hashing full file does not imply full reading."
+    },
+    {
+      "reference": "S17",
+      "path": "hardware/firmware/deskbot_config.h",
+      "entry_line": 70,
+      "sha256": "e3240986afeaef75ccda9f519b391ecefb992588466e4a4ca0e0d494c7128d51",
+      "bytes": 6618,
+      "scope": "See report section 7.1; hashing full file does not imply full reading."
+    },
+    {
+      "reference": "S18",
+      "path": "service/src/deskbot_server/service/agent_tools.py",
+      "entry_line": 31,
+      "sha256": "1d13bed0cf99f2dbd649b3879c2dce054e44cc90d9cca916f21d7c62877ff678",
+      "bytes": 9257,
+      "scope": "See report section 7.1; hashing full file does not imply full reading."
+    },
+    {
+      "reference": "S19",
+      "path": "service/src/deskbot_server/service/application/external_reminder_scheduler.py",
+      "entry_line": 23,
+      "sha256": "322d360bbd910a189d360bc51092b8e89b78901cd69b91b8cfc0a48f8ceba9d9",
+      "bytes": 4408,
+      "scope": "See report section 7.1; hashing full file does not imply full reading."
+    },
+    {
+      "reference": "S20",
+      "path": "service/docs/system-events.md",
+      "entry_line": 1,
+      "sha256": "bd716aab0d720338bb3de64df53190ed652d553162dd94b3a45ce08db73beefd",
+      "bytes": 6622,
+      "scope": "See report section 7.1; hashing full file does not imply full reading."
+    },
+    {
+      "reference": "S21",
+      "path": "service/src/deskbot_server/service/system_event_service.py",
+      "entry_line": 38,
+      "sha256": "c45a1fc90b157b938d1f609345e9b86b4a0146ed199fa6e908c56b47bdaf4746",
+      "bytes": 5375,
+      "scope": "See report section 7.1; hashing full file does not imply full reading."
+    },
+    {
+      "reference": "S22",
+      "path": "service/docs/moss-live-integration.md",
+      "entry_line": 1,
+      "sha256": "5a86714c094e2f974de7469cb681c44daf0ca52e357e0bc931834e1c2b7ce5f7",
+      "bytes": 7784,
+      "scope": "See report section 7.1; hashing full file does not imply full reading."
+    },
+    {
+      "reference": "S23",
+      "path": "service/docs/pcm-lipsync-implementation.md",
+      "entry_line": 1,
+      "sha256": "d9ca46fd1d4f72034837d7beb0d1ef2341d91d5564e0db0952b4bcea88912540",
+      "bytes": 11012,
+      "scope": "See report section 7.1; hashing full file does not imply full reading."
+    },
+    {
+      "reference": "S24",
+      "path": "service/src/deskbot_server/web/blueprints/app_bp.py",
+      "entry_line": 127,
+      "sha256": "da200cc4587e9572938c6f8d3f2d57103d16cf0c9cff16ca41a45648d2d395b9",
+      "bytes": 26267,
+      "scope": "See report section 7.1; hashing full file does not imply full reading."
+    },
+    {
+      "reference": "S25",
+      "path": "service/src/deskbot_server/service/user_service.py",
+      "entry_line": 149,
+      "sha256": "425722c732e82d54d1ea7b2ad80d2458c027321e8b8cac67ab0d23d9eefc6000",
+      "bytes": 8546,
+      "scope": "See report section 7.1; hashing full file does not imply full reading."
+    },
+    {
+      "reference": "S26",
+      "path": "service/src/deskbot_server/web/blueprints/robot_settings_bp.py",
+      "entry_line": 29,
+      "sha256": "7cfaec454a6c98beab43d217bdea110aa1d1bc29b9c4e423411431124ca23f0d",
+      "bytes": 6564,
+      "scope": "See report section 7.1; hashing full file does not imply full reading."
+    },
+    {
+      "reference": "S27",
+      "path": "service/src/deskbot_server/service/robot_capability.py",
+      "entry_line": 739,
+      "sha256": "f91afeac8e7cce69f7c666c70a6ff7cf8de83f8c33ace282d6d537b71c57e9b7",
+      "bytes": 56111,
+      "scope": "See report section 7.1; hashing full file does not imply full reading."
+    },
+    {
+      "reference": "S28",
+      "path": "service/src/deskbot_server/web/blueprints/app2c_bp.py",
+      "entry_line": 51,
+      "sha256": "976c771ab081f41660020ef6c872c88e49bb1ecf912e950f489681a06c02eec2",
+      "bytes": 14930,
+      "scope": "See report section 7.1; hashing full file does not imply full reading."
+    },
+    {
+      "reference": "S29",
+      "path": "service/src/deskbot_server/public/admin/views/app2c/reminders.html",
+      "entry_line": 1,
+      "sha256": "a4f7d6be0dfc3fa4be84982c30e299306ca1722fdbaf5ae8aeb975fbbbac39fa",
+      "bytes": 1988,
+      "scope": "See report section 7.1; hashing full file does not imply full reading."
+    },
+    {
+      "reference": "S30",
+      "path": "service/src/deskbot_server/public/admin/views/app2c/people.html",
+      "entry_line": 1,
+      "sha256": "efb3d210bba54aa6e0b7dbad405aafddd8f74af6109ae29f57342840bdf2b4c2",
+      "bytes": 5193,
+      "scope": "See report section 7.1; hashing full file does not imply full reading."
+    },
+    {
+      "reference": "S31",
+      "path": "service/src/deskbot_server/service/memory_service.py",
+      "entry_line": 21,
+      "sha256": "0d547c9adc9c8aee5aa8c8e9185e6415911ec28d3ebd4580b4bb50885fa00b75",
+      "bytes": 3447,
+      "scope": "See report section 7.1; hashing full file does not imply full reading."
+    },
+    {
+      "reference": "S32",
+      "path": "service/src/deskbot_server/public/admin/views/app2c/home.html",
+      "entry_line": 107,
+      "sha256": "e88c42e5c6ccb717e2969d5bb06872972eaf8c0c58037dc78a5609ed8a90b3a5",
+      "bytes": 36402,
+      "scope": "See report section 7.1; hashing full file does not imply full reading."
+    },
+    {
+      "reference": "S33",
+      "path": "service/src/deskbot_server/controller/web_controller.py",
+      "entry_line": 535,
+      "sha256": "b7390d7c46c58ecbd29fde9d58ccc83227cc5c4954e7ff4d3ddbbe679340e868",
+      "bytes": 40016,
+      "scope": "See report section 7.1; hashing full file does not imply full reading."
+    },
+    {
+      "reference": "S34",
+      "path": "service/docs/model-settings-ui.md",
+      "entry_line": 1,
+      "sha256": "eb4fea96e2da1143ca54d7bab71c30676adb5f779810d63d3aa46558fd9464c2",
+      "bytes": 2564,
+      "scope": "See report section 7.1; hashing full file does not imply full reading."
+    },
+    {
+      "reference": "S35a",
+      "path": "service/docs/device-bootstrap-http-2026-11-11.json",
+      "entry_line": 1,
+      "sha256": "a46e6dc8e2e48a24e7b8b474001d01d6049efbafa26d76e3e47cc8a10498a131",
+      "bytes": 9102,
+      "scope": "See report section 7.1; hashing full file does not imply full reading."
+    },
+    {
+      "reference": "S35b",
+      "path": "service/docs/device-setup-2026-11-17.json",
+      "entry_line": 1,
+      "sha256": "9b533d5d5d401df5938fd9a014e06101594904046e89ff1320a670d4b6b1927b",
+      "bytes": 15531,
+      "scope": "See report section 7.1; hashing full file does not imply full reading."
+    },
+    {
+      "reference": "S35c",
+      "path": "service/docs/agent-tools-deployment-2026-11-17.json",
+      "entry_line": 1,
+      "sha256": "8488c2d60cc238494abe7dd2b5a7135a21ad33530afe6faaf3e0bd555ad0883d",
+      "bytes": 1610,
+      "scope": "See report section 7.1; hashing full file does not imply full reading."
+    },
+    {
+      "reference": "S35d",
+      "path": "service/docs/perception-services-2026-11-17.json",
+      "entry_line": 1,
+      "sha256": "9b066374644863ea06a8edc0b4247ffef9f127c2e5d6c049eb7d1df50a917653",
+      "bytes": 1418,
+      "scope": "See report section 7.1; hashing full file does not imply full reading."
+    },
+    {
+      "reference": "S36",
+      "path": "service/src/deskbot_server/public/shared/ui-runtime.js",
+      "entry_line": 1,
+      "sha256": "7a00193dc959d710e5cd3339ae000603e5302fa17e0562d60e03801c05974b02",
+      "bytes": 9614,
+      "scope": "See report section 7.1; hashing full file does not imply full reading."
+    },
+    {
+      "reference": "S36b",
+      "path": "service/src/deskbot_server/web/session_device.py",
+      "entry_line": 11,
+      "sha256": "0649eedbaa7b65198b320fcb3836fbcd079be3f2b2277c821d1bb7406103798c",
+      "bytes": 1324,
+      "scope": "See report section 7.1; hashing full file does not imply full reading."
+    },
+    {
+      "reference": "S37",
+      "path": "service/src/deskbot_server/web/blueprints/media_bp.py",
+      "entry_line": 22,
+      "sha256": "e0a793b045748f11b6d56c93a33ca028e7e16f121bfae1884fe09af441fb7fa6",
+      "bytes": 5461,
+      "scope": "See report section 7.1; hashing full file does not imply full reading."
+    },
+    {
+      "reference": "S37a",
+      "path": "service/src/deskbot_server/service/media_library.py",
+      "entry_line": 1,
+      "sha256": "26cd3e93868ee594ad65afa4faf3b109ba5bdf2ff6627775b1adbcbc977f6ed0",
+      "bytes": 3603,
+      "scope": "See report section 7.1; hashing full file does not imply full reading."
+    },
+    {
+      "reference": "S38",
+      "path": "service/src/deskbot_server/service/application/camera_servo_follower.py",
+      "entry_line": 67,
+      "sha256": "a9d417d222a85c0cbd4d0d83704a8b83a4ab1f95289f78534405c982a25a8e43",
+      "bytes": 6011,
+      "scope": "See report section 7.1; hashing full file does not imply full reading."
+    },
+    {
+      "reference": "S39",
+      "path": "service/src/deskbot_server/iotctl/README.md",
+      "entry_line": 1,
+      "sha256": "798e755fea3e4b1c37df046bddfe66b343e80e8595554810abe9965b39bdbc98",
+      "bytes": 3836,
+      "scope": "See report section 7.1; hashing full file does not imply full reading."
+    },
+    {
+      "reference": "S40",
+      "path": "service/src/deskbot_server/public/admin/views/base_2c.html",
+      "entry_line": 75,
+      "sha256": "f2d9c8047b64847de79bcf43f8ea0083cfacb18ded2cb313ecbe714864a4d06e",
+      "bytes": 21834,
+      "scope": "See report section 7.1; hashing full file does not imply full reading."
+    },
+    {
+      "reference": "S41",
+      "path": "service/src/deskbot_server/controller/auth.py",
+      "entry_line": 118,
+      "sha256": "53e4351975aa3a031991228f13b36242def8d56258a50f9eae9b1efe090f7602",
+      "bytes": 8959,
+      "scope": "See report section 7.1; hashing full file does not imply full reading."
+    },
+    {
+      "reference": "S42",
+      "path": "service/src/deskbot_server/service/moss_live_service.py",
+      "entry_line": 530,
+      "sha256": "9bc2cd01aa89fe02c82a3c5997c5d699ccc5dc5dee8480d6e22b17f603e8b46c",
+      "bytes": 42906,
+      "scope": "See report section 7.1; hashing full file does not imply full reading."
+    },
+    {
+      "reference": "S43",
+      "path": "service/src/deskbot_server/service/application/device_media.py",
+      "entry_line": 17,
+      "sha256": "d0e2f5482056537ab1b990b1ff24f16e891aefbfd5a29ab06dcf704c296757b1",
+      "bytes": 5969,
+      "scope": "See report section 7.1; hashing full file does not imply full reading."
+    },
+    {
+      "reference": "S44",
+      "path": "service/src/deskbot_server/dao/device_memory_mapper.py",
+      "entry_line": 12,
+      "sha256": "da7e25fd2aa08883172c4865d6d1abdc85911d2b12559cb3355edc70f7ccd7ca",
+      "bytes": 2419,
+      "scope": "See report section 7.1; hashing full file does not imply full reading."
+    },
+    {
+      "reference": "S45",
+      "path": "service/src/deskbot_server/public/admin/views/app2c/memories.html",
+      "entry_line": 1,
+      "sha256": "9b60f735615e4c0f4ae6c2b003eb28a34bbfb587dfc1125c70d3e92b3cd94f94",
+      "bytes": 3672,
+      "scope": "See report section 7.1; hashing full file does not imply full reading."
+    },
+    {
+      "reference": "S46",
+      "path": "service/src/deskbot_server/public/admin/views/app2c/model_settings.html",
+      "entry_line": 83,
+      "sha256": "f401c987f3d0627397db54e120c47fc01525b9a2f37f855b590d2fa839b5e90b",
+      "bytes": 16698,
+      "scope": "See report section 7.1; hashing full file does not imply full reading."
+    },
+    {
+      "reference": "S47",
+      "path": "service/src/deskbot_server/service/scheduled_task_service.py",
+      "entry_line": 358,
+      "sha256": "a5515f228504893329caa8bbd21f3622db4ee231e850bc6c8e5fe762f8d1c995",
+      "bytes": 16742,
+      "scope": "See report section 7.1; hashing full file does not imply full reading."
+    },
+    {
+      "reference": null,
+      "path": "service/src/deskbot_server/public/shared/views.json",
+      "sha256": "6b07119a1a5c2a79e1bec0933d508308509c89ea8772afbdd1e4f1ea4f8189da",
+      "bytes": 744454,
+      "scope": "Published bundle comparison or selected UI actions, see report section 7.1."
+    },
+    {
+      "reference": null,
+      "path": "service/src/deskbot_server/public/admin/views/app2c/robot_settings.html",
+      "sha256": "12b7a9ea3280bf6466ea888df2965fcb61de7b7fbe8aa3efc4517ed681d8cbd1",
+      "bytes": 3689,
+      "scope": "Published bundle comparison or selected UI actions, see report section 7.1."
+    },
+    {
+      "reference": null,
+      "path": "service/src/deskbot_server/public/admin/views/app2c/media.html",
+      "sha256": "8751ada3803b73a236a76561fc21ce71def6741edd0f41e233000c48e4740d4f",
+      "bytes": 7402,
+      "scope": "Published bundle comparison or selected UI actions, see report section 7.1."
+    },
+    {
+      "reference": null,
+      "path": "service/src/deskbot_server/public/admin/views/app2c/devices.html",
+      "sha256": "c3fbe4beca645b358786f8fcb0ffe4a2e33357153d1c1144e35f8a888b41cdd6",
+      "bytes": 3200,
+      "scope": "Published bundle comparison or selected UI actions, see report section 7.1."
+    }
+  ]
+}

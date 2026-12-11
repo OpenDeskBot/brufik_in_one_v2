@@ -12,6 +12,7 @@ def register_face_for_device(
     max_age_s: float | None = None,
     person_id: str | None = None,
     memory_epoch: str | None = None,
+    link_memory: bool = True,
 ) -> dict[str, Any]:
     """将当前帧 ``face_id`` 的人脸写入 ``face_profiles.json``。"""
     from deskbot_server.service.camera_face_service import CameraFaceService
@@ -50,13 +51,14 @@ def register_face_for_device(
         raise ValueError("无法提取人脸 embedding/特征，请让人正对镜头、五官清晰后再试")
 
     profile = CameraFaceService().register_face_embedding(name, desc, device_id=device_id)
-    from deskbot_server.service.memory_service import ensure_person
+    if link_memory:
+        from deskbot_server.service.memory_service import ensure_person
 
-    try:
-        person = ensure_person(device_id, name, identity="face:" + str(profile["id"]), person_id=person_id,
-                               rename=True, expected_epoch=memory_epoch)
-        profile["memory_person_id"] = person["id"]
-        profile["memory_status"] = "linked"
-    except (ValueError, OSError):
-        profile["memory_status"] = "pending"
+        try:
+            person = ensure_person(device_id, name, identity="face:" + str(profile["id"]), person_id=person_id,
+                                   rename=True, expected_epoch=memory_epoch)
+            profile["memory_person_id"] = person["id"]
+            profile["memory_status"] = "linked"
+        except (ValueError, OSError):
+            profile["memory_status"] = "pending"
     return {"ok": True, "profile": profile, "face_id": face_id, "device_id": device_id}

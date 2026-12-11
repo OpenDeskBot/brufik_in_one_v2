@@ -52,28 +52,28 @@ def test_live_tool_catalog_removes_clock_and_registers_perception():
     assert "rom_volume" not in names and "show_image" not in names
 
 
-def test_dynamic_clock_includes_date_weekday_and_timezone():
+def test_dynamic_clock_uses_local_date_and_numeric_offset():
     first = current_time_context(now=datetime(2026, 11, 18, 15, 59, tzinfo=UTC))
     second = current_time_context(now=datetime(2026, 11, 18, 16, 1, tzinfo=UTC))
-    assert "2026-11-18T23:59:00+08:00 星期三" in first
-    assert "2026-11-19T00:01:00+08:00 星期四" in second
+    assert first == "当前时间：2026-11-18T23:59:00+0800"
+    assert second == "当前时间：2026-11-19T00:01:00+0800"
 
 
 def test_clock_refreshes_on_event_and_tool_continuation(monkeypatch):
     clock = Mock(side_effect=["clock-first", "clock-continuation"])
-    monkeypatch.setattr("deskbot_server.client.flecket_live.current_time_context", clock)
+    monkeypatch.setattr("deskbot_server.model.system_event.current_time_context", clock)
 
     async def run():
         value = client()
         value._session_instructions = "原有人设与规则"
         event = SystemEvent.create("perception_snapshot", "event", "perception", {})
-        assert "clock-first" in value._event_instructions(event)
+        assert value._event_instructions(event).endswith("clock-first")
         value._remember_event(event, 0)
         value.agent_tool_handler = AsyncMock(return_value={"ok": True})
         await value._complete_tools({"id": "r", "status": "completed", "metadata": {"system_event_id": "event"},
                                      "output": [{"type": "function_call", "call_id": "c", "name": "media_list", "arguments": "{}"}]})
         instructions = value.ws.sent[-1]["response"]["instructions"]
-        assert "clock-continuation" in instructions and "clock-first" not in instructions
+        assert instructions.endswith("clock-continuation") and "clock-first" not in instructions
         assert instructions.startswith("原有人设与规则")
         assert value._session_instructions == "原有人设与规则"
         await value.close()
@@ -225,6 +225,34 @@ def test_stop_media_does_not_report_success_when_image_stop_times_out():
     asyncio.run(run())
 
 
+def test_media_can_stop_only_during_music_or_image_display(monkeypatch, tmp_path):
+    from deskbot_server.dao import media_asset_store as store
+
+    raw = tmp_path / "image.rgb565"
+    raw.write_bytes(b"\0\0")
+    monkeypatch.setattr(store, "get", lambda *args: {"kind": "image", "width": 1, "height": 1})
+    monkeypatch.setattr(store, "asset_path", lambda *args: raw)
+
+    async def run():
+        hub = SimpleNamespace(_devices={"robot": SimpleNamespace(capabilities={"rom_tools_v1"})},
+                              rom_command=AsyncMock(return_value={"ok": True}))
+        media = DeviceMedia(SimpleNamespace(hub=hub, device_id="robot", generation=1))
+        assert not media.can_stop
+        await media.show_image("picture")
+        assert media.can_stop
+        await media.stop()
+        assert not media.can_stop
+        await media.show_image("picture")
+        media.image_until = time.monotonic() - 1
+        assert not media.can_stop
+        media.task = asyncio.create_task(asyncio.sleep(0))
+        assert media.can_stop
+        await media.task
+        assert not media.can_stop
+
+    asyncio.run(run())
+
+
 def test_reminder_relative_update_changes_persisted_time_and_rearms_completed_task(monkeypatch):
     now = datetime(2026, 11, 18, 12, 30, 47, tzinfo=schedules.CST)
     monkeypatch.setattr(schedules, "cst_now", lambda: now)
@@ -263,3 +291,80 @@ def test_running_reminder_cannot_be_rescheduled():
     assert scheduled_task_mapper.claim(task["id"]) == 1
     with pytest.raises(ValueError, match="正在播报"):
         schedules.update_scheduled_task(task["id"], device_id="robot", delay_minutes=10)
+
+def test_optional_tools_filter_schema_prompt_and_dispatch(monkeypatch):
+    from deskbot_server.model.realtime import AgentPreferences
+    from deskbot_server.service import miot_tools
+
+    handler = Mock(return_value={"ok": True})
+    monkeypatch.setattr(miot_tools, "execute_miot_tool", handler)
+    value = agent()
+    assert "miot" not in {tool["name"] for tool in value.schemas()}
+    assert not asyncio.run(execute(value, "miot"))["ok"]
+    handler.assert_not_called()
+    value.preferences = AgentPreferences(memory=False, miot=True)
+    names = {tool["name"] for tool in value.schemas()}
+    assert "miot" in names and not names.intersection(value.preferences.disabled_tools)
+    assert "chat_search" not in value.instructions()
+    assert not asyncio.run(execute(value, "person_read"))["ok"]
+    assert asyncio.run(execute(value, "miot", {"action": "list"}))["ok"]
+    handler.assert_called_once_with({"action": "list"}, device_id="robot")
+
+
+def test_tool_groups_cover_device_catalog_and_block_disabled_calls(monkeypatch):
+    from deskbot_server.model.realtime import AGENT_TOOL_GROUPS, AgentPreferences, FlecketConfig
+    from deskbot_server.model.robot_performance import ROBOT_TOOL_NAME
+
+    tools = agent()
+    tools.bridge.hub._devices["robot"] = SimpleNamespace(capabilities={"rom_tools_v1", "image_rgb565_v1"})
+    tools.preferences = AgentPreferences(miot=True)
+    catalog = {tool["name"] for tool in tools.schemas()} | {ROBOT_TOOL_NAME}
+    assert catalog == {name for names in AGENT_TOOL_GROUPS.values() for name in names}
+    for group, names in AGENT_TOOL_GROUPS.items():
+        tools.preferences = AgentPreferences(**{"miot": True, group: False})
+        assert tools.preferences.disabled_tools == set(names)
+        assert {tool["name"] for tool in tools.schemas()} == catalog - {ROBOT_TOOL_NAME, *names}
+        for name in names:
+            assert not asyncio.run(execute(tools, name))["ok"]
+
+    async def run():
+        value = client()
+        value.config = FlecketConfig("key", agent=AgentPreferences(**dict.fromkeys(AGENT_TOOL_GROUPS, False)))
+        value.ws.emit("session.created", session={"tools": [{"name": name} for name in catalog]})
+        monkeypatch.setattr("deskbot_server.client.flecket_live.connect", AsyncMock(return_value=value.ws))
+        value.performance_handler = AsyncMock()
+        await value.start()
+        assert value.ws.sent[0]["session"]["tools"] == []
+        await value._complete_tools({"id": "r", "status": "completed", "output": [
+            {"type": "function_call", "name": ROBOT_TOOL_NAME, "call_id": "c", "arguments": "{}"},
+        ]})
+        value.performance_handler.assert_not_awaited()
+        await value.close()
+    asyncio.run(run())
+
+
+def test_provider_prompts_include_clock_with_memory_disabled(monkeypatch):
+    from deskbot_server.client.moss_live import MossLiveClient
+    from deskbot_server.model.realtime import AgentPreferences, FlecketConfig, MossLiveConfig
+
+    monkeypatch.setattr("deskbot_server.model.system_event.current_time_context", lambda: "本轮时间")
+    prefs = AgentPreferences(persona="你是阿蓝。", memory=False)
+    moss = MossLiveClient(MossLiveConfig("key", agent=prefs))
+    assert moss._instructions("历史资料") == prefs.persona + "\n\n本轮时间"
+
+    async def run():
+        value = client()
+        value.config = FlecketConfig("key", agent=prefs)
+        value.agent_tools = [{"name": "schedule_task"}]
+        value.ws.emit("session.created", session={"instructions": "保留上游规则", "tools": [
+            {"name": "chat_read"}, {"name": "miot"}, {"name": "upstream_tool"}]})
+        monkeypatch.setattr("deskbot_server.client.flecket_live.connect", AsyncMock(return_value=value.ws))
+        await value.start()
+        session = value.ws.sent[0]["session"]
+        assert {t["name"] for t in session["tools"]} == {"schedule_task", "upstream_tool"}
+        assert "保留上游规则" in session["instructions"] and prefs.persona in session["instructions"]
+        event = SystemEvent.create("perception_snapshot", "event", "perception", {})
+        assert session["instructions"].endswith("本轮时间")
+        assert value._event_instructions(event).endswith("本轮时间")
+        await value.close()
+    asyncio.run(run())

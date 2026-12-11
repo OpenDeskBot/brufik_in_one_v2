@@ -55,6 +55,7 @@ bool speaker_stream_pcm_active();
 
 /** Continuous PB telemetry: completed I2S DMA content clock (not an acoustic measurement). */
 uint32_t speaker_buffered_ms();
+void speaker_note_credit_progress(uint32_t epoch, uint32_t played);
 int32_t speaker_timeline_ms(uint32_t epoch);
 bool speaker_cancel_pending();
 

@@ -21,7 +21,7 @@ namespace {
 constexpr size_t kMaxPackedJsonLen = DESKBOT_MAX_PACKED_JSON_LEN;
 }
 
-bool parse_packed_frame(uint8_t* data, size_t length, PackedFrame& out) {
+bool parse_packed_frame(const uint8_t* data, size_t length, PackedFrame& out) {
   out.bin = nullptr;
   out.bin_len = 0;
   if (data == nullptr || length < 4) {

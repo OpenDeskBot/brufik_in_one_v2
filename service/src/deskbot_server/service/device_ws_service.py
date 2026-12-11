@@ -94,6 +94,7 @@ class _DeviceEntry:
     stopped: bool = False
     capabilities: set[str] = field(default_factory=set)
     anim_version: str = ""
+    boot_id: int | None = None
     media_wire: MediaWire = field(default_factory=MediaWire)
     speech_epoch: int = 0
     speech_revision: int = 0
@@ -287,6 +288,7 @@ class DeviceWsService(metaclass=SingletonMeta):
                 entry.capabilities.clear()
                 entry.media_wire = MediaWire()
                 entry.anim_version = ""
+                entry.boot_id = None
                 entry.echo_guard = PlaybackEchoGuard()
                 entry.confirmed_asr_mono = 0.0
                 entry.audio_ready_mono = 0.0
@@ -1175,6 +1177,7 @@ class DeviceWsService(metaclass=SingletonMeta):
             "last_pb_ack_ts": entry.last_pb_ack_ts,
             "capabilities": sorted(entry.capabilities),
             "anim_version": entry.anim_version,
+            "boot_id": entry.boot_id,
         }
 
     # ======================================================================

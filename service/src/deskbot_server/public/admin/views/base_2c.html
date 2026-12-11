@@ -11,7 +11,6 @@
 {% elif name == 'advanced' %}<svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 13a7 7 0 000-2l2-1.5-2-3.4-2.3 1a7 7 0 00-1.7-1L15 3h-4l-.7 2.6a7 7 0 00-1.7 1l-2.3-1-2 3.4L4.6 11a7 7 0 000 2l-2 1.5 2 3.4 2.3-1a7 7 0 001.7 1L11 21h4l.7-2.6a7 7 0 001.7-1l2.3 1 2-3.4z"/></svg>
 {% elif name == 'service' %}<svg viewBox="0 0 24 24"><rect x="3" y="3" width="18" height="18" rx="3"/><rect x="8.5" y="8.5" width="7" height="7" rx="1.5"/></svg>
 {% elif name == 'flash' %}<svg viewBox="0 0 24 24"><rect x="7" y="4" width="10" height="16" rx="2"/><path d="M9 8h6M9 12h6"/><path d="M4 10v4M20 10v4"/></svg>
-{% elif name == 'quest' %}<svg viewBox="0 0 24 24"><path d="M6 3h12a1 1 0 011 1v17l-3-2-3 2-3-2-3 2V4a1 1 0 011-1z"/><path d="M9 8h6"/><path d="M9 12h6"/><path d="M9 16h4"/></svg>
 {% elif name == 'robot' %}<svg viewBox="0 0 24 24"><rect x="5" y="8" width="14" height="10" rx="3"/><circle cx="9.5" cy="13" r="1.2"/><circle cx="14.5" cy="13" r="1.2"/><path d="M12 8V5"/><circle cx="12" cy="4" r="1"/><path d="M9 16h6"/></svg>
 {% endif %}
 {%- endmacro %}
@@ -69,13 +68,10 @@
         {{ nav('media.page','媒体库','media',active_nav=='media') }}
         <div class="lbl">设备与连接</div>
         {{ nav('robot_settings.page','机器人设置','robot',active_nav=='robot_settings') }}
-        {{ nav('app2c.expr','表情设计与安装','expr',active_nav=='expr') }}
+        {{ nav('app2c.expr','表情设计','expr',active_nav=='expr') }}
         {{ nav('app2c.devices','我的设备','device',active_nav=='device' or active_nav=='flash') }}
         {{ nav('app2c.miot','米家','miot',active_nav=='miot') }}
         {% if nav_is_developer %}
-        <div class="lbl">开发者 · 创作工具</div>
-        {{ nav('robot_settings.models','对话角色','robot',active_nav=='agent_roles') }}
-        {{ nav('quest.page','剧情设计','quest',active_nav=='quest') }}
         <div class="lbl">开发者 · 系统管理</div>
         {{ nav('perception.page','感知服务','service',active_nav=='perception') }}
         {{ nav('debug.dev_users_page','用户与权限','users',active_nav=='users') }}

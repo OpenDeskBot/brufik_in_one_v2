@@ -1,0 +1,121 @@
+{
+  "objective_scope": "Design a current, low-latency multimodal streaming Agent protocol with continuous multi-turn conversation and configurable prompts/tools. No production implementation requested.",
+  "outcome": "design_complete",
+  "design_date": "2026-11-11",
+  "requirements": [
+    {
+      "id": "R1",
+      "requirement": "Mixed audio/text/image/meta input",
+      "evidence": [
+        "protocol.md: 多模态内容与 meta and 持续输入与分句",
+        "examples.json: input_item",
+        "verify_contract.py: test_three_agent_definitions_and_mixed_items"
+      ],
+      "result": "proven_for_design"
+    },
+    {
+      "id": "R2",
+      "requirement": "Mixed audio/text/image/meta output",
+      "evidence": [
+        "protocol.md: 流式输出与同步",
+        "examples.json: output_item and wire_trace",
+        "verify_contract.py: test_trace_references_and_completed_part_snapshots"
+      ],
+      "result": "proven_for_design"
+    },
+    {
+      "id": "R3",
+      "requirement": "User-configurable system prompt, added tools and different Agents",
+      "evidence": [
+        "protocol.md: Agent 配置与用户干预 and 工具调用与人工决策",
+        "schemas.json: AgentSpec, ToolSpec and session.config.patch",
+        "examples.json: three agents",
+        "verify_contract.py: config boundary, permission revocation and approval tests"
+      ],
+      "result": "proven_for_design"
+    },
+    {
+      "id": "R4",
+      "requirement": "Reference latest available Agent designs",
+      "evidence": [
+        "https://developers.openai.com/api/docs/guides/streaming-responses",
+        "https://developers.openai.com/api/docs/guides/agents-api/sessions/events",
+        "https://developers.openai.com/api/docs/guides/realtime-conversations",
+        "https://developers.openai.com/api/docs/guides/realtime-vad",
+        "https://developers.openai.com/api/docs/guides/steering",
+        "https://platform.claude.com/docs/en/build-with-claude/mid-conversation-system-messages",
+        "https://aistudio.google.com/docs/live-api/session-management",
+        "https://modelcontextprotocol.io/specification/2026-07-28/server/tools",
+        "https://a2a-protocol.org/latest/specification/",
+        "https://developers.openai.com/cookbook/examples/realtime_eval_guide"
+      ],
+      "result": "official_pages_opened_and_referenced; MAEP-specific design distinguished"
+    },
+    {
+      "id": "R5",
+      "requirement": "Bidirectional streaming and latency optimization",
+      "evidence": [
+        "protocol.md: 通道与能力协商, 持续输入与分句, 二进制媒体和流量控制, 低延迟目标和测量方式",
+        "schemas.json: audio tracks and media credit events",
+        "verify_contract.py: framing, generation, gap and credit checks"
+      ],
+      "result": "streaming_contract_and_latency_budget_defined; measured_SLO_not_claimed"
+    },
+    {
+      "id": "R6",
+      "requirement": "Continuous fluent multi-turn dialogue",
+      "evidence": [
+        "protocol.md: Run 状态与新一轮输入, 插话与实际播放事实, 恢复与长对话上下文",
+        "examples.json: two runs on one microphone track",
+        "verify_contract.py: fifty-turn abstract model and interruption/delivery tests"
+      ],
+      "result": "proven_for_design; acoustic_fluency_requires_future_implementation_evaluation"
+    },
+    {
+      "id": "R7",
+      "requirement": "Proceed without questions while user is away",
+      "evidence": [
+        "All design decisions resolved with explicit defaults and capability negotiation; no pending user input"
+      ],
+      "result": "satisfied"
+    }
+  ],
+  "page": {
+    "page_id": "page_d2b18295527c81919813f39652c6409c",
+    "url": "https://chatgpt.com/space/page_d2b18295527c81919813f39652c6409c",
+    "exact_after_whitespace_normalization": true,
+    "expected_chars": 20527,
+    "actual_chars": 20527,
+    "block_count": 117,
+    "first_difference": null,
+    "final_patch_readback": true,
+    "final_patch_block_id": "9d0ba019-6914-4d9f-8832-df4470d565db"
+  },
+  "validation": {
+    "status": "passed",
+    "scope": "design_contract_only",
+    "tests_run": 35,
+    "event_types": 61,
+    "curated_wire_events": 65,
+    "continuous_turns_in_abstract_model": 50,
+    "validated_files_sha256": {
+      "protocol.md": "4ff4707a99dc88b6d76523ede3f4e645b545f81b1909f07cdaf75f5b425321ab",
+      "schemas.json": "b6886f4d686ae241aae66db8abe4fdfcd8fb8f38c0e254d9652ba40489acf183",
+      "examples.json": "c21c8f4c4660169ca39178addc3c910f8e1ce0fbf5d92a2abbc067d9e5f8792e",
+      "verify_contract.py": "e3170ab2e585fa32863f584dcc2bc4d39950fbb704821345aa8feb98a4b9d159"
+    },
+    "not_verified": [
+      "production_server_implementation",
+      "native_model_quality",
+      "real_network_latency",
+      "acoustic_echo_cancellation",
+      "physical_playback",
+      "page_rendering"
+    ]
+  },
+  "exclusions": [
+    "Production code, deployment and real-device measurements are outside this design-only objective",
+    "Page content was read back and compared; visual preview unavailable while desktop is locked and panel opening is queued"
+  ],
+  "changed_scope": "Only new files in service/docs/proposals/maep-v1 plus one private Page; no application migration or deployment."
+}

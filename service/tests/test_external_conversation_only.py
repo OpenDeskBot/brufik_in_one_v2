@@ -2,6 +2,7 @@
 
 import asyncio
 import builtins
+import json
 from unittest.mock import AsyncMock
 
 import pytest
@@ -57,6 +58,30 @@ def test_migration_preserves_external_profiles_and_credentials():
     assert set(conversation_status("missing")["profiles"]) == {"flecket", "moss-live"}
 
 
+def test_remove_saved_roles_and_prompts_preserves_other_settings():
+    from sqlalchemy import inspect
+
+    from deskbot_server.db.init_db import _remove_conversation_roles
+
+    engine = init_engine()
+    user_mapper.create("u", "role-migration@example.com", "unused", False)
+    device_mapper.insert("pk", "robot", "u", "robot")
+    retained = {"api_key": "moss-key", "camera": True,
+                "agent": {"persona": "设备人设", "include_time": True},
+                "flecket": {"cloud_api_key": "flecket-key", "voice": "voice-a", "url": "wss://agent.test"}}
+    old = {**retained, "prompt": "old moss persona", "flecket": {**retained["flecket"], "prompt": "old flecket persona"}}
+    set_conversation("robot", "moss-live", json.dumps(old))
+    with engine.begin() as conn:
+        conn.exec_driver_sql("ALTER TABLE devices ADD COLUMN agent_roles TEXT")
+        conn.exec_driver_sql("UPDATE devices SET agent_roles=?", ('[{"enabled":true,"prompt":"old role"}]',))
+    _remove_conversation_roles(engine)
+    _remove_conversation_roles(engine)
+    assert "agent_roles" not in {col["name"] for col in inspect(engine).get_columns("devices")}
+    row = get_conversation("robot")
+    assert row["conversation_provider"] == "moss-live"
+    assert json.loads(row["conversation_param"]) == retained
+
+
 def test_runtime_does_not_import_or_bind_local_voice_services(tmp_path, monkeypatch):
     import deskbot_server.config as config
     from deskbot_server.main import build_runtime
@@ -73,7 +98,6 @@ def test_runtime_does_not_import_or_bind_local_voice_services(tmp_path, monkeypa
         "deskbot_server.service.application.chat_",
         "deskbot_server.service.application.ws_chat_turn",
         "deskbot_server.service.application.scheduled_task_scheduler",
-        "deskbot_server.service.application.quest_proactive",
         "deskbot_server.service.application.social_proactive",
         "deskbot_server.service.pipeline.audio",
         "deskbot_server.service.vad_service",
@@ -94,7 +118,12 @@ def test_runtime_does_not_import_or_bind_local_voice_services(tmp_path, monkeypa
 
 def test_settings_expose_only_external_conversations(api_client):
     _login(api_client, current_device_id="device-owner")
+    for method, path in (("GET", "/api/agent-roles"), ("POST", "/api/agent-roles"),
+                         ("PUT", "/api/agent-roles/id"), ("PATCH", "/api/agent-roles/id"),
+                         ("DELETE", "/api/agent-roles/id"), ("GET", "/agent-roles/connections")):
+        assert api_client.request(method, path).status_code == 404
     data = api_client.get("/api/robot-settings").json()
+    assert "active_role" not in data["conversation"]
     assert data["conversation"]["provider"] == "flecket"
     assert set(data["conversation"]["profiles"]) == {"flecket", "moss-live"}
     assert set(data["capabilities"]) == {"face", "voiceprint"}

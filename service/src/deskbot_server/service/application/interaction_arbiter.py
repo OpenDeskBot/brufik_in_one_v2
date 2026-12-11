@@ -5,7 +5,7 @@ deterministic source rules:
 
 * the latest user turn cancels older user/system turns;
 * scheduled reminders wait in a per-device queue;
-* proactive social/quest turns are best-effort and are dropped while busy;
+* proactive social turns are best-effort and are dropped while busy;
 * ordinary turns never run concurrently for the same device.
 
 Playback is still owned by ``DeviceWsService``.  A lease covers the complete
@@ -27,17 +27,15 @@ logger = logging.getLogger("deskbot-server")
 class InteractionKind(StrEnum):
     USER = "user"
     SCHEDULED = "scheduled"
-    QUEST = "quest_proactive"
     SOCIAL = "social_proactive"
 
 
 _PRIORITY = {
     InteractionKind.USER: 100,
     InteractionKind.SCHEDULED: 60,
-    InteractionKind.QUEST: 20,
     InteractionKind.SOCIAL: 10,
 }
-_PROACTIVE = frozenset({InteractionKind.QUEST, InteractionKind.SOCIAL})
+_PROACTIVE = frozenset({InteractionKind.SOCIAL})
 
 
 @dataclass

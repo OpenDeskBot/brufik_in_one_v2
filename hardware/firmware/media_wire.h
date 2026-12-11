@@ -5,8 +5,21 @@
 #include <string.h>
 
 namespace media_wire {
+constexpr int kMediaProfile = 1;
 constexpr size_t kAudioHeader = 24, kAckHeader = 32;
 constexpr size_t kMaxMedia = 256 * 1024 - kAudioHeader;
+// A lone block must release credit even if the next block exceeds the sender's window.
+struct StreamCredits {
+  unsigned blocks = 0;
+  uint32_t since = 0;
+  void add(uint32_t now) {
+    if (blocks == 0) since = now;
+    ++blocks;
+  }
+  bool due(uint32_t now) const { return blocks >= 2 || (blocks && now - since >= 100); }
+  void clear() { blocks = 0; }
+};
+
 inline uint32_t read32(const uint8_t* p) {
   return (uint32_t(p[0]) << 24) | (uint32_t(p[1]) << 16) | (uint32_t(p[2]) << 8) | p[3];
 }

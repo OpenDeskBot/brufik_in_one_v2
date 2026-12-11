@@ -17,9 +17,10 @@ import opuslib_next
 
 from deskbot_server.client.moss_live import MossLiveClient
 from deskbot_server.model.pb_seq import PbAction, PbBlock, PbSeq, PlaybackOutcome, PlaybackStatus
-from deskbot_server.model.realtime import media_identity
+from deskbot_server.model.realtime import FACE_GREETING_GAP, AgentPreferences, media_identity
 from deskbot_server.model.robot_performance import RobotPerformance
 from deskbot_server.pb.media_wire import CAPABILITIES as MEDIA_CAPABILITIES
+from deskbot_server.pb.media_wire import MEDIA_PROFILE, PROFILE_CAPABILITIES
 from deskbot_server.service import memory_service as memory
 from deskbot_server.service.application.memory_session import MemorySession
 from deskbot_server.service.application.uplink_preview import split_uplink_preview
@@ -67,6 +68,7 @@ class MossLiveBridge:
         from deskbot_server.service.application.realtime_voiceprint import RealtimeVoiceprint
         self.voiceprint = RealtimeVoiceprint(device_id)
         self.client = client or MossLiveClient(moss_config(device_id))
+        self.agent_preferences = getattr(self.client.config, "agent", AgentPreferences())
         self.runs: dict[tuple[str, str], _Run] = {}
         self.retired = deque(maxlen=128)
         self.tasks: set[asyncio.Task] = set()
@@ -87,7 +89,11 @@ class MossLiveBridge:
         self.last_response_event = {}
         self.generation = hub._devices[device_id].generation
         self.decoder = opuslib_next.Decoder(16000, 1)
-        self.memory = MemorySession(device_id)
+        self._greeted_in_view = False
+        self._last_face_seen = 0.0
+        self._greet_after = 0.0
+        self._speech_active = False
+        self.memory = MemorySession(device_id, enabled=self.agent_preferences.memory)
         self._memory_unsubscribe = None
 
     def _spawn(self, coro):
@@ -120,8 +126,9 @@ class MossLiveBridge:
             if reset:
                 loop.call_soon_threadsafe(self._memory_reset)
 
-        self._memory_unsubscribe = memory.subscribe(self.device_id, memory_changed)
-        self.memory.worker.add_done_callback(self._memory_done)
+        if self.memory.worker:
+            self._memory_unsubscribe = memory.subscribe(self.device_id, memory_changed)
+            self.memory.worker.add_done_callback(self._memory_done)
         await self.client.start()
         entry = self.hub._devices.get(self.device_id)
         if self.closed or entry is None or entry.generation != self.generation or entry.ws is not self.websocket:
@@ -217,7 +224,9 @@ class MossLiveBridge:
             self.latest_camera = jpeg  # One latest frame, never a growing video queue.
 
     def offer_ack(self, ack: dict):
-        if ack.get("ack_type") in {"pb_progress", "pb_audio_end", "pb_end", "pb_cancelled", "pb_error"} and any(
+        kind = ack.get("ack_type")
+        has_progress = kind == "pb_credit" and "played_ms" in ack
+        if (has_progress or kind in {"pb_progress", "pb_audio_end", "pb_end", "pb_cancelled", "pb_error"}) and any(
             run.stream and ack.get("req") == run.req and ack.get("epoch") == run.stream.seq.epoch
             for run in self.runs.values()
         ):
@@ -243,12 +252,59 @@ class MossLiveBridge:
                 await self.client.send({"action": "mic_state", "enabled": False})
                 await self.websocket.close(code=1000, reason="Automatic reply disabled")
                 return
+            if self.agent_preferences.face_greeting:
+                try:
+                    await self._check_face_greeting()
+                except Exception:
+                    self._greet_after = time.time() + 30
+                    logger.exception("[greeting] 见面问候未完成 device_id=%s", self.device_id)
             frame, self.latest_camera = self.latest_camera, None
             if frame is not None:
                 await self.client.send_camera(frame)
             if time.monotonic() - last_ping >= 20:
                 await self.client.send({"action": "ping", "timestamp": int(time.time() * 1000)})
                 last_ping = time.monotonic()
+
+    def _greeting_idle(self):
+        if self.closed or not self.ready or self.runs or self._speech_active:
+            return False
+        return self.provider != "flecket" or (not self._announcements and self.client.idle())
+
+    async def _check_face_greeting(self):
+        from deskbot_server.service.application.face_snapshot_cache import get_perception_snapshot
+
+        now = time.time()
+        snapshot = get_perception_snapshot(self.device_id)
+        observed = snapshot.get("observed_at") or 0
+        if not snapshot["count"] or not 0 <= now - observed <= 3:
+            if now - self._last_face_seen > 5:
+                self._greeted_in_view = False
+            return
+        if observed - self._last_face_seen > 5:
+            self._greeted_in_view = False
+        self._last_face_seen = observed
+        if self._greeted_in_view or now <= self._greet_after or not self._greeting_idle():
+            return
+        if now - self.hub.last_convo_ts(self.device_id) <= FACE_GREETING_GAP:
+            return
+        reserved, self._greet_after = await asyncio.to_thread(
+            memory.reserve_face_greeting, self.device_id, now, expected_epoch=self.memory.epoch)
+        if not reserved:
+            return
+        latest = get_perception_snapshot(self.device_id)
+        if (not latest["count"] or not 0 <= time.time() - (latest.get("observed_at") or 0) <= 3
+                or not self._greeting_idle() or time.time() - self.hub.last_convo_ts(self.device_id) <= FACE_GREETING_GAP):
+            sent = False
+        else:
+            recognized = any(person.get("name") and person.get("confidence") is not None for person in latest["people"])
+            context = "画面里有已登记的人。" if recognized else "画面里有人，但身份未确认。"
+            sent = await self.client.send_face_greeting(context + "只生成一句见面问候。\n" +
+                                                       self.agent_preferences.face_greeting_prompt)
+        if sent:
+            self._greeted_in_view = True
+        else:
+            await asyncio.to_thread(memory.release_face_greeting, self.device_id, now, expected_epoch=self.memory.epoch)
+            self._greet_after = now + 2
 
     def _run(self, data):
         key = media_identity(data)
@@ -269,17 +325,25 @@ class MossLiveBridge:
         if self.provider == "moss-live" and action == "input.speech.started" and data.get("turn_id"):
             self.voiceprint.use_turn_events = True
             self.voiceprint.begin_turn(data["turn_id"])
-            self._spawn(self._moss_memory_context(data["turn_id"]))
+            await self.client.refresh_memory_context("")
         elif self.provider == "moss-live" and action in {"input.speech.stopped", "input.transcript.done"} and data.get("turn_id"):
             self.voiceprint.finish_turn(data["turn_id"])
-            self._spawn(self._moss_memory_context(data["turn_id"]))
+            if action == "input.transcript.done":
+                self._spawn(self._moss_memory_context(data["turn_id"]))
 
     async def _moss_memory_context(self, turn_id):
         from deskbot_server.service.system_event_service import PerceptionEvents
 
+        if not self.agent_preferences.memory:
+            if not self.closed and self.voiceprint.request_id == turn_id:
+                await self.client.refresh_memory_context("")
+            return
         event = await PerceptionEvents(self.device_id).for_turn(turn_id)
+        if self.voiceprint.request_id != turn_id:
+            return
         self.memory.observations[turn_id] = event.as_dict()["data"]
         self.memory.changed.set()
+        await self.memory.flush()
         context = await self.memory.context(turn_id, event.as_dict()["data"])
         if not self.closed and self.voiceprint.request_id == turn_id:
             await self.client.refresh_memory_context(context)
@@ -297,6 +361,7 @@ class MossLiveBridge:
         return 0
 
     def _playback_finished(self, run, completed):
+        self._greet_after = time.time() + FACE_GREETING_GAP
         source_turn = getattr(self.client, "_response_turns", {}).get(run.identity[0]) or run.identity[0]
         self.memory.offer("memory.playback", {"text": f"语音播放{'完成' if completed else '中断'}；已确认播放 {run.played_ms} 毫秒",
                                                "turn_id": source_turn, "status": "completed" if completed else "interrupted",
@@ -338,6 +403,11 @@ class MossLiveBridge:
         while True:
             event = await self.client.receive()
             action, data = event.action, event.data
+            if action == "input.speech.started":
+                self._speech_active = True
+            elif action in {"input.speech.stopped", "input.transcript.done"}:
+                self._speech_active = False
+                self._greet_after = time.time() + FACE_GREETING_GAP
             if action == "input.speech.started" and data.get("turn_id"):
                 self.memory.begin_turn(data["turn_id"])
             await self._on_event(action, data)
@@ -388,11 +458,6 @@ class MossLiveBridge:
                         self._stop(run)
             if action.startswith(("input.transcript.", "output.transcript.")):
                 self.memory.offer(action, data)
-                if self.provider == "moss-live" and action == "input.transcript.done" and data.get("turn_id"):
-                    from deskbot_server.service.system_event_service import PerceptionEvents
-
-                    self.memory.observations[data["turn_id"]] = PerceptionEvents(self.device_id).snapshot(data["turn_id"]).as_dict()["data"]
-                    self.memory.changed.set()
                 if self.transcript_queue.full():
                     self.transcript_queue.get_nowait()
                 self.transcript_queue.put_nowait(
@@ -614,10 +679,10 @@ class FlecketBridge(MossLiveBridge):
         self._completed_reminders = deque(maxlen=128)
         super().__init__(hub, device_id, websocket,
                          client=client or FlecketLiveClient(flecket_config(device_id)), prefill_ms=prefill_ms)
-        self.client.robot_tool = self.performances.schema()
-        self.client.performance_handler = self._handle_performance
-        self.client.robot_instructions = ROBOT_TOOL_INSTRUCTIONS
-        self.agent_tools = AgentTools(device_id, self)
+        self.client.robot_tool = self.performances.schema() if self.agent_preferences.performance else None
+        self.client.performance_handler = self._handle_performance if self.client.robot_tool else None
+        self.client.robot_instructions = ROBOT_TOOL_INSTRUCTIONS if self.client.robot_tool else ""
+        self.agent_tools = AgentTools(device_id, self, self.agent_preferences)
         self.client.agent_tools = self.agent_tools.schemas()
         self.client.agent_instructions = self.agent_tools.instructions()
         self.client.agent_tool_handler = self.agent_tools.execute
@@ -625,7 +690,7 @@ class FlecketBridge(MossLiveBridge):
         self.perception_events = PerceptionEvents(device_id)
         self.voiceprint.use_turn_events = True
         self.client.system_event_provider = self._perception_for_turn
-        self.client.memory_context_provider = self._memory_context_for_turn
+        self.client.memory_context_provider = self._memory_context_for_turn if self.agent_preferences.memory else None
         self.media = DeviceMedia(self)
 
     async def _perception_for_turn(self, turn_id):
@@ -672,7 +737,7 @@ class FlecketBridge(MossLiveBridge):
             await self.client.cancel_announcement(token)
             if isinstance(exc, asyncio.CancelledError):
                 raise
-            return {"ok": False, "error": "提醒未收到播放完成回执"}
+            return {"ok": False, "status": "failed", "error": "提醒未收到播放完成回执"}
         finally:
             self._announcements.pop(token, None)
 
@@ -801,7 +866,10 @@ class FlecketBridge(MossLiveBridge):
             if not data.get("has_audio") and not data.get("has_tools"):
                 future = self._announcements.get(data.get("announcement"))
                 if future is not None and not future.done():
-                    future.set_result({"ok": False, "error": "外部 Agent 没有生成提醒语音"})
+                    status = data.get("status")
+                    if status not in ("cancelled", "interrupted"):
+                        status = "failed"
+                    future.set_result({"ok": False, "status": status, "error": "外部 Agent 没有生成提醒语音"})
                 pid = data.get("performance_id")
                 value = self._plans.pop(pid, None) if isinstance(pid, str) else None
                 if value and data.get("status") == "completed" and self._current(value[1]) and time.monotonic() <= value[2]:
@@ -931,7 +999,7 @@ async def handle_moss_connection(hub, websocket, device_id, *, provider="moss-li
             from deskbot_server.service.conversation_service import flecket_config
             if (await asyncio.to_thread(flecket_config, device_id)).allow_barge_in:
                 capabilities = [*capabilities, "raw_preview_pcm_v1"]
-        await WsUtils.safe_send(websocket, json.dumps({"type": "ready", "capabilities": capabilities}))
+        await WsUtils.safe_send(websocket, json.dumps({"type": "ready", "media_profile": MEDIA_PROFILE, "capabilities": capabilities}))
         async for message in websocket:
             if entry.ws is not websocket or entry.generation != generation:
                 break
@@ -945,6 +1013,14 @@ async def handle_moss_connection(hub, websocket, device_id, *, provider="moss-li
             if kind == "device_hello":
                 caps = data.get("capabilities") or []
                 entry.capabilities = {c for c in caps if isinstance(c, str)} if isinstance(caps, list) else set()
+                profile = data.get("media_profile")
+                if profile is not None:
+                    if type(profile) is not int or profile != MEDIA_PROFILE:
+                        raise ValueError("unsupported media profile")
+                    entry.capabilities.update(PROFILE_CAPABILITIES)
+                boot_id = data.get("boot_id")
+                if type(boot_id) is int and 0 <= boot_id <= 0xffffffff:
+                    entry.boot_id = boot_id
                 entry.media_wire.capabilities = entry.capabilities.intersection(capabilities)
                 entry.anim_version = str(data.get("anim_version") or "")
                 if "pb_stream_v1" not in entry.capabilities or "pb_playback_progress_v1" not in entry.capabilities:

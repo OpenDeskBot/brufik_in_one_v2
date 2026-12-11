@@ -248,14 +248,6 @@ def test_session_user_text_compacts_system_rounds():
     """系统轮进历史时压成紧凑标识，避免任务 prompt 原文反复喂回模型。"""
     from deskbot_server.service.application.chat_flow import _session_user_text
 
-    # 重构前格式
-    old = "[系统剧情推进] 主人约 1 分钟没有和本机器人对话…：[g_city] 位置\n  goal：获取用户所在位置"
-    assert _session_user_text(old, is_system_round=True) == "[系统剧情推进] g_city 位置"
-
-    # 重构后格式
-    new = "[系统剧情推进] 主人约 1 分钟…：[g_task3]（长期）：尽量收集用户的个人兴趣…"
-    assert _session_user_text(new, is_system_round=True) == "[系统剧情推进] g_task3 长期"
-
     social = "[系统主动问候] 检测到认识的人（小明）在面前，且有一段时间没有对话，现在轮到你主动开口。"
     assert _session_user_text(social, is_system_round=True) == "[系统主动问候] 小明"
 
@@ -264,23 +256,14 @@ def test_session_user_text_compacts_system_rounds():
 
 
 def test_session_user_text_real_proactive_payloads():
-    """用真实主动轮 payload（照 quest_proactive/social_proactive 的构造原样）钉住压缩结果。"""
+    """用真实主动轮 payload（照 social_proactive 的构造原样）钉住压缩结果。"""
     from deskbot_server.service.application.chat_flow import _session_user_text
 
-    # quest_proactive._build_user_text 的 long_term 形态
-    quest = (
-        "[系统剧情推进] 主人约 1 分钟没有和本机器人对话，但人就在面前，现在需要主动推进剧情任务："
-        "[g_task3]（长期）：* 尽量收集用户的个人兴趣/偏好/生活习惯/业余爱好，家庭信息/住址/成员/亲戚；"
-        "即便已经收集一些信息了，也可以借机补充更多。\n"
-        "  - 长期任务：可自然聊聊相关话题；只在此次对话取得实质新进展时调 complete_task。\n"
-        "要求：有可开口推进/问候/记录的事项就开口；若该任务今日已对当前用户记录过，就自然闲聊或保持安静。"
-    )
     # social_proactive._build_user_text 的形态
     social = (
         "[系统主动问候] 检测到认识的人（小明）在面前，且有一段时间没有对话，现在轮到你主动开口。"
         "请依据 system 提示中的「你的当前任务」规则判断：\n- 属于该主动表达的情形：先调用 update_daily_task 记账…"
     )
-    assert _session_user_text(quest, is_system_round=True) == "[系统剧情推进] g_task3 长期"
     assert _session_user_text(social, is_system_round=True) == "[系统主动问候] 小明"
 
 
@@ -293,11 +276,8 @@ def test_session_user_text_is_idempotent():
     from deskbot_server.service.application.chat_flow import _session_user_text
 
     raws = [
-        "[系统剧情推进] 主人约 1 分钟…：[g_city] 位置\n  goal：获取用户所在位置",
-        "[系统剧情推进] 主人约 1 分钟…：[g_task3]（长期）：* 尽量收集…\n要求：…",
         "[系统主动问候] 检测到认识的人（小明）在面前，且有一段时间没有对话，现在轮到你主动开口。请依据…",
         "[系统定时任务] 请向主人朗声提醒并执行以下任务：提醒你到时间休息了\n要求：need_reply 必须为 true",
-        "[系统剧情推进] 格式完全不认识的文本",
     ]
     for raw in raws:
         once = _session_user_text(raw, is_system_round=True)
@@ -308,10 +288,10 @@ def test_session_user_text_is_idempotent():
 
 
 def test_session_user_text_falls_back_to_prefix_on_unknown_shape():
-    """认不出任务号时保留首行短标识，绝不返回整段指令原文。"""
+    """认不出人名时保留首行短标识，绝不返回整段指令原文。"""
     from deskbot_server.service.application.chat_flow import _session_user_text
 
-    out = _session_user_text("[系统剧情推进] 格式完全不认识的文本", is_system_round=True)
-    assert out.startswith("[系统剧情推进]")
-    long_raw = "[系统剧情推进] " + "很长的未知指令" * 20
+    out = _session_user_text("[系统主动问候] 格式完全不认识的文本", is_system_round=True)
+    assert out.startswith("[系统主动问候]")
+    long_raw = "[系统主动问候] " + "很长的未知指令" * 20
     assert len(_session_user_text(long_raw, is_system_round=True)) < len(long_raw)

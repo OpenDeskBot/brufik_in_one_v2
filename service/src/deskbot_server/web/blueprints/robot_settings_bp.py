@@ -4,7 +4,6 @@ from __future__ import annotations
 
 from fastapi import APIRouter, Request
 
-from deskbot_server.auth.permissions import RequireDeveloper
 from deskbot_server.controller.decorators import access
 from deskbot_server.dao.device_mapper import (
     get_auto_reply,
@@ -14,7 +13,6 @@ from deskbot_server.dao.device_mapper import (
     set_auto_reply,
     set_camera_servo_auto_mode,
 )
-from deskbot_server.service.agent_roles import RoleConflict, change_role, role_list
 from deskbot_server.service.device_ws_service import DeviceWsService
 from deskbot_server.service.robot_capability import CapabilityError, RobotCapabilityService
 from deskbot_server.web.deps import RequireUser
@@ -33,64 +31,7 @@ def _svc() -> RobotCapabilityService:
 @access('user')
 @page('app2c/robot_settings.html')
 def robot_settings_page(request: Request, user: RequireUser):
-    return render_template(request, "app2c/robot_settings.html", active_nav="robot_settings", model_configuration=False)
-
-
-@router.get("/model-settings")
-@access('developer')
-@page('app2c/agent_roles.html')
-def agent_roles_page(request: Request, user: RequireDeveloper):
-    return render_template(request, "app2c/agent_roles.html", active_nav="agent_roles")
-
-
-@router.get("/api/agent-roles")
-@access('developer')
-def api_agent_roles(request: Request, user: RequireDeveloper):
-    return jsonify({"ok": True, **role_list(get_current_device_id(request))})
-
-
-async def _change_role(request: Request, action: str, role_id: str | None = None):
-    device_id = get_current_device_id(request)
-    try:
-        result = await change_role(device_id, role_id, action, get_json(request) if action != "delete" else {})
-        return jsonify({"ok": True, **result})
-    except KeyError:
-        return jsonify({"ok": False, "error": "角色不存在"}), 404
-    except RoleConflict as exc:
-        return jsonify({"ok": False, "error": str(exc)}), 409
-    except ValueError as exc:
-        return jsonify({"ok": False, "error": str(exc)}), 400
-
-
-@router.post("/api/agent-roles")
-@access('developer')
-async def api_create_role(request: Request, user: RequireDeveloper):
-    return await _change_role(request, "create")
-
-
-@router.put("/api/agent-roles/{role_id}")
-@access('developer')
-async def api_edit_role(request: Request, user: RequireDeveloper, role_id: str):
-    return await _change_role(request, "edit", role_id)
-
-
-@router.patch("/api/agent-roles/{role_id}")
-@access('developer')
-async def api_role_state(request: Request, user: RequireDeveloper, role_id: str):
-    return await _change_role(request, "state", role_id)
-
-
-@router.delete("/api/agent-roles/{role_id}")
-@access('developer')
-async def api_delete_role(request: Request, user: RequireDeveloper, role_id: str):
-    return await _change_role(request, "delete", role_id)
-
-
-@router.get("/agent-roles/connections")
-@access('developer')
-@page('app2c/model_settings.html')
-def model_settings_page(request: Request, user: RequireDeveloper):
-    return render_template(request, "app2c/model_settings.html", active_nav="agent_roles", model_configuration=True)
+    return render_template(request, "app2c/robot_settings.html", active_nav="robot_settings")
 
 
 @router.get("/api/robot-settings")
@@ -184,6 +125,17 @@ async def api_robot_settings_conversation(request: Request, user: RequireUser):
         return jsonify({"ok": False, "error": str(exc)}), 400
 
 
+@router.patch("/api/robot-settings/agent")
+@access('user')
+async def api_agent_preferences(request: Request, user: RequireUser):
+    from deskbot_server.service.conversation_service import save_agent_preferences
+    try:
+        agent = await save_agent_preferences(get_current_device_id(request), get_json(request))
+        return jsonify({"ok": True, "agent": agent})
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+
+
 @router.put("/api/robot-settings/provider-key")
 @access('user')
 async def api_provider_key(request: Request, user: RequireUser):
@@ -237,4 +189,4 @@ def api_robot_settings_apply_voiceprint(request: Request, user: RequireUser):
         return jsonify({"ok": False, "error": str(exc)}), 500
 
 
-ENDPOINTS = {"robot_settings.page": "/robot-settings", "robot_settings.models": "/model-settings"}
+ENDPOINTS = {"robot_settings.page": "/robot-settings"}

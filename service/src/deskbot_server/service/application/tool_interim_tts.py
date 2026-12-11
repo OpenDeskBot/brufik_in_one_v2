@@ -32,7 +32,7 @@ _SLOW_TOOL_PHRASES: dict[str, str] = {
 # 快工具：本地毫秒级完成，兜底语一律静默（显式列出便于新增工具时对照）
 _FAST_TOOLS = frozenset({
     "memory_add", "memory_delete", "schedule_task", "scheduled_task", "session",
-    "update_user_info", "update_daily_task", "complete_task", "say",
+    "update_user_info", "update_daily_task", "say",
 })
 
 # 未知工具的兜底句（不含「稍等」前缀，避免叠成「稍等，稍等一下」）

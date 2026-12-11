@@ -1,0 +1,1564 @@
+{
+  "design_status": "draft",
+  "agents": [
+    {
+      "agent_id": "visual_helper",
+      "revision": 1,
+      "instructions": {
+        "system_prompt": "你是视觉助手，结合画面和声音回答，区分观察与推测。"
+      },
+      "model": {
+        "profile": "multimodal-balanced"
+      },
+      "tools": {
+        "device.capture_image": {
+          "revision": 1,
+          "description": "获取已授权设备的一张当前图片",
+          "input_schema": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": false
+          },
+          "executor": {
+            "kind": "client",
+            "binding_id": "device_01"
+          },
+          "effect": "read",
+          "timeout_ms": 5000
+        }
+      },
+      "output": {
+        "required": [
+          "text"
+        ],
+        "optional": [
+          "audio",
+          "image",
+          "meta"
+        ],
+        "meta_schemas": {
+          "com.example.scene.v1": {
+            "type": "object",
+            "properties": {
+              "objects": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "objects"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "runtime": {
+        "max_steps": 12,
+        "max_parallel_tools": 2,
+        "deadline_ms": 30000
+      }
+    },
+    {
+      "agent_id": "voice_companion",
+      "revision": 1,
+      "instructions": {
+        "system_prompt": "你是简洁自然的语音陪伴助手。"
+      },
+      "model": {
+        "profile": "multimodal-balanced"
+      },
+      "tools": {},
+      "output": {
+        "required": [
+          "audio"
+        ],
+        "optional": [
+          "text"
+        ]
+      },
+      "runtime": {
+        "max_steps": 12,
+        "max_parallel_tools": 2,
+        "deadline_ms": 30000
+      }
+    },
+    {
+      "agent_id": "device_inspector",
+      "revision": 1,
+      "instructions": {
+        "system_prompt": "按设备检查标准报告缺陷及依据。"
+      },
+      "model": {
+        "profile": "multimodal-balanced"
+      },
+      "tools": {
+        "device.capture_image": {
+          "revision": 1,
+          "description": "获取已授权设备的一张当前图片",
+          "input_schema": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": false
+          },
+          "executor": {
+            "kind": "client",
+            "binding_id": "device_01"
+          },
+          "effect": "read",
+          "timeout_ms": 5000
+        }
+      },
+      "output": {
+        "required": [
+          "text",
+          "meta"
+        ],
+        "optional": [
+          "image"
+        ],
+        "meta_schemas": {
+          "com.example.scene.v1": {
+            "type": "object",
+            "properties": {
+              "objects": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              }
+            },
+            "required": [
+              "objects"
+            ],
+            "additionalProperties": false
+          }
+        }
+      },
+      "runtime": {
+        "max_steps": 12,
+        "max_parallel_tools": 2,
+        "deadline_ms": 30000
+      }
+    }
+  ],
+  "negotiated_config": {
+    "version": "1.0",
+    "transport_profile": "ws_duplex",
+    "turn": {
+      "authority": "manual",
+      "detector": "manual",
+      "prefix_ms": 200,
+      "silence_ms": 280,
+      "max_utterance_ms": 30000,
+      "on_new_input": "interrupt_foreground"
+    },
+    "audio": {
+      "codec": "opus",
+      "sample_rate_hz": 16000,
+      "channels": 1,
+      "packet_ms": 20,
+      "initial_window_us": 200000,
+      "playout_target_ms": 60,
+      "playout_max_ms": 200
+    },
+    "limits": {
+      "max_control_bytes": 65536,
+      "max_media_payload_bytes": 16384,
+      "max_asset_bytes": 10485760,
+      "command_dedup_ttl_s": 86400,
+      "replay_ttl_s": 86400
+    }
+  },
+  "input_item": {
+    "item_id": "item_u1",
+    "kind": "message",
+    "role": "user",
+    "parts": [
+      {
+        "part_id": "p_text",
+        "type": "text",
+        "text": "看看这是什么，听听它的声音。"
+      },
+      {
+        "part_id": "p_img",
+        "type": "image",
+        "mime_type": "image/jpeg",
+        "source": {
+          "kind": "asset",
+          "asset_id": "asset_img_1"
+        }
+      },
+      {
+        "part_id": "p_audio",
+        "type": "audio",
+        "mime_type": "audio/opus",
+        "source": {
+          "kind": "track",
+          "track_id": "mic_1",
+          "start_frame": 10,
+          "end_frame": 70
+        }
+      },
+      {
+        "part_id": "p_context",
+        "type": "meta",
+        "schema_id": "com.example.device_context.v1",
+        "audience": [
+          "model",
+          "client"
+        ],
+        "value": {
+          "locale": "zh-CN",
+          "room": "客厅"
+        }
+      }
+    ]
+  },
+  "output_item": {
+    "item_id": "item_a1",
+    "kind": "message",
+    "role": "assistant",
+    "run_id": "run_1",
+    "parts": [
+      {
+        "part_id": "p_answer",
+        "type": "text",
+        "text": "图中是一只猫，录音中的声音也像猫叫。",
+        "relation": {
+          "type": "transcript_of",
+          "part_id": "p_speech"
+        }
+      },
+      {
+        "part_id": "p_speech",
+        "type": "audio",
+        "mime_type": "audio/opus",
+        "source": {
+          "kind": "track",
+          "track_id": "speech_1",
+          "start_frame": 0,
+          "end_frame": 100
+        }
+      },
+      {
+        "part_id": "p_annotated",
+        "type": "image",
+        "mime_type": "image/png",
+        "source": {
+          "kind": "asset",
+          "asset_id": "asset_annotated_1"
+        }
+      },
+      {
+        "part_id": "p_scene",
+        "type": "meta",
+        "schema_id": "com.example.scene.v1",
+        "audience": [
+          "client"
+        ],
+        "value": {
+          "objects": [
+            "猫"
+          ]
+        }
+      }
+    ]
+  },
+  "meta_schemas": {
+    "com.example.scene.v1": {
+      "type": "object",
+      "properties": {
+        "objects": {
+          "type": "array",
+          "items": {
+            "type": "string"
+          }
+        }
+      },
+      "required": [
+        "objects"
+      ],
+      "additionalProperties": false
+    },
+    "com.example.device_context.v1": {
+      "type": "object",
+      "properties": {
+        "locale": {
+          "type": "string"
+        },
+        "room": {
+          "type": "string"
+        }
+      },
+      "required": [
+        "locale",
+        "room"
+      ],
+      "additionalProperties": false
+    }
+  },
+  "wire_trace": [
+    {
+      "v": "1.0",
+      "event_id": "evt_1",
+      "type": "session.ready",
+      "session_id": "ses_1",
+      "data": {
+        "transport_epoch": 1,
+        "config_rev": 1,
+        "effective_config": {
+          "version": "1.0",
+          "transport_profile": "ws_duplex",
+          "turn": {
+            "authority": "manual",
+            "detector": "manual",
+            "prefix_ms": 200,
+            "silence_ms": 280,
+            "max_utterance_ms": 30000,
+            "on_new_input": "interrupt_foreground"
+          },
+          "audio": {
+            "codec": "opus",
+            "sample_rate_hz": 16000,
+            "channels": 1,
+            "packet_ms": 20,
+            "initial_window_us": 200000,
+            "playout_target_ms": 60,
+            "playout_max_ms": 200
+          },
+          "limits": {
+            "max_control_bytes": 65536,
+            "max_media_payload_bytes": 16384,
+            "max_asset_bytes": 10485760,
+            "command_dedup_ttl_s": 86400,
+            "replay_ttl_s": 86400
+          }
+        },
+        "agent": {
+          "agent_id": "visual_helper",
+          "revision": 1,
+          "instructions": {
+            "system_prompt": "你是视觉助手，结合画面和声音回答，区分观察与推测。"
+          },
+          "model": {
+            "profile": "multimodal-balanced"
+          },
+          "tools": {
+            "device.capture_image": {
+              "revision": 1,
+              "description": "获取已授权设备的一张当前图片",
+              "input_schema": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+              },
+              "executor": {
+                "kind": "client",
+                "binding_id": "device_01"
+              },
+              "effect": "read",
+              "timeout_ms": 5000
+            }
+          },
+          "output": {
+            "required": [
+              "text"
+            ],
+            "optional": [
+              "audio",
+              "image",
+              "meta"
+            ],
+            "meta_schemas": {
+              "com.example.scene.v1": {
+                "type": "object",
+                "properties": {
+                  "objects": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "required": [
+                  "objects"
+                ],
+                "additionalProperties": false
+              }
+            }
+          },
+          "runtime": {
+            "max_steps": 12,
+            "max_parallel_tools": 2,
+            "deadline_ms": 30000
+          }
+        },
+        "accepted_capabilities": [
+          "mixed_parts",
+          "tool_callbacks",
+          "resume",
+          "next_step_config"
+        ],
+        "omitted_capabilities": [],
+        "pipeline": "native_audio"
+      },
+      "seq": 1
+    },
+    {
+      "v": "1.0",
+      "event_id": "evt_2",
+      "type": "track.open",
+      "session_id": "ses_1",
+      "data": {
+        "track_id": "mic_1",
+        "format": {
+          "codec": "opus",
+          "sample_rate_hz": 16000,
+          "channels": 1,
+          "packet_ms": 20,
+          "initial_window_us": 200000,
+          "playout_target_ms": 60,
+          "playout_max_ms": 200
+        }
+      },
+      "transport_epoch": 1
+    },
+    {
+      "v": "1.0",
+      "event_id": "evt_3",
+      "type": "command.accepted",
+      "session_id": "ses_1",
+      "seq": 2,
+      "data": {
+        "command_id": "evt_2"
+      }
+    },
+    {
+      "v": "1.0",
+      "event_id": "evt_4",
+      "type": "track.ready",
+      "session_id": "ses_1",
+      "data": {
+        "track_id": "mic_1",
+        "media_slot": 1,
+        "media_epoch": 1,
+        "direction": "input",
+        "format": {
+          "codec": "opus",
+          "sample_rate_hz": 16000,
+          "channels": 1,
+          "packet_ms": 20,
+          "initial_window_us": 200000,
+          "playout_target_ms": 60,
+          "playout_max_ms": 200
+        }
+      },
+      "seq": 3
+    },
+    {
+      "v": "1.0",
+      "event_id": "evt_5",
+      "type": "input.open",
+      "session_id": "ses_1",
+      "data": {
+        "input_id": "in_1",
+        "parts": [
+          {
+            "part_id": "p_audio",
+            "type": "audio",
+            "mime_type": "audio/opus",
+            "source": {
+              "kind": "track",
+              "track_id": "mic_1",
+              "start_frame": 10,
+              "end_frame": 70
+            }
+          }
+        ]
+      },
+      "transport_epoch": 1
+    },
+    {
+      "v": "1.0",
+      "event_id": "evt_6",
+      "type": "command.accepted",
+      "session_id": "ses_1",
+      "seq": 4,
+      "data": {
+        "command_id": "evt_5"
+      }
+    },
+    {
+      "v": "1.0",
+      "event_id": "evt_7",
+      "type": "input.opened",
+      "session_id": "ses_1",
+      "data": {
+        "input_id": "in_1",
+        "revision": 0,
+        "owner": "manual",
+        "parts": [
+          {
+            "part_id": "p_audio",
+            "type": "audio",
+            "mime_type": "audio/opus",
+            "source": {
+              "kind": "track",
+              "track_id": "mic_1",
+              "start_frame": 10,
+              "end_frame": 70
+            }
+          }
+        ]
+      },
+      "seq": 5
+    },
+    {
+      "v": "1.0",
+      "event_id": "evt_8",
+      "type": "input.attach",
+      "session_id": "ses_1",
+      "data": {
+        "input_id": "in_1",
+        "expected_input_rev": 0,
+        "parts": [
+          {
+            "part_id": "p_text",
+            "type": "text",
+            "text": "看看这是什么，听听它的声音。"
+          },
+          {
+            "part_id": "p_img",
+            "type": "image",
+            "mime_type": "image/jpeg",
+            "source": {
+              "kind": "asset",
+              "asset_id": "asset_img_1"
+            }
+          },
+          {
+            "part_id": "p_context",
+            "type": "meta",
+            "schema_id": "com.example.device_context.v1",
+            "audience": [
+              "model",
+              "client"
+            ],
+            "value": {
+              "locale": "zh-CN",
+              "room": "客厅"
+            }
+          }
+        ]
+      },
+      "transport_epoch": 1
+    },
+    {
+      "v": "1.0",
+      "event_id": "evt_9",
+      "type": "command.accepted",
+      "session_id": "ses_1",
+      "seq": 6,
+      "data": {
+        "command_id": "evt_8"
+      }
+    },
+    {
+      "v": "1.0",
+      "event_id": "evt_10",
+      "type": "input.updated",
+      "session_id": "ses_1",
+      "data": {
+        "input_id": "in_1",
+        "revision": 1
+      },
+      "seq": 7
+    },
+    {
+      "v": "1.0",
+      "event_id": "evt_11",
+      "type": "input.commit",
+      "session_id": "ses_1",
+      "data": {
+        "input_id": "in_1",
+        "expected_input_rev": 1,
+        "end_frame": 70,
+        "start_run": true
+      },
+      "transport_epoch": 1
+    },
+    {
+      "v": "1.0",
+      "event_id": "evt_12",
+      "type": "command.accepted",
+      "session_id": "ses_1",
+      "seq": 8,
+      "data": {
+        "command_id": "evt_11"
+      }
+    },
+    {
+      "v": "1.0",
+      "event_id": "evt_13",
+      "type": "input.committed",
+      "session_id": "ses_1",
+      "data": {
+        "input_id": "in_1",
+        "input_revision": 1,
+        "conversation_revision": 1,
+        "item": {
+          "item_id": "item_u1",
+          "kind": "message",
+          "role": "user",
+          "parts": [
+            {
+              "part_id": "p_text",
+              "type": "text",
+              "text": "看看这是什么，听听它的声音。"
+            },
+            {
+              "part_id": "p_img",
+              "type": "image",
+              "mime_type": "image/jpeg",
+              "source": {
+                "kind": "asset",
+                "asset_id": "asset_img_1"
+              }
+            },
+            {
+              "part_id": "p_audio",
+              "type": "audio",
+              "mime_type": "audio/opus",
+              "source": {
+                "kind": "track",
+                "track_id": "mic_1",
+                "start_frame": 10,
+                "end_frame": 70
+              }
+            },
+            {
+              "part_id": "p_context",
+              "type": "meta",
+              "schema_id": "com.example.device_context.v1",
+              "audience": [
+                "model",
+                "client"
+              ],
+              "value": {
+                "locale": "zh-CN",
+                "room": "客厅"
+              }
+            }
+          ]
+        },
+        "run_id": "run_1"
+      },
+      "seq": 9
+    },
+    {
+      "v": "1.0",
+      "event_id": "evt_14",
+      "type": "run.created",
+      "session_id": "ses_1",
+      "data": {
+        "input_id": "in_1",
+        "config_rev": 1
+      },
+      "run_id": "run_1",
+      "seq": 10
+    },
+    {
+      "v": "1.0",
+      "event_id": "evt_15",
+      "type": "run.started",
+      "session_id": "ses_1",
+      "data": {
+        "input_id": "in_1",
+        "config_rev": 1,
+        "context_revision": 1,
+        "pipeline": "native_audio"
+      },
+      "run_id": "run_1",
+      "seq": 11
+    },
+    {
+      "v": "1.0",
+      "event_id": "evt_16",
+      "type": "step.started",
+      "session_id": "ses_1",
+      "data": {
+        "step_id": "step_1",
+        "config_rev": 1,
+        "context_revision": 1,
+        "model_version": "resolved-native-audio-version"
+      },
+      "run_id": "run_1",
+      "seq": 12
+    },
+    {
+      "v": "1.0",
+      "event_id": "evt_17",
+      "type": "tool.arguments.delta",
+      "session_id": "ses_1",
+      "data": {
+        "call_id": "call_1",
+        "delta_seq": 0,
+        "append": "{"
+      },
+      "run_id": "run_1"
+    },
+    {
+      "v": "1.0",
+      "event_id": "evt_18",
+      "type": "tool.call.ready",
+      "session_id": "ses_1",
+      "data": {
+        "call_id": "call_1",
+        "tool_id": "device.capture_image",
+        "tool_revision": 1,
+        "arguments": {}
+      },
+      "run_id": "run_1",
+      "seq": 13
+    },
+    {
+      "v": "1.0",
+      "event_id": "evt_19",
+      "type": "step.ended",
+      "session_id": "ses_1",
+      "data": {
+        "step_id": "step_1"
+      },
+      "run_id": "run_1",
+      "seq": 14
+    },
+    {
+      "v": "1.0",
+      "event_id": "evt_20",
+      "type": "tool.execute.requested",
+      "session_id": "ses_1",
+      "data": {
+        "call_id": "call_1",
+        "tool_id": "device.capture_image",
+        "tool_revision": 1,
+        "arguments": {},
+        "binding_id": "device_01",
+        "attempt_id": "attempt_1",
+        "execution_key": "exec_1",
+        "timeout_ms": 5000
+      },
+      "run_id": "run_1",
+      "seq": 15
+    },
+    {
+      "v": "1.0",
+      "event_id": "evt_21",
+      "type": "tool.result",
+      "session_id": "ses_1",
+      "data": {
+        "call_id": "call_1",
+        "attempt_id": "attempt_1",
+        "execution_key": "exec_1",
+        "status": "succeeded",
+        "parts": [
+          {
+            "part_id": "p_capture",
+            "type": "image",
+            "mime_type": "image/jpeg",
+            "source": {
+              "kind": "asset",
+              "asset_id": "asset_capture_1"
+            }
+          }
+        ]
+      },
+      "transport_epoch": 1
+    },
+    {
+      "v": "1.0",
+      "event_id": "evt_22",
+      "type": "command.accepted",
+      "session_id": "ses_1",
+      "seq": 16,
+      "data": {
+        "command_id": "evt_21"
+      }
+    },
+    {
+      "v": "1.0",
+      "event_id": "evt_23",
+      "type": "tool.result.recorded",
+      "session_id": "ses_1",
+      "data": {
+        "call_id": "call_1",
+        "execution_key": "exec_1",
+        "status": "succeeded",
+        "late": false
+      },
+      "run_id": "run_1",
+      "seq": 17
+    },
+    {
+      "v": "1.0",
+      "event_id": "evt_24",
+      "type": "session.config.patch",
+      "session_id": "ses_1",
+      "data": {
+        "expected_config_rev": 1,
+        "apply_at": "next_step",
+        "target_run_id": "run_1",
+        "patch": [
+          {
+            "op": "replace",
+            "path": "/instructions/system_prompt",
+            "value": "你是简洁的视觉助手。"
+          }
+        ]
+      },
+      "transport_epoch": 1
+    },
+    {
+      "v": "1.0",
+      "event_id": "evt_25",
+      "type": "command.accepted",
+      "session_id": "ses_1",
+      "seq": 18,
+      "data": {
+        "command_id": "evt_24"
+      }
+    },
+    {
+      "v": "1.0",
+      "event_id": "evt_26",
+      "type": "session.config.scheduled",
+      "session_id": "ses_1",
+      "data": {
+        "config_rev": 2,
+        "apply_at": "next_step",
+        "target_run_id": "run_1"
+      },
+      "seq": 19
+    },
+    {
+      "v": "1.0",
+      "event_id": "evt_27",
+      "type": "session.config.applied",
+      "session_id": "ses_1",
+      "data": {
+        "config_rev": 2,
+        "run_id": "run_1",
+        "step_id": "step_2"
+      },
+      "seq": 20
+    },
+    {
+      "v": "1.0",
+      "event_id": "evt_28",
+      "type": "step.started",
+      "session_id": "ses_1",
+      "data": {
+        "step_id": "step_2",
+        "config_rev": 2,
+        "context_revision": 2,
+        "model_version": "resolved-native-audio-version"
+      },
+      "run_id": "run_1",
+      "seq": 21
+    },
+    {
+      "v": "1.0",
+      "event_id": "evt_29",
+      "type": "output.item.added",
+      "session_id": "ses_1",
+      "data": {
+        "item": {
+          "item_id": "item_a1",
+          "kind": "message",
+          "role": "assistant",
+          "run_id": "run_1",
+          "parts": []
+        }
+      },
+      "run_id": "run_1",
+      "item_id": "item_a1",
+      "seq": 22
+    },
+    {
+      "v": "1.0",
+      "event_id": "evt_30",
+      "type": "output.part.added",
+      "session_id": "ses_1",
+      "data": {
+        "part": {
+          "part_id": "p_answer",
+          "type": "text",
+          "text": "图中是一只猫，录音中的声音也像猫叫。",
+          "relation": {
+            "type": "transcript_of",
+            "part_id": "p_speech"
+          }
+        }
+      },
+      "run_id": "run_1",
+      "item_id": "item_a1",
+      "part_id": "p_answer",
+      "seq": 23
+    },
+    {
+      "v": "1.0",
+      "event_id": "evt_31",
+      "type": "output.part.delta",
+      "session_id": "ses_1",
+      "data": {
+        "delta_seq": 0,
+        "append": "图中是一只猫，录音中的声音也像猫叫。"
+      },
+      "run_id": "run_1",
+      "item_id": "item_a1",
+      "part_id": "p_answer"
+    },
+    {
+      "v": "1.0",
+      "event_id": "evt_32",
+      "type": "output.part.done",
+      "session_id": "ses_1",
+      "data": {
+        "part": {
+          "part_id": "p_answer",
+          "type": "text",
+          "text": "图中是一只猫，录音中的声音也像猫叫。",
+          "relation": {
+            "type": "transcript_of",
+            "part_id": "p_speech"
+          }
+        },
+        "status": "completed"
+      },
+      "run_id": "run_1",
+      "item_id": "item_a1",
+      "part_id": "p_answer",
+      "seq": 24
+    },
+    {
+      "v": "1.0",
+      "event_id": "evt_33",
+      "type": "output.part.added",
+      "session_id": "ses_1",
+      "data": {
+        "part": {
+          "part_id": "p_speech",
+          "type": "audio",
+          "mime_type": "audio/opus",
+          "source": {
+            "kind": "track",
+            "track_id": "speech_1",
+            "start_frame": 0,
+            "end_frame": 100
+          }
+        },
+        "output_epoch": 7,
+        "media_slot": 2,
+        "media_epoch": 2
+      },
+      "run_id": "run_1",
+      "item_id": "item_a1",
+      "part_id": "p_speech",
+      "seq": 25
+    },
+    {
+      "v": "1.0",
+      "event_id": "evt_34",
+      "type": "output.part.done",
+      "session_id": "ses_1",
+      "data": {
+        "part": {
+          "part_id": "p_speech",
+          "type": "audio",
+          "mime_type": "audio/opus",
+          "source": {
+            "kind": "track",
+            "track_id": "speech_1",
+            "start_frame": 0,
+            "end_frame": 100
+          }
+        },
+        "status": "completed",
+        "final_frame_exclusive": 100
+      },
+      "run_id": "run_1",
+      "item_id": "item_a1",
+      "part_id": "p_speech",
+      "seq": 26
+    },
+    {
+      "v": "1.0",
+      "event_id": "evt_35",
+      "type": "output.part.added",
+      "session_id": "ses_1",
+      "data": {
+        "part": {
+          "part_id": "p_annotated",
+          "type": "image",
+          "mime_type": "image/png",
+          "source": {
+            "kind": "asset",
+            "asset_id": "asset_annotated_1"
+          }
+        }
+      },
+      "run_id": "run_1",
+      "item_id": "item_a1",
+      "part_id": "p_annotated",
+      "seq": 27
+    },
+    {
+      "v": "1.0",
+      "event_id": "evt_36",
+      "type": "output.part.done",
+      "session_id": "ses_1",
+      "data": {
+        "part": {
+          "part_id": "p_annotated",
+          "type": "image",
+          "mime_type": "image/png",
+          "source": {
+            "kind": "asset",
+            "asset_id": "asset_annotated_1"
+          }
+        },
+        "status": "completed"
+      },
+      "run_id": "run_1",
+      "item_id": "item_a1",
+      "part_id": "p_annotated",
+      "seq": 28
+    },
+    {
+      "v": "1.0",
+      "event_id": "evt_37",
+      "type": "output.part.added",
+      "session_id": "ses_1",
+      "data": {
+        "part": {
+          "part_id": "p_scene",
+          "type": "meta",
+          "schema_id": "com.example.scene.v1",
+          "audience": [
+            "client"
+          ],
+          "value": {
+            "objects": [
+              "猫"
+            ]
+          }
+        }
+      },
+      "run_id": "run_1",
+      "item_id": "item_a1",
+      "part_id": "p_scene",
+      "seq": 29
+    },
+    {
+      "v": "1.0",
+      "event_id": "evt_38",
+      "type": "output.part.done",
+      "session_id": "ses_1",
+      "data": {
+        "part": {
+          "part_id": "p_scene",
+          "type": "meta",
+          "schema_id": "com.example.scene.v1",
+          "audience": [
+            "client"
+          ],
+          "value": {
+            "objects": [
+              "猫"
+            ]
+          }
+        },
+        "status": "completed"
+      },
+      "run_id": "run_1",
+      "item_id": "item_a1",
+      "part_id": "p_scene",
+      "seq": 30
+    },
+    {
+      "v": "1.0",
+      "event_id": "evt_39",
+      "type": "output.item.done",
+      "session_id": "ses_1",
+      "data": {
+        "item": {
+          "item_id": "item_a1",
+          "kind": "message",
+          "role": "assistant",
+          "run_id": "run_1",
+          "parts": [
+            {
+              "part_id": "p_answer",
+              "type": "text",
+              "text": "图中是一只猫，录音中的声音也像猫叫。",
+              "relation": {
+                "type": "transcript_of",
+                "part_id": "p_speech"
+              }
+            },
+            {
+              "part_id": "p_speech",
+              "type": "audio",
+              "mime_type": "audio/opus",
+              "source": {
+                "kind": "track",
+                "track_id": "speech_1",
+                "start_frame": 0,
+                "end_frame": 100
+              }
+            },
+            {
+              "part_id": "p_annotated",
+              "type": "image",
+              "mime_type": "image/png",
+              "source": {
+                "kind": "asset",
+                "asset_id": "asset_annotated_1"
+              }
+            },
+            {
+              "part_id": "p_scene",
+              "type": "meta",
+              "schema_id": "com.example.scene.v1",
+              "audience": [
+                "client"
+              ],
+              "value": {
+                "objects": [
+                  "猫"
+                ]
+              }
+            }
+          ]
+        }
+      },
+      "run_id": "run_1",
+      "item_id": "item_a1",
+      "seq": 31
+    },
+    {
+      "v": "1.0",
+      "event_id": "evt_40",
+      "type": "step.ended",
+      "session_id": "ses_1",
+      "data": {
+        "step_id": "step_2"
+      },
+      "run_id": "run_1",
+      "seq": 32
+    },
+    {
+      "v": "1.0",
+      "event_id": "evt_41",
+      "type": "run.ended",
+      "session_id": "ses_1",
+      "data": {
+        "status": "completed",
+        "required_output_satisfied": true
+      },
+      "run_id": "run_1",
+      "seq": 33
+    },
+    {
+      "v": "1.0",
+      "event_id": "evt_42",
+      "type": "playback.progress",
+      "session_id": "ses_1",
+      "data": {
+        "run_id": "run_1",
+        "part_id": "p_speech",
+        "output_epoch": 7,
+        "played_until_us": 1200000,
+        "last_played_frame": 59,
+        "buffered_us": 60000
+      },
+      "transport_epoch": 1
+    },
+    {
+      "v": "1.0",
+      "event_id": "evt_43",
+      "type": "interrupt",
+      "session_id": "ses_1",
+      "data": {
+        "target_run_id": "run_1",
+        "output_epoch": 7,
+        "playback": [
+          {
+            "run_id": "run_1",
+            "part_id": "p_speech",
+            "output_epoch": 7,
+            "played_until_us": 1200000,
+            "last_played_frame": 59,
+            "buffered_us": 60000
+          }
+        ]
+      },
+      "transport_epoch": 1
+    },
+    {
+      "v": "1.0",
+      "event_id": "evt_44",
+      "type": "command.accepted",
+      "session_id": "ses_1",
+      "seq": 34,
+      "data": {
+        "command_id": "evt_43"
+      }
+    },
+    {
+      "v": "1.0",
+      "event_id": "evt_45",
+      "type": "output.stopped",
+      "session_id": "ses_1",
+      "data": {
+        "run_id": "run_1",
+        "output_epoch": 7,
+        "reason": "user_interrupt"
+      },
+      "seq": 35
+    },
+    {
+      "v": "1.0",
+      "event_id": "evt_46",
+      "type": "playback.report",
+      "session_id": "ses_1",
+      "data": {
+        "event": "stopped",
+        "watermark": {
+          "run_id": "run_1",
+          "part_id": "p_speech",
+          "output_epoch": 7,
+          "played_until_us": 1200000,
+          "last_played_frame": 59,
+          "buffered_us": 60000
+        }
+      },
+      "transport_epoch": 1
+    },
+    {
+      "v": "1.0",
+      "event_id": "evt_47",
+      "type": "command.accepted",
+      "session_id": "ses_1",
+      "seq": 36,
+      "data": {
+        "command_id": "evt_46"
+      }
+    },
+    {
+      "v": "1.0",
+      "event_id": "evt_48",
+      "type": "playback.stopped",
+      "session_id": "ses_1",
+      "data": {
+        "watermark": {
+          "run_id": "run_1",
+          "part_id": "p_speech",
+          "output_epoch": 7,
+          "played_until_us": 1200000,
+          "last_played_frame": 59,
+          "buffered_us": 60000
+        }
+      },
+      "seq": 37
+    },
+    {
+      "v": "1.0",
+      "event_id": "evt_49",
+      "type": "input.open",
+      "session_id": "ses_1",
+      "data": {
+        "input_id": "in_2",
+        "parts": [
+          {
+            "part_id": "p_audio_2",
+            "type": "audio",
+            "mime_type": "audio/opus",
+            "source": {
+              "kind": "track",
+              "track_id": "mic_1",
+              "start_frame": 70,
+              "end_frame": 120
+            }
+          },
+          {
+            "part_id": "p_next",
+            "type": "text",
+            "text": "它为什么会这样叫？"
+          }
+        ]
+      },
+      "transport_epoch": 1
+    },
+    {
+      "v": "1.0",
+      "event_id": "evt_50",
+      "type": "command.accepted",
+      "session_id": "ses_1",
+      "seq": 38,
+      "data": {
+        "command_id": "evt_49"
+      }
+    },
+    {
+      "v": "1.0",
+      "event_id": "evt_51",
+      "type": "input.opened",
+      "session_id": "ses_1",
+      "data": {
+        "input_id": "in_2",
+        "revision": 0,
+        "owner": "manual",
+        "parts": [
+          {
+            "part_id": "p_audio_2",
+            "type": "audio",
+            "mime_type": "audio/opus",
+            "source": {
+              "kind": "track",
+              "track_id": "mic_1",
+              "start_frame": 70,
+              "end_frame": 120
+            }
+          },
+          {
+            "part_id": "p_next",
+            "type": "text",
+            "text": "它为什么会这样叫？"
+          }
+        ]
+      },
+      "seq": 39
+    },
+    {
+      "v": "1.0",
+      "event_id": "evt_52",
+      "type": "input.commit",
+      "session_id": "ses_1",
+      "data": {
+        "input_id": "in_2",
+        "expected_input_rev": 0,
+        "end_frame": 120,
+        "start_run": true
+      },
+      "transport_epoch": 1
+    },
+    {
+      "v": "1.0",
+      "event_id": "evt_53",
+      "type": "command.accepted",
+      "session_id": "ses_1",
+      "seq": 40,
+      "data": {
+        "command_id": "evt_52"
+      }
+    },
+    {
+      "v": "1.0",
+      "event_id": "evt_54",
+      "type": "input.committed",
+      "session_id": "ses_1",
+      "data": {
+        "input_id": "in_2",
+        "input_revision": 0,
+        "conversation_revision": 4,
+        "item": {
+          "item_id": "item_u2",
+          "kind": "message",
+          "role": "user",
+          "parts": [
+            {
+              "part_id": "p_audio_2",
+              "type": "audio",
+              "mime_type": "audio/opus",
+              "source": {
+                "kind": "track",
+                "track_id": "mic_1",
+                "start_frame": 70,
+                "end_frame": 120
+              }
+            },
+            {
+              "part_id": "p_next",
+              "type": "text",
+              "text": "它为什么会这样叫？"
+            }
+          ]
+        },
+        "run_id": "run_2"
+      },
+      "seq": 41
+    },
+    {
+      "v": "1.0",
+      "event_id": "evt_55",
+      "type": "run.started",
+      "session_id": "ses_1",
+      "data": {
+        "input_id": "in_2",
+        "config_rev": 2,
+        "context_revision": 4,
+        "pipeline": "native_audio"
+      },
+      "run_id": "run_2",
+      "seq": 42
+    },
+    {
+      "v": "1.0",
+      "event_id": "evt_56",
+      "type": "run.steer",
+      "session_id": "ses_1",
+      "data": {
+        "target_run_id": "run_2",
+        "parts": [
+          {
+            "part_id": "p_steer",
+            "type": "text",
+            "text": "请简单回答。"
+          }
+        ],
+        "apply_at": "next_step"
+      },
+      "transport_epoch": 1
+    },
+    {
+      "v": "1.0",
+      "event_id": "evt_57",
+      "type": "command.accepted",
+      "session_id": "ses_1",
+      "seq": 43,
+      "data": {
+        "command_id": "evt_56"
+      }
+    },
+    {
+      "v": "1.0",
+      "event_id": "evt_58",
+      "type": "steer.accepted",
+      "session_id": "ses_1",
+      "data": {
+        "steer_id": "steer_1",
+        "target_run_id": "run_2"
+      },
+      "seq": 44
+    },
+    {
+      "v": "1.0",
+      "event_id": "evt_59",
+      "type": "steer.applied",
+      "session_id": "ses_1",
+      "data": {
+        "steer_id": "steer_1",
+        "step_id": "step_3",
+        "input_item_id": "item_steer_1"
+      },
+      "run_id": "run_2",
+      "seq": 45
+    },
+    {
+      "v": "1.0",
+      "event_id": "evt_60",
+      "type": "step.started",
+      "session_id": "ses_1",
+      "data": {
+        "step_id": "step_3",
+        "config_rev": 2,
+        "context_revision": 5,
+        "model_version": "resolved-native-audio-version"
+      },
+      "run_id": "run_2",
+      "seq": 46
+    },
+    {
+      "v": "1.0",
+      "event_id": "evt_61",
+      "type": "step.ended",
+      "session_id": "ses_1",
+      "data": {
+        "step_id": "step_3"
+      },
+      "run_id": "run_2",
+      "seq": 47
+    },
+    {
+      "v": "1.0",
+      "event_id": "evt_62",
+      "type": "run.ended",
+      "session_id": "ses_1",
+      "data": {
+        "status": "incomplete",
+        "required_output_satisfied": false,
+        "error": {
+          "code": "deadline_exceeded",
+          "message": "示例展示超时终态",
+          "scope": "run",
+          "retryable": false
+        }
+      },
+      "run_id": "run_2",
+      "seq": 48
+    },
+    {
+      "v": "1.0",
+      "event_id": "evt_63",
+      "type": "session.resume",
+      "session_id": "ses_1",
+      "data": {
+        "after_seq": 48,
+        "pending_command_ids": [],
+        "playback": [
+          {
+            "run_id": "run_1",
+            "part_id": "p_speech",
+            "output_epoch": 7,
+            "played_until_us": 1200000,
+            "last_played_frame": 59,
+            "buffered_us": 60000
+          }
+        ]
+      }
+    },
+    {
+      "v": "1.0",
+      "event_id": "evt_64",
+      "type": "command.accepted",
+      "session_id": "ses_1",
+      "seq": 49,
+      "data": {
+        "command_id": "evt_63"
+      }
+    },
+    {
+      "v": "1.0",
+      "event_id": "evt_65",
+      "type": "session.resumed",
+      "session_id": "ses_1",
+      "data": {
+        "transport_epoch": 2,
+        "after_seq": 48,
+        "tail_seq": 49
+      },
+      "seq": 50
+    }
+  ],
+  "media_vector": {
+    "media_slot": 2,
+    "media_epoch": 2,
+    "frame_seq": 0,
+    "pts_us": 0,
+    "duration_us": 20000,
+    "payload_hex": "010203",
+    "note": "Header/framing test bytes only; not valid encoded Opus."
+  }
+}

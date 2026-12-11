@@ -5,6 +5,7 @@ import io
 import json
 import shutil
 import wave
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
@@ -42,6 +43,18 @@ def fake_agent(did="robot"):
     return AgentTools(did, bridge)
 
 
+def identified_agent(did="robot"):
+    from deskbot_server.service.application.memory_session import MemorySession
+
+    agent = fake_agent(did)
+    session = MemorySession(did)
+    session.begin_turn("turn")
+    session.observations["turn"] = {"speaker": {"state": "found", "name": "小明", "profile_id": "1"}}
+    agent.bridge.memory = session
+    agent.bridge.client = SimpleNamespace(_turn_id="turn")
+    return agent
+
+
 async def execute(agent, name, args, call_id="test-call"):
     return await agent.execute(name, args, call_id=call_id, response_id="r", generation=0)
 
@@ -49,17 +62,17 @@ async def execute(agent, name, args, call_id="test-call"):
 def test_agent_memory_is_persistent_idempotent_and_device_scoped():
     from deskbot_server.service import memory_service as memory
 
-    person = memory.ensure_person("robot", "小明")
+    person = memory.ensure_person("robot", "小明", identity="voice:1")
     source = memory.record_chat_event("robot", kind="user", text="我喜欢爵士乐", external_id="source", person_id=person["id"])
     async def run():
-        agent = fake_agent()
+        agent = identified_agent()
         args = {"person_id": person["id"], "section": "爱好", "text": "喜欢爵士乐", "source_ids": [source["id"]], "expected_version": 0}
         first = await execute(agent, "person_update", args)
         second = await execute(agent, "person_update", args)
         assert first["entry"]["id"] == second["entry"]["id"]
         mid = first["entry"]["id"]
         assert "爵士乐" not in agent.instructions()
-        other = fake_agent("other")
+        other = identified_agent("other")
         assert not (await execute(other, "person_read", {"person_id": person["id"]}))["ok"]
         assert not (await execute(other, "memory_forget", {"entry_ids": [mid]}))["ok"]
         updated = await execute(agent, "person_update", {**args, "text": "喜欢钢琴", "entry_id": mid, "expected_version": 1}, call_id="update")
@@ -87,17 +100,17 @@ def test_relative_reminder_keeps_seconds_and_cannot_cross_devices(monkeypatch):
 def test_memory_write_refreshes_agent_context_and_quiet_server_tool():
     from deskbot_server.service import memory_service as memory
 
-    person = memory.ensure_person("robot", "小明")
+    person = memory.ensure_person("robot", "小明", identity="voice:1")
     source = memory.record_chat_event("robot", kind="user", text="我喜欢钢琴", external_id="source", person_id=person["id"])
     async def run():
-        agent = fake_agent()
+        agent = identified_agent()
         refresh = AsyncMock()
-        agent.bridge.client = SimpleNamespace(refresh_agent_instructions=refresh)
+        agent.bridge.client.refresh_agent_instructions = refresh
         result = await execute(agent, "person_update", {"person_id": person["id"], "section": "爱好", "text": "喜欢钢琴",
                               "source_ids": [source["id"]], "expected_version": 0, "speak": False})
         assert result["ok"] and result["speak"] is False
         refresh.assert_not_awaited()
-        assert "喜欢钢琴" in memory.person_context("robot", {"speaker": {"state": "found", "name": "小明"}})
+        assert "喜欢钢琴" in memory.person_context("robot", agent.bridge.memory.observations["turn"])
         removed = await execute(agent, "get_current_time", {"speak": False})
         assert not removed["ok"] and removed["speak"] is False
     asyncio.run(run())
@@ -128,6 +141,40 @@ def test_media_upload_requires_login_and_device_ownership(api_client):
                            files={"file": ("red.png", image_bytes(), "image/png")}).status_code == 403
     assert api_client.delete(f'/api/device-media/{asset["id"]}').status_code == 200
     assert api_client.get(f'/api/device-media/{asset["id"]}/file').status_code == 404
+
+
+def test_media_api_five_mb_boundary(api_client):
+    _login(api_client, current_device_id="device-owner")
+    limit = 5 * 1024 * 1024
+    data = image_bytes().ljust(limit, b"\0")
+    for payload, expected_status in ((data, 200), (data + b"x", 400)):
+        response = api_client.post("/api/device-media", data={"kind": "image"},
+                                   files={"file": ("limit.png", payload, "image/png")})
+        assert response.status_code == expected_status, response.text
+    assert "5 MB" in response.json()["error"]
+    assert len(media_store.list_assets("device-owner")) == 1
+
+
+def test_media_quota_for_simultaneous_uploads():
+    for number in range(99):
+        media_store.save("robot", {"id": f"{number:032x}", "kind": "image", "title": str(number)})
+
+    def upload_last_slot(_):
+        try:
+            return media_library.upload("robot", "image", "最后一张", image_bytes())["id"]
+        except ValueError as exc:
+            assert "100" in str(exc)
+            return None
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        results = list(pool.map(upload_last_slot, range(2)))
+    assert results.count(None) == 1
+    folder = media_store.directory("robot")
+    assert len(list(folder.glob("*.json"))) == 100
+    assert len(list(folder.glob("*.png"))) == len(list(folder.glob("*.rgb565"))) == 1
+    media_library.upload("another-robot", "image", "照片", image_bytes())
+    media_store.delete("robot", next(asset_id for asset_id in results if asset_id))
+    assert upload_last_slot(0)
 
 
 @pytest.mark.skipif(not shutil.which("ffmpeg"), reason="ffmpeg is unavailable")

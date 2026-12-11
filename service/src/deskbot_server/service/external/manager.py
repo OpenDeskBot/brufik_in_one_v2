@@ -24,6 +24,7 @@ import os
 import shutil
 import signal
 import subprocess
+import sys
 import time
 import urllib.request
 from dataclasses import dataclass, field
@@ -791,18 +792,51 @@ class ExternalServiceManager:
         path = handle.log_path(self.data_dir)
         return path.stat().st_size if path.is_file() else 0
 
-    def _reap_orphan(self, handle: _ServiceHandle) -> None:
-        """回收主服务异常退出遗留的孤儿进程（pid 文件指向存活进程）。"""
-        pid_path = handle.pid_path(self.data_dir)
-        if not pid_path.is_file():
-            return
+    def _mac_orphan_listener(self, handle: _ServiceHandle) -> int:
+        """Recover a detached child even if a failed restart replaced its pid file."""
+        port = handle.manifest.port
+        if not port:
+            return 0
         try:
-            pid = int(pid_path.read_text().strip())
-        except (OSError, ValueError):
-            pid = 0
-        if pid and pid_alive(pid):
-            # A stale pid file may refer to an unrelated, reused process.
-            # Only reap a Linux process whose cwd and argv match this service.
+            listeners = subprocess.run(
+                ["lsof", "-nP", "-t", "-iTCP:" + str(port), "-sTCP:LISTEN"],
+                capture_output=True, text=True, timeout=3,
+            )
+            for candidate in set(listeners.stdout.split()):
+                if not candidate.isdecimal():
+                    continue
+                info = subprocess.run(["ps", "-ww", "-p", candidate, "-o", "ppid=,command="],
+                                      capture_output=True, text=True, timeout=3).stdout.split()
+                # macOS framework Python can prefix argv with its framework executable.
+                args = handle.manifest.command[1:]
+                if not args or len(info) < len(args) + 2 or info[0] != "1" or info[-len(args):] != args:
+                    continue
+                binary = Path(info[-len(args)-1]).name.lower()
+                expected = Path(handle.manifest.command[0]).name.lower()
+                if binary != expected:
+                    continue
+                # Both cwd and the redirected stdout must belong to this installation.
+                files = subprocess.run(["lsof", "-a", "-p", candidate, "-d", "cwd,1", "-Fn"],
+                                       capture_output=True, text=True, timeout=3).stdout.splitlines()
+                cwd = handle.manifest.resolve_workdir(SERVICE_ROOT)
+                log = handle.log_path(self.data_dir).resolve()
+                if f"n{cwd}" in files and f"n{log}" in files:
+                    return int(candidate)
+        except (OSError, subprocess.TimeoutExpired):
+            pass
+        return 0
+
+    def _reap_orphan(self, handle: _ServiceHandle) -> None:
+        """回收主服务异常退出遗留且归属已核实的孤儿进程。"""
+        pid_path = handle.pid_path(self.data_dir)
+        if sys.platform == "darwin":
+            pid = self._mac_orphan_listener(handle)
+            owned = bool(pid)
+        else:
+            try:
+                pid = int(pid_path.read_text().strip())
+            except (OSError, ValueError):
+                pid = 0
             try:
                 expected_cwd = handle.manifest.resolve_workdir(SERVICE_ROOT)
                 actual_cwd = Path(f"/proc/{pid}/cwd").resolve(strict=True)
@@ -811,6 +845,7 @@ class ExternalServiceManager:
                 owned = actual_cwd == expected_cwd and argv[1:1+len(expected_args)] == expected_args
             except OSError:
                 owned = False
+        if pid and pid_alive(pid):
             if not owned:
                 logger.warning("[external] %s 忽略无法验证归属的旧 pid=%s", handle.manifest.name, pid)
                 pid_path.unlink(missing_ok=True)

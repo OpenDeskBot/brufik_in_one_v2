@@ -89,7 +89,7 @@ class CameraFaceDetector:
             )
 
         options = mp_vision.FaceLandmarkerOptions(
-            base_options=mp_py.BaseOptions(model_asset_path=path),
+            base_options=mp_py.BaseOptions(model_asset_path=path, delegate=mp_py.BaseOptions.Delegate.CPU),
             running_mode=mp_vision.RunningMode.IMAGE,
             num_faces=self.num_faces,
             output_face_blendshapes=False,

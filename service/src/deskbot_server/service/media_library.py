@@ -14,14 +14,12 @@ from PIL import Image, ImageOps
 from deskbot_server.dao import media_asset_store as store
 from deskbot_server.pb.display import FACE_LCD_HEIGHT, FACE_LCD_WIDTH
 
-MAX_UPLOAD_BYTES = 20 * 1024 * 1024
+MAX_UPLOAD_BYTES = 5 * 1024 * 1024
 
 
 def upload(device_id: str, kind: str, title: str, data: bytes) -> dict:
     if kind not in {"music", "image"} or not data or len(data) > MAX_UPLOAD_BYTES:
-        raise ValueError("请选择图片或音乐文件，单个文件不超过 20 MB")
-    if len(store.list_assets(device_id)) >= 100:
-        raise ValueError("每台设备最多保存 100 个媒体资源，请先删除不需要的资料")
+        raise ValueError("请选择图片或音乐文件，单个文件不超过 5 MB")
     aid = uuid.uuid4().hex
     item = {"id": aid, "kind": kind, "title": str(title or "未命名媒体").strip()[:100]}
     paths = []

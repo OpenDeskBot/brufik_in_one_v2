@@ -513,7 +513,7 @@ def test_robot_settings_page_renders(temp_db):
     assert "机器人设置" in html
     assert 'value="flecket"' in html
     assert 'value="moss-live"' in html
-    assert 'id="realtime-prompt"' in html
+    assert 'id="realtime-prompt"' not in html
     assert 'id="speaker-volume"' in html
     media = client.get("/my/media").get_data(as_text=True)
     assert "应用音量" not in media and "读取设备音量" not in media

@@ -1,10 +1,13 @@
 """Device-isolated media files and metadata. IDs never contain user paths."""
 
+import fcntl
 import json
 import re
 from pathlib import Path
 
 from deskbot_server.service.device_data_paths import safe_device_data_dir
+
+MAX_ASSETS = 100
 
 
 def directory(device_id: str) -> Path:
@@ -53,14 +56,19 @@ def list_assets(device_id, kind=None, query=""):
             continue
         if (not kind or item["kind"] == kind) and str(query).lower() in item.get("title", "").lower():
             items.append(item)
-    return items[:100]
+    return items[:MAX_ASSETS]
 
 
 def save(device_id, item):
     target = asset_path(device_id, item["id"], "json")
-    temporary = target.with_suffix(".json.tmp")
-    temporary.write_text(json.dumps(item, ensure_ascii=False))
-    temporary.replace(target)
+    # Concurrent uploads may finish conversion together with only one slot left.
+    with (target.parent / ".upload.lock").open("a+b") as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if not target.exists() and len(list_assets(device_id)) >= MAX_ASSETS:
+            raise ValueError(f"每台设备最多保存 {MAX_ASSETS} 个媒体资源，请先删除不需要的资料")
+        temporary = target.with_suffix(".json.tmp")
+        temporary.write_text(json.dumps(item, ensure_ascii=False))
+        temporary.replace(target)
 
 
 def delete(device_id, asset_id):

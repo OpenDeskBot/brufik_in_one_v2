@@ -17,6 +17,7 @@ def register_voice_for_device(
     request_id: str | None = None,
     person_id: str | None = None,
     memory_epoch: str | None = None,
+    link_memory: bool = True,
 ) -> dict[str, Any]:
     """用「最近一次成功抽出 embedding 的 VAD 语音」注册/更新声纹档案。
 
@@ -55,13 +56,14 @@ def register_voice_for_device(
         )
 
     profile = svc.register_voice_embedding(name, embedding, device_id=device_id)
-    from deskbot_server.service.memory_service import ensure_person
+    if link_memory:
+        from deskbot_server.service.memory_service import ensure_person
 
-    try:
-        person = ensure_person(device_id, name, identity="voice:" + str(profile["id"]), person_id=person_id,
-                               rename=True, expected_epoch=memory_epoch)
-        profile["memory_person_id"] = person["id"]
-        profile["memory_status"] = "linked"
-    except (ValueError, OSError):
-        profile["memory_status"] = "pending"
+        try:
+            person = ensure_person(device_id, name, identity="voice:" + str(profile["id"]), person_id=person_id,
+                                   rename=True, expected_epoch=memory_epoch)
+            profile["memory_person_id"] = person["id"]
+            profile["memory_status"] = "linked"
+        except (ValueError, OSError):
+            profile["memory_status"] = "pending"
     return {"ok": True, "profile": profile, "device_id": device_id}

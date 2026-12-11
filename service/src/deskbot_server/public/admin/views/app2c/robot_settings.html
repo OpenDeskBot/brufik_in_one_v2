@@ -1,105 +1,420 @@
-{% extends "app2c/model_settings.html" %}
+{% extends "base_2c.html" %}
 {% block page_title %}机器人设置 · 小歪{% endblock %}
+{% block extra_head %}
+<script src="{{ url_for('static', filename='vendor/vue.global.prod.min.js') }}"></script>
+<style>
+.cap-card{background:var(--panel);border:var(--bw) solid var(--line);border-radius:var(--rl);padding:18px 20px;display:flex;flex-direction:column;gap:12px}
+.agent-unit{display:grid;gap:10px;min-width:0;margin:0;border:1px solid var(--line);border-radius:8px;padding:12px 14px}
+.agent-unit legend{font-weight:700;padding:0 5px}
+.agent-unit textarea{resize:vertical}
+.agent-tools-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:14px}
+.agent-tools-grid small{display:block;margin-top:3px}
+.cap-head{display:flex;align-items:center;gap:10px}
+.cap-head b{font-size:15px;color:var(--ink)}
+.cap-warn{display:flex;gap:8px;align-items:flex-start;font-size:12px;line-height:1.5;color:#f59e0b;background:rgba(245,158,11,.08);border:1px solid rgba(245,158,11,.25);border-radius:8px;padding:8px 10px}
+.cap-warn.err{color:#ff6b6b;background:rgba(255,107,107,.08);border-color:rgba(255,107,107,.3)}
+.cap-foot{display:flex;align-items:center;justify-content:space-between;gap:10px;margin-top:auto}
+.cap-hint{font-size:11px;color:var(--faint);line-height:1.5}
+.btn:disabled{opacity:.55;cursor:not-allowed}
+.rts-field{margin-bottom:12px}
+.rts-field>label{display:block;margin-bottom:6px;font-size:12px;font-weight:600}
+.rts-field textarea,.rts-field input{width:100%;background:var(--panel2);border:var(--bw) solid var(--line);border-radius:8px;color:var(--ink);padding:9px 11px;font:13px/1.6 inherit;box-sizing:border-box}
+.rts-field select{background:var(--panel2);border:var(--bw) solid var(--line);border-radius:8px;color:var(--ink);padding:8px 10px;font-size:13px;max-width:100%}
+.ctl-row{display:grid;grid-template-columns:auto auto auto minmax(0,1fr);align-items:start;gap:clamp(12px,3vw,32px);background:var(--panel);border:var(--bw) solid var(--line);border-radius:var(--rl);padding:14px clamp(10px,2vw,18px);margin:0 0 16px}
+@media(max-width:900px){.ctl-row{grid-template-columns:repeat(2,minmax(0,1fr))}}
+.ctl-controls select{max-width:100%;padding:5px 8px;border:1px solid var(--line);border-radius:8px;background:var(--panel2);color:var(--ink);font:inherit}
+.ctl-name{display:block;font-size:12px;font-weight:600;color:var(--dim);margin-bottom:6px}
+.ctl-controls,.volume-level{display:flex;align-items:center;gap:8px}
+.ctl-controls{flex-wrap:wrap;min-height:32px}
+.ctl-controls b{font-size:13px;color:var(--ink)}
+.volume-level{max-width:100%}
+.volume-level input{width:clamp(64px,14vw,180px);max-width:100%;min-width:0}
+.volume-level output{min-width:4ch;font-variant-numeric:tabular-nums}
+.ctl-controls .btn{padding:5px 9px;font-size:12px}
+.ctl-btns{display:flex;gap:8px;flex-wrap:wrap}
+.ctl-btns .btn{font-size:12px}
+.ctl-btns .btn.on{border-color:var(--accent);background:rgba(255,90,0,.08);color:var(--accent)}
+.ctl-switch{position:relative;display:inline-block;width:42px;height:24px;flex-shrink:0;vertical-align:middle}
+.ctl-switch input{position:absolute;inset:0;opacity:0;margin:0;cursor:pointer;z-index:1}
+.ctl-switch i{position:absolute;inset:0;border-radius:999px;background:var(--panel2);border:1px solid var(--line);transition:background .15s,border-color .15s}
+.ctl-switch i::after{content:'';position:absolute;top:2px;left:2px;width:18px;height:18px;border-radius:50%;background:var(--dim);transition:left .15s,background .15s}
+.ctl-switch.on i{background:rgba(255,90,0,.22);border-color:var(--accent)}
+.ctl-switch.on i::after{left:20px;background:var(--accent)}
+.ctl-switch input:disabled{cursor:not-allowed}
+.ctl-switch input:disabled ~ i{opacity:.45}
+.agent-provider-row{display:flex;flex-wrap:wrap;gap:12px 20px;align-items:center}
+.agent-provider-row .rts-field{margin:0}
+.agent-provider-row .ctl-btns{flex-wrap:nowrap}
+.agent-provider-row input{width:min(48vw,240px)}
+</style>
+{% endblock %}
 {% block content %}
 <div id="robotApp">
   <div class="pagehd">
-    <div><h1>机器人设置</h1><p>选择模型，调整声音、人设和机器人行为。</p></div>
+    <div><h1>机器人设置</h1><p>选择模型，调整音色和机器人行为。</p></div>
     <div class="btngroup"><button type="button" class="btn ghost" @click="load">刷新</button></div>
   </div>
-  <!-- ===== 控制面板：自动回复 / 人脸跟随（设备级） ===== -->
   <section class="ctl-row" aria-label="控制面板">
-    <div class="ctl-kv">
-      <div>
-        <span class="ctl-name">自动回复</span>
+    <div>
+      <label class="ctl-name" for="auto-reply">自动回复</label>
+      <div class="ctl-controls">
         <label class="ctl-switch" :class="{on: autoReplyOn}">
-          <input type="checkbox" :checked="autoReplyOn"
-                 :disabled="noDevice || behaviorBusy" @change="toggleAutoReply">
+          <input id="auto-reply" type="checkbox" :checked="autoReplyOn"
+                 :disabled="noDevice || behaviorBusy" @click.prevent="saveBehavior({auto_reply:!autoReplyOn}, '自动回复')">
           <i></i>
         </label>
-      </div>
-      <div class="ctl-copy">
         <b>[[ autoReplyOn ? '开启' : '关闭' ]]</b>
-        <small>关闭后停止自动语音回复</small>
       </div>
+      <small class="cap-hint">关闭后停止自动语音回复并关闭人脸跟随</small>
     </div>
-
+    <div>
+      <label class="ctl-name" for="follow-mode">人脸跟随</label>
+      <div class="ctl-controls">
+        <select id="follow-mode" :value="behavior.follow_mode || ''"
+                :disabled="noDevice || behaviorBusy || !autoReplyOn" @change="changeFollowMode">
+          <option value="">关闭</option>
+          <option value="follow">跟随人脸</option>
+          <option value="follow_frontal">跟随正脸</option>
+          <option value="gaze">注视人脸</option>
+        </select>
+      </div>
+      <small v-if="!autoReplyOn" class="cap-hint">开启自动回复后可选择</small>
+    </div>
+    <div>
+      <label class="ctl-name" for="live-mode">活体模式</label>
+      <div class="ctl-controls">
+        <label class="ctl-switch" :class="{on: liveMode}">
+          <input id="live-mode" type="checkbox" :checked="liveMode === true"
+                 :disabled="noDevice || behaviorBusy || liveMode === null" @click.prevent="saveBehavior({live_mode:!liveMode}, '活体模式')">
+          <i></i>
+        </label>
+        <b>[[ liveMode === null ? '—' : liveMode ? '开启' : '关闭' ]]</b>
+      </div>
+      <small class="cap-hint">控制服务端待机动作和注视表情</small>
+    </div>
+    <div>
+      <label class="ctl-name" for="speaker-volume">扬声器音量</label>
+      <div class="ctl-controls">
+        <div class="volume-level">
+          <input id="speaker-volume" type="range" min="0" max="100" v-model.number="volume" :disabled="!speakerReady || volumeBusy">
+          <output for="speaker-volume">[[ volume == null ? '—' : volume + '%' ]]</output>
+        </div>
+        <button type="button" class="btn" :disabled="!speakerReady || volumeBusy" @click="controlVolume('set')">应用音量</button>
+        <button type="button" class="btn ghost" :disabled="!speakerReady || volumeBusy" @click="controlVolume('get')">读取设备音量</button>
+      </div>
+      <small v-if="speakerHint" class="cap-hint">[[ speakerHint ]]</small>
+    </div>
   </section>
-
 
   <div v-if="err" class="cap-warn err" role="alert">[[ err ]]</div>
   <div v-if="msg" class="cap-warn" role="status">[[ msg ]]</div>
 
-  <section class="cap-card" aria-labelledby="speaker-label">
-    <div class="cap-head"><b><label id="speaker-label" for="speaker-volume">扬声器音量</label></b></div>
-    <div class="ctl-btns">
-      <input id="speaker-volume" type="range" min="0" max="100" v-model.number="volume" :disabled="!speakerReady || volumeBusy">
-      <output for="speaker-volume">[[ volume == null ? '—' : volume + '%' ]]</output>
-    </div>
-    <div class="ctl-btns">
-      <button type="button" class="btn" :disabled="!speakerReady || volumeBusy" @click="controlVolume('set')">应用音量</button>
-      <button type="button" class="btn ghost" :disabled="!speakerReady || volumeBusy" @click="controlVolume('get')">读取设备音量</button>
-    </div>
-    <small v-if="speakerHint" class="cap-hint">[[ speakerHint ]]</small>
-  </section>
-
   <section class="cap-card" aria-labelledby="agent-settings" style="margin:16px 0">
     <div class="cap-head"><b id="agent-settings">Agent设置</b></div>
     <div v-if="noDevice" class="cap-warn">请先在顶栏选择设备。</div>
-    <div class="agent-provider-row">
-      <div class="rts-field">
-        <label for="agent-provider">Provider</label>
-        <select id="agent-provider" v-model="conversationDraft.provider" @change="changeConversationProvider"
-                :disabled="!status || conversationBusy || keyBusy">
-          <option value="moss-live">MOSS Live</option><option value="flecket">Flecket Realtime</option>
-        </select>
-      </div>
-      <div class="rts-field">
-        <label for="provider-key">API Key</label>
-        <div class="ctl-btns">
-          <input id="provider-key" type="password" autocomplete="new-password" v-model="conversationDraft.api_key"
-                 :placeholder="providerConfigured ? '••••••••' : '输入 API Key'"
-                 :disabled="noDevice || keyBusy || conversationBusy" @keydown.enter.prevent="applyProviderKey">
-          <button type="button" class="btn" @click="applyProviderKey"
-                  :disabled="noDevice || keyBusy || conversationBusy || !conversationDraft.api_key.trim()">[[ keyBusy ? '保存中…' : '应用' ]]</button>
+    <fieldset class="agent-unit" :disabled="noDevice || !!busyAction">
+      <legend>模型配置</legend>
+      <div class="agent-provider-row">
+        <div class="rts-field">
+          <label for="agent-provider">Provider</label>
+          <select id="agent-provider" v-model="conversationDraft.provider" @change="changeConversationProvider"
+                  :disabled="!status || conversationBusy || keyBusy">
+            <option value="moss-live">MOSS Live</option><option value="flecket">Flecket Realtime</option>
+          </select>
+        </div>
+        <div class="rts-field">
+          <label for="provider-key">API Key</label>
+          <div class="ctl-btns">
+            <input id="provider-key" type="password" autocomplete="new-password" v-model="conversationDraft.api_key"
+                   :placeholder="providerConfigured ? '••••••••' : '输入 API Key'"
+                   :disabled="noDevice || keyBusy || conversationBusy" @keydown.enter.prevent="applyProviderKey">
+            <button type="button" class="btn" @click="applyProviderKey"
+                    :disabled="noDevice || keyBusy || conversationBusy || !conversationDraft.api_key.trim()">[[ keyBusy ? '保存中…' : '应用' ]]</button>
+          </div>
         </div>
       </div>
-    </div>
-    <div v-if="isFlecket && catalogError" class="cap-warn" role="status">[[ catalogError ]]
-      <button type="button" class="btn ghost" @click="refreshCatalog">重试</button>
-    </div>
-    <div class="rts-field">
-      <label for="robot-agent">Agent</label>
-      <select id="robot-agent" :value="robotModel" @change="chooseRobotAgent($event.target.value)"
-              :disabled="conversationBusy || keyBusy || (isFlecket && !agentOptions.length)">
-        <option v-if="!isFlecket" value="moss-live-1.1">MOSS-Live-1.1</option>
-        <template v-else>
-          <option v-if="!selectedAgent" :value="robotModel">[[ robotModel ? robotModel + '（当前配置）' : '选择 Agent' ]]</option>
-          <option v-for="agent in agentOptions" :key="agent.id" :value="agent.id">[[ agent.name ]]</option>
-        </template>
-      </select>
-      <small v-if="isFlecket && catalogLoading" role="status">正在读取 Flecket 目录…</small>
-      <small v-if="isFlecket && models && !agentOptions.length">Flecket 暂未提供可用模型。</small>
-    </div>
-    <div v-if="isFlecket" class="cap-hint">
-      <div v-if="selectedAgent">模型 ID　[[ selectedAgent.id ]]</div>
-      <div v-if="selectedAgent?.description">[[ selectedAgent.description ]]</div>
-    </div>
-    <div v-else class="cap-hint">MOSS-Live-1.1 支持实时语音和视频。</div>
-    <div class="rts-field"><label for="realtime-voice">音色</label>
-      <select id="realtime-voice" v-model="conversationDraft.voice" :disabled="!status || conversationBusy || (isFlecket && !agentVoices.length)">
-        <template v-if="isFlecket">
-          <option value="">使用默认音色[[ defaultVoiceLabel ? '（' + defaultVoiceLabel + '）' : '' ]]</option>
-          <option v-if="conversationDraft.voice && !agentVoices.some(v=>v.id===conversationDraft.voice)" :value="conversationDraft.voice">[[ conversationDraft.voice ]]（当前配置）</option>
-          <option v-for="voice in agentVoices" :key="voice.id" :value="voice.id">[[ voice.label ]]</option>
-        </template>
-        <option v-else v-for="(name,id) in conversationProfile.voices" :key="id" :value="id">[[ name ]]</option>
-      </select>
-    </div>
-    <div class="rts-field"><label for="realtime-prompt">人设</label><textarea id="realtime-prompt" rows="3" maxlength="4000" v-model="conversationDraft.prompt" :disabled="noDevice || conversationBusy" :placeholder="isFlecket ? '留空使用 Agent 已保存的人设和工具' : '填写人设'"></textarea></div>
-    <label v-if="isFlecket"><input type="checkbox" v-model="conversationDraft.allow_barge_in" :disabled="noDevice || conversationBusy"> 允许播放时插话</label>
-    <label><input type="checkbox" v-model="conversationDraft.camera" :disabled="noDevice || conversationBusy"> 将摄像头画面发送给所选服务</label>
-    <p v-if="conversation.active_role">当前运行角色「[[ conversation.active_role.name ]]」。停用角色后，设备将使用这里选择的 Agent。</p>
-    <div class="cap-foot"><button type="button" class="btn" :disabled="noDevice || conversationBusy || keyBusy || !providerConfigured || (isFlecket && !selectedAgent)" @click="saveConversation">[[ conversationBusy ? '保存中…' : '保存 Agent 设置' ]]</button></div>
+      <div v-if="isFlecket && catalogError" class="cap-warn" role="status">[[ catalogError ]]
+        <button type="button" class="btn ghost" @click="refreshCatalog">重试</button>
+      </div>
+      <div class="rts-field">
+        <label for="robot-agent">Agent</label>
+        <select id="robot-agent" :value="robotModel" @change="chooseRobotAgent($event.target.value)"
+                :disabled="conversationBusy || keyBusy || (isFlecket && !agentOptions.length)">
+          <option v-if="!isFlecket" value="moss-live-1.1">MOSS-Live-1.1</option>
+          <template v-else>
+            <option v-if="!selectedAgent" :value="robotModel">[[ robotModel ? robotModel + '（当前配置）' : '选择 Agent' ]]</option>
+            <option v-for="agent in agentOptions" :key="agent.id" :value="agent.id">[[ agent.name ]]</option>
+          </template>
+        </select>
+        <small v-if="isFlecket && catalogLoading" role="status">正在读取 Flecket 目录…</small>
+        <small v-if="isFlecket && models && !agentOptions.length">Flecket 暂未提供可用模型。</small>
+      </div>
+      <div v-if="isFlecket" class="cap-hint">
+        <div v-if="selectedAgent">模型 ID　[[ selectedAgent.id ]]</div>
+        <div v-if="selectedAgent?.description">[[ selectedAgent.description ]]</div>
+      </div>
+      <div v-else class="cap-hint">MOSS-Live-1.1 支持实时语音和视频。</div>
+      <div class="rts-field"><label for="realtime-voice">音色</label>
+        <select id="realtime-voice" v-model="conversationDraft.voice" :disabled="!status || conversationBusy || (isFlecket && !agentVoices.length)">
+          <template v-if="isFlecket">
+            <option value="">使用默认音色[[ defaultVoiceLabel ? '（' + defaultVoiceLabel + '）' : '' ]]</option>
+            <option v-if="conversationDraft.voice && !agentVoices.some(v=>v.id===conversationDraft.voice)" :value="conversationDraft.voice">[[ conversationDraft.voice ]]（当前配置）</option>
+            <option v-for="voice in agentVoices" :key="voice.id" :value="voice.id">[[ voice.label ]]</option>
+          </template>
+          <option v-else v-for="(name,id) in conversationProfile.voices" :key="id" :value="id">[[ name ]]</option>
+        </select>
+      </div>
+      <label v-if="isFlecket"><input type="checkbox" v-model="conversationDraft.allow_barge_in" :disabled="noDevice || conversationBusy"> 允许播放时插话</label>
+      <label><input type="checkbox" v-model="conversationDraft.camera" :disabled="noDevice || conversationBusy"> 将摄像头画面发送给所选服务</label>
+      <div class="cap-foot"><button type="button" class="btn" :disabled="noDevice || conversationBusy || keyBusy || !providerConfigured || (isFlecket && !selectedAgent)" @click="saveConversation">[[ conversationBusy ? '保存中…' : '保存模型配置' ]]</button></div>
+    </fieldset>
+    <fieldset class="agent-unit" :disabled="noDevice || !!busyAction">
+      <legend>系统设定</legend>
+      <div class="rts-field">
+        <label for="agent-persona">人设</label>
+        <textarea id="agent-persona" v-model="agentDraft.persona" rows="4" maxlength="4000"></textarea>
+      </div>
+      <div><button type="button" class="btn" :disabled="!agentDraft.persona.trim()" @click="saveAgentPreferences('system')">保存系统设定</button></div>
+    </fieldset>
+    <fieldset class="agent-unit" :disabled="noDevice || !!busyAction">
+      <legend>工具设置</legend>
+      <small v-if="conversation.provider==='moss-live'" class="cap-hint">MOSS Live 支持记忆上下文。其余工具可在选择并保存 Flecket 后启用。</small>
+      <div class="agent-tools-grid">
+        <div v-for="tool in toolOptions" :key="tool.key">
+          <label><input type="checkbox" v-model="agentDraft[tool.key]" :disabled="tool.key!=='memory' && conversation.provider!=='flecket'"> [[ tool.label ]]</label>
+          <small class="cap-hint">[[ tool.hint ]]</small>
+        </div>
+      </div>
+      <div><button type="button" class="btn" @click="saveAgentPreferences('tools')">保存工具设置</button></div>
+    </fieldset>
+    <fieldset class="agent-unit" :disabled="noDevice || !!busyAction">
+      <legend>主动交互</legend>
+      <label><input type="checkbox" v-model="agentDraft.face_greeting"> 见面主动招呼</label>
+      <small class="cap-hint">摄像头检测到人脸，且这台机器人超过 30 分钟没有对话时，主动问候一次。首次见面也会问候。</small>
+      <div class="rts-field">
+        <label for="face-greeting-prompt">问候提示词</label>
+        <textarea id="face-greeting-prompt" v-model="agentDraft.face_greeting_prompt" rows="4" maxlength="1000"></textarea>
+      </div>
+      <div><button type="button" class="btn" :disabled="!agentDraft.face_greeting_prompt?.trim()" @click="saveAgentPreferences('proactive')">保存主动交互</button></div>
+    </fieldset>
   </section>
 </div>
+{% endblock %}
+{% block scripts %}
+<script>
+const { createApp } = Vue;
+createApp({
+  delimiters: ['[[', ']]'],
+  data(){
+    return {
+      status:null,
+      conversationDraft:{provider:'flecket',api_key:'',voice:'',camera:false,url:'',allow_barge_in:false},
+      agentDraft:{persona:''},
+      toolOptions:[
+        {key:'memory',label:'记忆',hint:'开启后保存对话记录，并按已识别的说话人查阅和更新资料。关闭后停止新增记录和使用已有记忆。'},
+        {key:'miot',label:'米家',hint:'同步、查询和控制已绑定的米家设备，执行场景。'},
+        {key:'reminders',label:'定时提醒',hint:'创建、查询、修改或删除本设备的提醒。'},
+        {key:'face',label:'人脸查询与登记',hint:'查询当前画面的人脸识别结果，按姓名登记或更新人脸。'},
+        {key:'voiceprint',label:'声纹查询与登记',hint:'查询本轮说话人的识别结果，按姓名登记或更新声纹。'},
+        {key:'performance',label:'动作与表情',hint:'执行设备已有的动作和表情，可配合语音播放。'},
+        {key:'volume',label:'扬声器音量控制',hint:'查询、设置或调节音量，需要固件支持音量指令。'},
+        {key:'media',label:'媒体播放与展示',hint:'查找媒体、播放音乐、展示图片或停止播放。展示图片需要兼容固件。'},
+      ],
+      conversationLoaded:false, conversationBusy:false, keyBusy:false,
+      models:null, catalogError:'', catalogLoading:false, catalogRequest:0,
+      behaviorBusy:false, liveMode:null,
+      speaker:null, volume:null, volumeBusy:false, speakerTimer:null,
+      err:'',msg:'',
+    };
+  },
+  computed:{
+    conversation(){ return this.status?.conversation || {provider:'flecket',configured:false,profiles:{}}; },
+    conversationProfile(){ return this.conversation.profiles?.[this.conversationDraft.provider] || this.conversation; },
+    isFlecket(){ return this.conversationDraft.provider==='flecket'; },
+    robotModel(){
+      if(!this.isFlecket) return 'moss-live-1.1';
+      try{ return new URL(this.conversationDraft.url).searchParams.get('model') || 'flecket'; }
+      catch{ return ''; }
+    },
+    providerConfigured(){ return this.isFlecket ? this.conversationProfile.cloud_configured : this.conversationProfile.configured; },
+    agentOptions(){ return this.models || []; },
+    selectedAgent(){ return this.agentOptions.find(agent=>agent.id===this.robotModel); },
+    agentVoices(){ return this.selectedAgent?.voices || []; },
+    defaultVoiceLabel(){
+      const id=this.selectedAgent?.default_voice;
+      return this.agentVoices.find(voice=>voice.id===id)?.label || id || '';
+    },
+    noDevice(){ return !this.status?.device_id; },
+    speakerReady(){ return !!this.speaker?.ready; },
+    speakerHint(){
+      if(this.noDevice) return '请先在顶栏选择设备。';
+      if(!this.speaker) return '正在获取设备状态…';
+      if(!this.speaker.online) return '设备离线，连接后可调节音量。';
+      return this.speakerReady ? '' : '请升级设备固件以调节音量。';
+    },
+    behavior(){ return this.status?.behavior || {auto_reply:true}; },
+    autoReplyOn(){ return !!this.behavior.auto_reply; },
+  },
+  methods:{
+    async api(url,opts){
+      const r=await fetch(url,{cache:'no-store',...opts});
+      const data=await r.json().catch(()=>({}));
+      if(!r.ok || data.ok===false) throw new Error(data.error || ('HTTP '+r.status));
+      return data;
+    },
+    async load(){
+      this.err=''; this.msg='';
+      try{
+        this.status=await this.api('/api/robot-settings');
+        this.agentDraft={...this.conversation.agent};
+        await Promise.all([this.refreshSpeaker(), this.refreshLiveMode()]);
+        if(!this.conversationLoaded){
+          this.resetConversationDraft();
+          this.conversationLoaded=true;
+        }else{ this.refreshCatalog(); }
+      }catch(e){ this.err='加载失败：'+e.message; }
+    },
+    async refreshSpeaker(){
+      if(this.noDevice) return;
+      try{
+        const state=await this.api('/api/robot-settings/speaker');
+        this.speaker=state;
+        if(this.volume===null) this.volume=state.volume;
+      }catch(e){ this.speaker=null; this.err=e.message; }
+    },
+    async controlVolume(action){
+      if(!this.speakerReady || this.volumeBusy) return;
+      this.volumeBusy=true; this.err=''; this.msg='';
+      try{
+        const args=action==='set' ? {action,value:this.volume} : {action};
+        const result=await this.api('/api/device-media/control',{method:'POST',
+          headers:{'Content-Type':'application/json'},body:JSON.stringify({tool:'rom_volume',arguments:args})});
+        this.volume=result.volume;
+        this.msg='设备音量：'+result.volume+'%';
+      }catch(e){ this.err=e.message; }
+      finally{ this.volumeBusy=false; }
+    },
+    async refreshCatalog(){
+      const request=++this.catalogRequest;
+      this.models=null;
+      this.catalogLoading=false;
+      this.catalogError='';
+      if(!this.isFlecket) return;
+      this.catalogLoading=true;
+      try{
+        const data=await this.api('/api/robot-settings/flecket-models');
+        if(request===this.catalogRequest){
+          this.models=data.models;
+          if(this.selectedAgent && !this.agentVoices.some(v=>v.id===this.conversationDraft.voice)) this.conversationDraft.voice='';
+        }
+      }catch(e){ if(request===this.catalogRequest) this.catalogError=e.message; }
+      finally{ if(request===this.catalogRequest) this.catalogLoading=false; }
+    },
+    async applyProviderKey(){
+      const draft=this.conversationDraft;
+      if(this.noDevice || this.conversationBusy || this.keyBusy || !draft.api_key.trim()) return;
+      this.keyBusy=true; this.err=''; this.msg='';
+      try{
+        const result=await this.api('/api/robot-settings/provider-key',{method:'PUT',
+          headers:{'Content-Type':'application/json'},body:JSON.stringify({provider:draft.provider,api_key:draft.api_key.trim()})});
+        draft.api_key='';
+        this.status.conversation=result.conversation;
+        this.msg='API Key 已保存';
+      }catch(e){ this.err=e.message; }
+      finally{ this.keyBusy=false; }
+    },
+    chooseRobotAgent(model){
+      if(!this.agentOptions.some(agent=>agent.id===model)) return;
+      const url=new URL(this.conversationDraft.url);
+      url.searchParams.set('model',model);
+      this.conversationDraft.url=url.toString();
+      this.conversationDraft.voice='';
+    },
+    resetConversationDraft(){
+      this.conversationDraft.provider=this.conversation.provider;
+      this.changeConversationProvider();
+    },
+    changeConversationProvider(){
+      const provider=this.conversationDraft.provider;
+      const profile=this.conversation.profiles?.[provider] || {};
+      this.conversationDraft={provider,voice:'',camera:false,url:'',allow_barge_in:false,...profile,api_key:''};
+      this.refreshCatalog();
+    },
+    conversationPayload(){
+      const d=this.conversationDraft;
+      return {provider:d.provider,model:this.robotModel,voice:this.isFlecket && this.agentVoices.length===1 ? '' : d.voice,camera:d.camera,allow_barge_in:d.allow_barge_in};
+    },
+    async saveConversation(){
+      if(this.noDevice || this.conversationBusy) return;
+      this.err=''; this.msg=''; this.conversationBusy=true;
+      try{
+        const d=await this.api('/api/robot-settings/conversation',{method:'POST',
+          headers:{'Content-Type':'application/json'},body:JSON.stringify(this.conversationPayload())});
+        this.status.conversation=d.conversation;
+        this.resetConversationDraft();
+        this.msg='模型选择已保存，机器人将自动重连';
+      }catch(e){ this.err='保存失败：'+e.message; }
+      finally{ this.conversationBusy=false; }
+    },
+    async saveAgentPreferences(section){
+      if(this.noDevice) return;
+      const system=section==='system';
+      const proactive=section==='proactive';
+      const body=system ? {persona:this.agentDraft.persona} : proactive ? {
+        face_greeting:this.agentDraft.face_greeting,face_greeting_prompt:this.agentDraft.face_greeting_prompt
+      } : Object.fromEntries(
+        this.toolOptions.filter(tool=>tool.key==='memory' || this.conversation.provider==='flecket')
+          .map(tool=>[tool.key,this.agentDraft[tool.key]]));
+      this.err=''; this.msg='';
+      try{
+        const result=await this.api('/api/robot-settings/agent',{method:'PATCH',
+          headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+        this.status.conversation.agent=result.agent;
+        if(system) this.agentDraft.persona=result.agent.persona;
+        if(proactive) this.agentDraft.face_greeting_prompt=result.agent.face_greeting_prompt;
+        this.msg=(system ? '系统设定' : proactive ? '主动交互' : '工具设置')+'已保存，机器人将自动重连';
+      }catch(e){ this.err='保存失败：'+e.message; }
+    },
+    async refreshLiveMode(){
+      this.liveMode=null;
+      if(this.noDevice) return;
+      const id=this.status.device_id;
+      try{
+        const state=await this.api('/api/live_service?device_id='+encodeURIComponent(id));
+        if(this.status.device_id===id) this.liveMode=state.enabled;
+      }catch(e){ this.err='读取活体模式失败：'+e.message; }
+    },
+    changeFollowMode(event){
+      const mode=event.target.value;
+      event.target.value=this.behavior.follow_mode || '';
+      return this.saveBehavior({follow_mode:mode}, '人脸跟随');
+    },
+    async saveBehavior(change,label){
+      if(this.noDevice || this.behaviorBusy) return;
+      this.err=''; this.msg=''; this.behaviorBusy=true;
+      try{
+        const id=this.status.device_id;
+        if('live_mode' in change){
+          const query=new URLSearchParams({device_id:id,enabled:change.live_mode?'1':'0'});
+          const state=await this.api('/api/live_service?'+query);
+          if(this.status.device_id!==id) return;
+          this.liveMode=state.enabled;
+        }else{
+          const d=await this.api('/api/robot-settings/behavior',{method:'POST',
+            headers:{'Content-Type':'application/json','X-Deskbot-Device':id},body:JSON.stringify(change)});
+          if(this.status.device_id!==id) return;
+          this.status.behavior=d.behavior;
+        }
+        this.msg=label+'已保存';
+      }catch(e){ this.err='保存失败：'+e.message; }
+      finally{ this.behaviorBusy=false; }
+    },
+  },
+  mounted(){
+    this.load();
+    this.speakerTimer=setInterval(()=>this.refreshSpeaker(),4000);
+  },
+  beforeUnmount(){ clearInterval(this.speakerTimer); },
+}).mount('#robotApp');
+</script>
 {% endblock %}

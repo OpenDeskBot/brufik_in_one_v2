@@ -54,7 +54,7 @@
 | 方法 | 路径 | 用途 |
 |------|------|------|
 | GET | `/home` | 2C 首页 |
-| GET | `/expr` | 设备与连接 → 表情设计与安装 |
+| GET | `/expr` | 设备与连接 → 表情设计 |
 | GET | `/my/memories` | 我的记忆 |
 | GET | `/my/reminders` | 我的提醒 |
 | GET | `/my/people` | 我的人物/人脸 |
@@ -116,7 +116,7 @@
 | POST | `/app/api/devices` | 绑定设备并设为当前设备 | JSON/form: `device_id`, JSON: `display_name` 可选 |
 | POST | `/app/api/devices/select` | 切换当前设备；空 `device_id` 清空选择 | JSON: `device_id` |
 | DELETE | `/app/api/devices/{device_id}` | 解绑设备 | path: `device_id` |
-| DELETE | `/app/api/devices/{device_id}/data` | 清除设备全部云端数据（保留绑定与设备级设置：provider/param/volume/quest_id） | path: `device_id` |
+| DELETE | `/app/api/devices/{device_id}/data` | 清除设备全部云端数据（保留绑定与设备级设置：provider/param/volume） | path: `device_id` |
 | GET | `/app/api/scheduled-tasks` | 查询设备定时任务 | query: `device_id` 可选，默认当前设备 |
 | DELETE | `/app/api/scheduled-tasks/{task_id}` | 删除定时任务 | path: `task_id`, query: `device_id` 可选 |
 | GET | `/app/api/face-profiles` | 查询人脸档案摘要 | query: `device_id` 可选 |
@@ -133,18 +133,6 @@
 
 这些接口均会校验当前用户是否拥有目标 `device_id`。未选设备返回 `400`，设备不属于当前用户返回 `403`。
 
-### Agent 角色 API
-
-开发者在当前绑定设备下管理角色。每台设备可启动一个角色，禁用或删除当前角色后恢复设备默认会话配置。
-
-| 方法 | 路径 | 用途 |
-|------|------|------|
-| GET | `/api/agent-roles` | 角色列表与可选外部模型 |
-| POST | `/api/agent-roles` | 创建角色，字段为 name、description、prompt、model |
-| PUT | `/api/agent-roles/{id}` | 修改角色，字段同创建 |
-| PATCH | `/api/agent-roles/{id}` | 使用布尔字段 enabled 启动或禁用角色 |
-| DELETE | `/api/agent-roles/{id}` | 删除角色 |
-
 ### 机器人设置 API（机器人配置页；TTS 为设备级配置）
 
 TTS provider / 音色 / 凭证已移至设备级（devices 表 `tts_provider` / `tts_param`），
@@ -158,7 +146,8 @@ TTS provider / 音色 / 凭证已移至设备级（devices 表 `tts_provider` / 
 | GET | `/api/robot-settings/llm/config-info` | LLM 配置对话框元信息：ark 当前值（api_key 掩码）、siliconflow 模型预设 + 服务端密钥状态、本地模型只读固定端点 | query: `provider` |
 | POST | `/api/robot-settings/llm/config` | 保存设备级 LLM 配置到 `devices.llm_param[provider]`（不写 `.env` / `config.yaml`）：ark 存 `api_key`/`model_name`/`base_url`（掩码/空不覆盖），siliconflow **只存 `model_name`**——其密钥是服务端公共凭证（`.env` `SILICONFLOW_API_KEY`），payload 里的 `api_key` 会被字段白名单丢弃 | JSON: `provider`, `api_key`, `model_name`, `base_url` |
 | POST | `/api/robot-settings/llm/test` | LLM 试聊（临时 config 不落盘；overrides 表单覆盖优先，本地模型免 Key；siliconflow 不要求当前设备，只需要模型） | JSON: `provider`, `text`, `overrides`? |
-| POST | `/api/robot-settings/conversation` | 切换本地模型组合 / MOSS Live；保存设备参数后断开主连接，由 ROM 自动重连；需登录并选中本人设备。密钥不回传。 | JSON: `provider` (`local` / `moss-live`), `api_key`?, `voice`?, `prompt`?, `camera`? |
+| POST | `/api/robot-settings/conversation` | 切换 Flecket / MOSS Live；保存设备参数后断开主连接，由 ROM 自动重连；需登录并选中本人设备。密钥不回传。 | JSON: `provider` (`flecket` / `moss-live`), `api_key`?, `voice`?, `camera`? |
+| PATCH | `/api/robot-settings/agent` | 更新所选设备的人设与工具，保存后重连。返回生效的 `agent`，可通过 `GET /api/robot-settings` 的 `conversation.agent` 读取。 | 至少一项：`persona`（1～4000 字符），或工具开关 `memory`、`miot`、`reminders`、`face`、`voiceprint`、`performance`、`volume`、`media`（布尔值）。 |
 | POST | `/api/robot-settings/tts` | 切换 TTS provider（写 device 表 tts_provider，立即生效） | JSON: `provider` |
 | GET | `/api/robot-settings/tts/config-info` | TTS 配置对话框元信息：音色列表 + 当前设备参数（api_key 掩码，设备 tts_param 优先回落 .env） | session: `device_id` |
 | POST | `/api/robot-settings/tts/config` | 保存设备级 TTS 参数到 tts_param（JSON：`{"moss": {"demo_id"}, "doubao": {api_key, speaker, resource_id, model, ws_url, sample_rate}}`；空值/掩码按 payload > 设备 > .env 回填） | session: `device_id` |
