@@ -1,0 +1,45 @@
+(() => {
+  if (customElements.get('deskbot-rom-install')) return;
+
+  class RomInstall extends HTMLElement {
+    connectedCallback() {
+      if (this.shadowRoot) return;
+      const root = this.attachShadow({mode: 'open'});
+      root.innerHTML = `
+        <style>
+          :host {display:block;margin:20px 0;color:var(--ink);text-align:left}
+          h2 {font:inherit;font-weight:700;font-size:18px;margin:0 0 6px}
+          p {font-size:14px;line-height:1.6;color:var(--dim);margin:0 0 10px}
+          .actions {display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+          button,a {display:inline-flex;align-items:center;box-sizing:border-box;min-height:40px;
+            border:2px solid var(--line);border-radius:var(--rs,6px);padding:8px 14px;
+            font:inherit;font-size:14px;font-weight:700;text-decoration:none;cursor:pointer}
+          button {background:var(--accent);color:var(--accent-ink)}
+          button:disabled {opacity:.6;cursor:default}
+          a {background:var(--panel);color:var(--ink)}
+          :focus-visible {outline:3px solid var(--accent);outline-offset:3px}
+        </style>
+        <section aria-label="小歪固件">
+          <h2>小歪固件</h2>
+          <p>Deskbot v2 · ESP32-S3 · 69e007d</p>
+          <p role="status">用 USB 数据线将机器人连接到这台电脑，选择串口后确认安装。</p>
+          <div class="actions">
+            <esp-web-install-button manifest="/static/rom/69e007d/manifest.json">
+              <button slot="activate" type="button" disabled>通过 USB 烧录</button>
+            </esp-web-install-button>
+            <a href="/firmware/deskbot-69e007d-1fc1ee39.bin" download>下载 ROM</a>
+          </div>
+        </section>`;
+      const button = root.querySelector('button');
+      const status = root.querySelector('[role=status]');
+      if (!window.isSecureContext || !navigator.serial) {
+        status.textContent = '在线烧录请使用桌面版 Chrome 或 Edge，通过 HTTPS 或 localhost 打开此页。';
+        return;
+      }
+      import('/static/vendor/esp-web-tools-10.1.1/install-button.js')
+        .then(() => { button.disabled = false; })
+        .catch(() => { status.textContent = '烧录工具加载失败，请刷新重试。仍可下载 ROM。'; });
+    }
+  }
+  customElements.define('deskbot-rom-install', RomInstall);
+})();

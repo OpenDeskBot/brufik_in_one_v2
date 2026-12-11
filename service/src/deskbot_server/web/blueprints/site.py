@@ -1,8 +1,10 @@
 from __future__ import annotations
 
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, HTTPException, Request
+from fastapi.responses import FileResponse
 
 from deskbot_server.controller.decorators import access
+from deskbot_server.infrastructure.flash.rom_flash import RELEASES_DIR
 from deskbot_server.web.deps import load_session_user
 from deskbot_server.web.pages import page
 from deskbot_server.web.view_helpers import ViewAPIRoute, render_template
@@ -30,6 +32,16 @@ def index(request: Request):
     )
 
 
+PUBLIC_ROM = "deskbot-69e007d-1fc1ee39.bin"
+
+
+@router.get(f"/firmware/{PUBLIC_ROM}")
+@access("public")
+def download_rom():
+    path = RELEASES_DIR / PUBLIC_ROM
+    if not path.is_file():
+        raise HTTPException(status_code=404, detail="当前版本的固件尚未安装")
+    return FileResponse(path, media_type="application/octet-stream", filename=PUBLIC_ROM)
 
 
 ENDPOINTS = {"site.index": "/", "site.health": "/health"}

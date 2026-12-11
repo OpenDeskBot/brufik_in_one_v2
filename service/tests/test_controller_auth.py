@@ -332,3 +332,21 @@ def test_home_servo_preset_sent_as_one_sequence(api_client, monkeypatch, count, 
     assert api_client.post("/api/device_servo/preset", params=params).status_code == 503
     params["preset_id"] = "missing"
     assert api_client.post("/api/device_servo/preset", params=params).status_code == 404
+
+
+def test_public_rom_install_manifest_and_download(api_client):
+    import hashlib
+    from urllib.parse import urljoin
+
+    url = "/static/rom/69e007d/manifest.json"
+    build, = api_client.get(url).json()["builds"]
+    assert build["chipFamily"] == "ESP32-S3"
+    assert [part["offset"] for part in build["parts"]] == [0, 0x8000, 0xE000, 0x10000]
+    for part in build["parts"]:
+        image = api_client.get(urljoin(url, part["path"]))
+        assert image.status_code == 200 and len(image.content) > 0
+    assert hashlib.sha256(image.content).hexdigest() == "1fc1ee39fe1a4f368cfbd0b45990fc34a7542237f0f44e7ee77234ffdae82d63"
+    assert "attachment" in image.headers["Content-Disposition"]
+    assert api_client.get("/firmware/unpublished.bin").status_code == 404
+    assert api_client.get("/api/flash/ports").status_code == 401
+    assert api_client.post("/api/flash/upload", json={}).status_code == 401

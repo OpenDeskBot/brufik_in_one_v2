@@ -167,6 +167,7 @@
       </div>
       <nav class="top-nav">
         <a href="#features">特性</a>
+        <a href="#firmware">固件烧录</a>
         <a href="#how">如何开始</a>
         <a href="#term">状态窗</a>
       </nav>
@@ -196,6 +197,7 @@
           <a class="btn ghost" href="{{ url_for('auth.register') }}">免费注册</a>
         {% endif %}
       </div>
+      <deskbot-rom-install id="firmware"></deskbot-rom-install>
       <div class="hero-meta">
         <span><i class="tick">✓</i> 本地语音识别</span>
         <span><i class="tick">✓</i> 大模型驱动对话</span>
@@ -337,6 +339,7 @@
   </footer>
 
 </div>
+<script src="{{ url_for('static', filename='rom-install.js') }}"></script>
 <script src="{{ url_for('static', filename='face_preview_2c.js') }}"></script>
 <script>
   // 与「家」页面同一渲染器 + 同一 idle 表情场景数据（site.py 注入），逐帧播放眨眼

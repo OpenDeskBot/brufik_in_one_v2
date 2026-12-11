@@ -2,6 +2,7 @@
 {% block page_title %}家 · 小歪{% endblock %}
 {% block extra_head %}
 <script src="{{ url_for('static', filename='vendor/vue.global.prod.min.js') }}"></script>
+<script src="{{ url_for('static', filename='rom-install.js') }}"></script>
 <script src="{{ url_for('static', filename='face_preview_2c.js') }}"></script>
 {% endblock %}
 {% block content %}
@@ -106,6 +107,7 @@
     <p v-if="quick.msg" class="home-quick-msg" role="status">[[ quick.msg ]]</p>
   </section>
 </div>
+<deskbot-rom-install></deskbot-rom-install>
 {% endblock %}
 {% block scripts %}
 <script>
