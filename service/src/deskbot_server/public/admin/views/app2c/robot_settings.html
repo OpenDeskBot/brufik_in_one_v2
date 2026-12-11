@@ -187,15 +187,16 @@
       </div>
       <div><button type="button" class="btn" @click="saveAgentPreferences('tools')">保存工具设置</button></div>
     </fieldset>
-    <fieldset class="agent-unit" :disabled="noDevice || !!busyAction">
+    <fieldset v-if="status" class="agent-unit" :disabled="noDevice || !!busyAction">
       <legend>主动交互</legend>
       <label><input type="checkbox" v-model="agentDraft.face_greeting"> 见面主动招呼</label>
       <small class="cap-hint">摄像头检测到人脸，且这台机器人超过 30 分钟没有对话时，主动问候一次。首次见面也会问候。</small>
       <div class="rts-field">
         <label for="face-greeting-prompt">问候提示词</label>
         <textarea id="face-greeting-prompt" v-model="agentDraft.face_greeting_prompt" rows="4" maxlength="1000"></textarea>
+        <small class="cap-hint">清空后保存，可恢复小歪的默认问候。</small>
       </div>
-      <div><button type="button" class="btn" :disabled="!agentDraft.face_greeting_prompt?.trim()" @click="saveAgentPreferences('proactive')">保存主动交互</button></div>
+      <div><button type="button" class="btn" @click="saveAgentPreferences('proactive')">保存主动交互</button></div>
     </fieldset>
   </section>
 </div>

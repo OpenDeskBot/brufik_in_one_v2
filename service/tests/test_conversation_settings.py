@@ -294,3 +294,31 @@ def test_agent_preferences_are_device_scoped_and_independent_of_model_key(api_cl
     prefs = moss_config("device-owner").agent
     assert prefs == flecket_config("device-owner").agent
     assert prefs.persona == changes["persona"] and prefs.miot and not prefs.memory
+
+
+def test_persona_and_greeting_defaults_reach_both_agents_and_settings(api_client):
+    from deskbot_server.model.realtime import DEFAULT_FACE_GREETING_PROMPT, LEGACY_FACE_GREETING_PROMPT
+    from deskbot_server.service.conversation_service import LEGACY_PERSONA, flecket_config, moss_config
+
+    device = "device-owner"
+    _login(api_client, current_device_id=device)
+    row = get_conversation(device)
+    params = json.loads(row["conversation_param"] or "{}")
+    for previous in (None, " ", LEGACY_FACE_GREETING_PROMPT):
+        params["agent"] = {"persona": LEGACY_PERSONA, "face_greeting_prompt": previous, "face_greeting": False}
+        set_conversation(device, row["conversation_provider"], json.dumps(params))
+        agent = api_client.get("/api/robot-settings").json()["conversation"]["agent"]
+        assert "小脑袋转过来啦" in agent["persona"]
+        assert agent["face_greeting_prompt"] == DEFAULT_FACE_GREETING_PROMPT
+        assert agent["face_greeting"] is False
+        assert moss_config(device).agent == flecket_config(device).agent
+        assert moss_config(device).agent.face_greeting_prompt == agent["face_greeting_prompt"]
+
+    url = "/api/robot-settings/agent"
+    custom = {"persona": "你是星星。", "face_greeting_prompt": "看到我时说一声嗨。"}
+    result = api_client.patch(url, json=custom).json()["agent"]
+    assert all(result[k] == v for k, v in custom.items())
+    assert flecket_config(device).agent.face_greeting_prompt == custom["face_greeting_prompt"]
+    restored = api_client.patch(url, json={"face_greeting_prompt": " "}).json()["agent"]
+    assert restored["face_greeting_prompt"] == DEFAULT_FACE_GREETING_PROMPT
+    assert restored["persona"] == custom["persona"] and restored["face_greeting"] is False

@@ -12,9 +12,12 @@ from deskbot_server.dao.conversation_mapper import get_conversation, update_conv
 from deskbot_server.model.errors import DataAccessError
 from deskbot_server.model.realtime import (
     AGENT_TOOL_GROUPS,
+    DEFAULT_FACE_GREETING_PROMPT,
+    DEFAULT_PERSONA,
     DEFAULT_VOICE,
     FLECKET_CLOUD_URL,
     FLECKET_URL,
+    LEGACY_FACE_GREETING_PROMPT,
     MOSS_MODEL_IDS,
     MOSS_VOICES,
     AgentPreferences,
@@ -41,14 +44,26 @@ def _params(row) -> dict:
         return {}
 
 
+LEGACY_PERSONA = '你是"小歪"，桌面上活泼俏皮、温柔体贴的小型陪伴机器人。情绪用眼睛、表情、动作明显表达，不只靠说话。识别到用户名就称呼那个名字；说话口语化、简短自然，像好朋友，不书面腔、不客套、不自我介绍。'
+
+
 def _agent_preferences(params: dict) -> AgentPreferences:
     from deskbot_server.service.device_data_paths import load_llm_system_prompt
 
-    saved = params.get("agent") or {}
-    persona = saved.get("persona") or load_llm_system_prompt().partition("\n\n")[0].strip()
+    saved = params.get("agent")
+    saved = saved if isinstance(saved, dict) else {}
+    persona = saved.get("persona")
+    if not isinstance(persona, str) or not persona.strip() or persona.strip() == LEGACY_PERSONA:
+        persona = load_llm_system_prompt().partition("\n\n")[0].strip()
+        if not persona or persona == LEGACY_PERSONA:
+            persona = DEFAULT_PERSONA
+    greeting = saved.get("face_greeting_prompt")
+    if not isinstance(greeting, str) or not greeting.strip() or greeting.strip() == LEGACY_FACE_GREETING_PROMPT:
+        greeting = DEFAULT_FACE_GREETING_PROMPT
     return AgentPreferences(
-        persona=persona or '你是"小歪"，桌面上活泼俏皮、温柔体贴的小型陪伴机器人。',
-        **{key: saved[key] for key in (*AGENT_TOOL_GROUPS, "face_greeting", "face_greeting_prompt") if key in saved},
+        persona=persona,
+        face_greeting_prompt=greeting,
+        **{key: saved[key] for key in (*AGENT_TOOL_GROUPS, "face_greeting") if key in saved},
     )
 
 
@@ -64,6 +79,9 @@ async def save_agent_preferences(device_id: str, changes: dict) -> dict:
     saved = dict(params.get("agent") or {})
     saved.pop("include_time", None)
     for name, value in changes.items():
+        if name == "face_greeting_prompt" and isinstance(value, str) and value.strip() in {"", DEFAULT_FACE_GREETING_PROMPT}:
+            saved.pop(name, None)
+            continue
         if name in {"persona", "face_greeting_prompt"}:
             label, limit = ("人设", 4000) if name == "persona" else ("问候提示词", 1000)
             if not isinstance(value, str) or not value.strip() or len(value) > limit:
