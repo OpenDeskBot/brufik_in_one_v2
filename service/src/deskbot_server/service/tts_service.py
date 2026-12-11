@@ -1,6 +1,6 @@
 """语音合成服务（设备级动态路由）。
 
-TTS provider 按设备解析（device 表 tts_provider，默认 moss-tts-nano），每次调用
+TTS provider 按设备解析（device 表 tts_provider），每次调用
 ``resolve_tts_adapter`` 构造轻量 adapter（豆包连接池按 config key 复用）——不再全局
 rebind 单一实现。``bind`` 保留作显式注入兜底（如测试与 ChatService 直连引用）。
 """

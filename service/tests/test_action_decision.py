@@ -15,24 +15,20 @@ from deskbot_server.service.application import action_decision as ad
 def catalog(monkeypatch):
     """隔离真实的 servo/face 数据文件，固定决策白名单。
 
-    默认走通用 chat JSON 通道（provider=qwen）；unee/systemone 用例在测试内覆盖 provider。
+    测试使用模拟的 JSON 响应。
     """
     monkeypatch.setattr(ad, "list_llm_move_ids", lambda device_id=None: ["nod_head", "look_left"])
     monkeypatch.setattr(ad, "list_llm_expression_names", lambda device_id=None: ["happy", "idle"])
-    monkeypatch.setattr(
-        ad, "list_llm_expression_titles", lambda device_id=None: {"happy": "开心", "idle": "日常待机"}
-    )
-    monkeypatch.setattr(ad, "resolve_device_decision_provider", lambda device_id: "qwen")
 
 
 def _cfg() -> ResolvedLlmConfig:
     return ResolvedLlmConfig(
-        model="unee",
+        model="test-model",
         api_key="",
-        api_base="http://127.0.0.1:9107/v1",
+        api_base="https://example.invalid/v1",
         protocol="openai",
         source="device",
-        display_name="本地 unee（unee）",
+        display_name="测试模型",
     )
 
 
@@ -68,7 +64,7 @@ def test_decide_turn_actions_calls_decision_model(catalog, monkeypatch):
     async def fake_chat(messages, **kwargs):
         captured["messages"] = messages
         captured["kwargs"] = kwargs
-        return json.dumps({"gesture": ["nod_head"], "expression": ["happy"]}), {"model": "unee"}
+        return json.dumps({"gesture": ["nod_head"], "expression": ["happy"]}), {"model": "test-model"}
 
     monkeypatch.setattr(ad, "resolve_decision_llm_config", lambda device_id: _cfg())
     monkeypatch.setattr(
@@ -81,9 +77,9 @@ def test_decide_turn_actions_calls_decision_model(catalog, monkeypatch):
     assert out["moves"] == ["nod_head"]
     assert out["anims"] == ["happy"]
     assert out["error"] is None
-    assert out["model"] == "unee"
+    assert out["model"] == "test-model"
     assert captured["kwargs"]["json_mode"] is True
-    assert captured["kwargs"]["config"].model == "unee"
+    assert captured["kwargs"]["config"].model == "test-model"
     assert captured["kwargs"]["temperature"] == 0.2
     assert captured["messages"][0] == {"role": "system", "content": "SYSTEM"}
     user_content = captured["messages"][1]["content"]
@@ -111,7 +107,7 @@ def test_decide_turn_actions_silent_round_marks_no_reply(catalog, monkeypatch):
 
 def test_decide_turn_actions_failure_returns_empty(catalog, monkeypatch):
     async def boom(*_args, **_kwargs):
-        raise RuntimeError("llm-unee 未运行")
+        raise RuntimeError("test-model 未运行")
 
     monkeypatch.setattr(ad, "resolve_decision_llm_config", lambda device_id: _cfg())
     monkeypatch.setattr(
@@ -121,7 +117,7 @@ def test_decide_turn_actions_failure_returns_empty(catalog, monkeypatch):
 
     out = asyncio.run(ad.decide_turn_actions("dev", "你好", "你好呀"))
     assert out["moves"] == [] and out["anims"] == []
-    assert "llm-unee" in (out["error"] or "")
+    assert "test-model" in (out["error"] or "")
 
 
 def test_decide_turn_actions_timeout_returns_empty(catalog, monkeypatch):
@@ -162,56 +158,6 @@ def test_build_action_decision_prompt_contains_whitelists(monkeypatch):
     assert "look_left 是机器人自己向左看" in prompt
 
 
-def test_build_systemone_payload_has_choice_questions(catalog):
-    payload = ad.build_systemone_payload(device_id="dev", user_text="你好", reply_text="你好呀")
-    assert payload is not None
-    assert "用户说：你好" in payload["state"]
-    assert "机器人回答：你好呀" in payload["state"]
-    gesture = payload["questions"]["gesture"]
-    assert gesture["type"] == "choice"
-    assert gesture["criteria"]["none"]
-    assert "nod_head" in gesture["criteria"] and "点头" in gesture["criteria"]["nod_head"]
-    expression = payload["questions"]["expression"]
-    assert expression["criteria"]["happy"] == "开心"
-    assert expression["criteria"]["none"]
-
-
-def test_build_systemone_payload_judge_input_adds_valid_respond(catalog):
-    payload = ad.build_systemone_payload(
-        device_id="dev", user_text="你好", reply_text=None, judge_input=True
-    )
-    assert payload is not None
-    assert payload["questions"]["valid"]["type"] == "noul"
-    assert payload["questions"]["respond"]["type"] == "noul"
-    assert "用户说：你好" in payload["state"]
-    assert "机器人回答" not in payload["state"]  # 前置门控发生在回复生成之前
-
-
-def test_decide_with_systemone_parses_valid_respond(catalog, monkeypatch):
-    def fake_post(url, payload, timeout):
-        return {
-            "model": "unee",
-            "answers": {
-                "valid": {"type": "noul", "noul": 0.91},
-                "respond": {"type": "noul", "noul": 0.2},
-                "gesture": {"choice": "none"},
-                "expression": {"choice": "none"},
-            },
-        }
-
-    monkeypatch.setattr(ad, "_post_json_sync", fake_post)
-    moves, anims, meta = asyncio.run(
-        ad._decide_with_systemone(
-            _cfg(), device_id="dev", user_text="第3。", reply_text=None, judge_input=True
-        )
-    )
-    assert moves == [] and anims == []
-    assert meta["valid"] is True
-    assert meta["respond"] is False
-    assert meta["valid_prob"] == 0.91
-    assert meta["respond_prob"] == 0.2
-
-
 def test_decide_turn_actions_judge_input_chat_path(catalog, monkeypatch):
     async def fake_chat(messages, **kwargs):
         return json.dumps(
@@ -229,61 +175,6 @@ def test_decide_turn_actions_judge_input_chat_path(catalog, monkeypatch):
     )
     assert out["valid"] is False
     assert out["respond"] is True
-
-
-def test_decide_with_systemone_maps_choice(catalog, monkeypatch):
-    captured: dict = {}
-
-    def fake_post(url, payload, timeout):
-        captured["url"] = url
-        captured["payload"] = payload
-        return {
-            "model": "unee",
-            "answers": {
-                "gesture": {"choice": "nod_head", "confidence": 0.9},
-                "expression": {"choice": "happy", "confidence": 0.8},
-            },
-        }
-
-    monkeypatch.setattr(ad, "_post_json_sync", fake_post)
-    moves, anims, meta = asyncio.run(
-        ad._decide_with_systemone(_cfg(), device_id="dev", user_text="你好", reply_text="你好呀")
-    )
-    assert captured["url"] == "http://127.0.0.1:9107/v1/systemone"
-    assert "questions" in captured["payload"]
-    assert moves == ["nod_head"] and anims == ["happy"]
-    assert meta["confidence"] == {"gesture": 0.9, "expression": 0.8}
-
-
-def test_decide_with_systemone_none_means_no_action(catalog, monkeypatch):
-    def fake_post(url, payload, timeout):
-        return {
-            "model": "unee",
-            "answers": {
-                "gesture": {"choice": "none", "confidence": 0.9},
-                "expression": {"choice": "none", "confidence": 0.9},
-            },
-        }
-
-    monkeypatch.setattr(ad, "_post_json_sync", fake_post)
-    moves, anims, _meta = asyncio.run(
-        ad._decide_with_systemone(_cfg(), device_id="dev", user_text="你好", reply_text="你好呀")
-    )
-    assert moves == [] and anims == []
-
-
-def test_decide_turn_actions_routes_unee_to_systemone(catalog, monkeypatch):
-    async def fake_systemone(cfg, *, device_id, user_text, reply_text=None, context="", judge_input=False):
-        return ["look_left"], ["idle"], {"model": "unee", "raw": '{"ok":1}', "confidence": {}}
-
-    monkeypatch.setattr(ad, "resolve_device_decision_provider", lambda device_id: "unee")
-    monkeypatch.setattr(ad, "resolve_decision_llm_config", lambda device_id: _cfg())
-    monkeypatch.setattr(ad, "_decide_with_systemone", fake_systemone)
-    out = asyncio.run(ad.decide_turn_actions("dev", "你好", "你好呀"))
-    assert out["moves"] == ["look_left"]
-    assert out["anims"] == ["idle"]
-    assert out["model"] == "unee"
-    assert out["error"] is None
 
 
 def test_run_pb_playback_uses_decision_and_ignores_chat_actions(monkeypatch):

@@ -3,7 +3,7 @@
 请求/响应格式遵循 vpr 外部服务契约（docs/external_services.md）：
 POST /voiceprint，JSON {"audio_base64": <PCM int16 LE 或 WAV 的 base64>, "sample_rate": N}
 → {"embedding": [256 维], "dim": 256}；错误统一 {"error": {code, message}}。
-实现风格镜像 fr_http_client / funasr_adapter：urllib + asyncio.to_thread，无新依赖。
+实现风格镜像 fr_http_client：urllib + asyncio.to_thread，无新依赖。
 主服务不做 /compare —— 说话人比对走本机声纹档案余弦（与人脸同哲学）。
 """
 

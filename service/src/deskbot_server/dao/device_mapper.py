@@ -45,8 +45,8 @@ def owned_by_active_user(device_id: str, user_id: str) -> bool:
 
 @db_insert(
     """
-    INSERT INTO devices (id, device_id, owner_user_id, display_name, volume, fps, version, auto_reply, servo_mode, live_mode, asr_provider, tts_provider, conversation_provider, claimed_at, created_at)
-    VALUES (:uid, :device_id, :user_id, :display_name, :volume, :fps, :version, 1, '', 1, 'funasr', 'moss-tts-nano', 'flecket', datetime('now'), datetime('now'))
+    INSERT INTO devices (id, device_id, owner_user_id, display_name, volume, fps, version, auto_reply, servo_mode, live_mode, asr_provider, tts_provider, decision_llm_provider, conversation_provider, claimed_at, created_at)
+    VALUES (:uid, :device_id, :user_id, :display_name, :volume, :fps, :version, 1, '', 1, '', '', '', 'flecket', datetime('now'), datetime('now'))
     """,
     id_param="uid",
 )
@@ -65,8 +65,8 @@ def insert(
 @db_insert(
     """INSERT INTO devices
     (id, device_id, display_name, volume, fps, auto_reply, servo_mode, live_mode,
-     asr_provider, tts_provider, conversation_provider, created_at)
-    VALUES (:uid, :device_id, :device_id, 80, 10, 1, '', 1, 'funasr', 'moss-tts-nano', 'flecket', datetime('now'))
+     asr_provider, tts_provider, decision_llm_provider, conversation_provider, created_at)
+    VALUES (:uid, :device_id, :device_id, 80, 10, 1, '', 1, '', '', '', 'flecket', datetime('now'))
     ON CONFLICT(device_id) DO NOTHING""",
     id_param="uid",
 )
@@ -122,16 +122,16 @@ def update_asr_provider(device_id: str, asr_provider: str) -> int:
 
 
 def get_asr_provider(device_id: str) -> str:
-    """设备级 ASR provider；设备不存在或未设置 → 默认 funasr。"""
+    """设备级 ASR provider；未配置时返回空串。"""
     dev = get_by_device_id(device_id)
     if dev is None:
-        return "funasr"
+        return ""
     provider = str(dev.asr_provider or "").strip().lower()
-    return provider or "funasr"
+    return provider or ""
 
 
 def set_asr_provider(device_id: str, provider: str) -> None:
-    """设置设备级 ASR provider（funasr / doubao）。"""
+    """设置设备级 ASR provider。"""
     update_asr_provider(device_id, str(provider or "").strip().lower())
 
 
@@ -159,16 +159,16 @@ def update_tts_provider(device_id: str, tts_provider: str) -> int:
 
 
 def get_tts_provider(device_id: str) -> str:
-    """设备级 TTS provider；设备不存在或未设置 → 默认 moss-tts-nano。"""
+    """设备级 TTS provider；未配置时返回空串。"""
     dev = get_by_device_id(device_id)
     if dev is None:
-        return "moss-tts-nano"
+        return ""
     provider = str(dev.tts_provider or "").strip().lower()
-    return provider or "moss-tts-nano"
+    return provider or ""
 
 
 def set_tts_provider(device_id: str, provider: str) -> None:
-    """设置设备级 TTS provider（moss-tts-nano / doubao）。"""
+    """设置设备级 TTS provider。"""
     update_tts_provider(device_id, str(provider or "").strip().lower())
 
 
@@ -210,11 +210,11 @@ def set_llm_provider(device_id: str, provider: str) -> None:
 
 @db_update("UPDATE devices SET decision_llm_provider = :decision_llm_provider WHERE device_id = :device_id")
 def update_decision_llm_provider(device_id: str, decision_llm_provider: str) -> int:
-    """更新设备级「动作/表情决策模型」provider（空串按 unee 处理）。"""
+    """更新设备级「动作/表情决策模型」provider。"""
 
 
 def get_decision_llm_provider(device_id: str) -> str:
-    """设备级决策模型 provider；设备不存在或未设置 → 空串（调用侧回落 unee）。"""
+    """设备级决策模型 provider；设备不存在或未设置 → 空串。"""
     dev = get_by_device_id(device_id)
     if dev is None:
         return ""

@@ -9,7 +9,6 @@ from deskbot_server.client.llm.runtime import (
     ARK_DEVICE_PROTOCOL,
     ARK_OPENAI_BASE_URL,
     DEVICE_LLM_PROVIDERS,
-    LOCAL_LLM_PROVIDERS,
     SILICONFLOW_BASE_URL,
     SILICONFLOW_DEFAULT_MODEL,
     ResolvedLlmConfig,
@@ -80,25 +79,13 @@ def resolve_device_llm_provider(device_id: str | None) -> str | None:
     from deskbot_server.dao.device_mapper import get_llm_provider
 
     provider = str(get_llm_provider(did) or "").strip()
+    if provider in {"minicpm", "qwen", "unee", "realtime"}:
+        raise ValueError("设备配置的本地 LLM 服务已移除")
     if provider not in DEVICE_LLM_PROVIDERS:
         if provider:
             logger.warning("[LLM] 设备 llm_provider 非法/未知: %r（回落系统默认）", provider)
         return None
     return provider
-
-
-def _local_device_llm_config(provider: str) -> ResolvedLlmConfig:
-    """本地固定端点（minicpm / qwen / unee）：免 API Key，无参数可配。"""
-    base_url, model_name = LOCAL_LLM_PROVIDERS[provider]
-    return ResolvedLlmConfig(
-        model=model_name,
-        api_key="",
-        api_base=base_url,
-        protocol="openai",
-        source="device",
-        display_name=f"本地 {provider}（{model_name}）",
-        context_window=8192 if provider == "realtime" else None,
-    )
 
 
 def _ark_device_llm_config(device_id: str) -> ResolvedLlmConfig:
@@ -166,7 +153,7 @@ def _siliconflow_device_llm_config(device_id: str) -> ResolvedLlmConfig:
 def resolve_device_decision_provider(device_id: str | None) -> str:
     """设备级「动作/表情决策模型」provider。
 
-    默认 ``unee``：设备不存在、列为空或值非法都回落 unee（用户拍板的默认值）。
+    未指定有效决策模型时停用独立决策。
     ark / siliconflow 复用该设备的 ``llm_param``（与大脑 LLM 共用同一份云端配置）。
     """
     from deskbot_server.dao.device_mapper import get_decision_llm_provider
@@ -175,7 +162,7 @@ def resolve_device_decision_provider(device_id: str | None) -> str:
     provider = str(get_decision_llm_provider(did) or "").strip() if did else ""
     if provider in DEVICE_LLM_PROVIDERS:
         return provider
-    return "unee"
+    return ""
 
 
 def _resolve_provider_llm_config(
@@ -185,8 +172,6 @@ def _resolve_provider_llm_config(
 
     provider 为空/未知 → 系统默认（config.yaml llm 段）。
     """
-    if provider in LOCAL_LLM_PROVIDERS:
-        return _local_device_llm_config(provider)
     if provider == "ark":
         return _ark_device_llm_config(str(device_id or "").strip())
     if provider == "siliconflow":
@@ -197,7 +182,7 @@ def _resolve_provider_llm_config(
 def resolve_llm_config(device_id: str | None = None, cfg: dict | None = None) -> ResolvedLlmConfig:
     """解析设备生效 LLM 配置（设备级真源：devices.llm_provider / llm_param）。
 
-    优先级：minicpm / qwen / unee（本地固定端点）→ ark（llm_param["ark"]，含密钥/模型）→
+    优先级：ark（llm_param["ark"]，含密钥/模型）→
     siliconflow（llm_param["siliconflow"] 只存模型，密钥走服务端 .env）→
     系统默认（config.yaml llm 段）。顶层键 context_window / native_tools 自
     devices.llm_param 合并（未填 → None，调用方回退默认预算）。
@@ -217,15 +202,17 @@ def resolve_llm_config(device_id: str | None = None, cfg: dict | None = None) ->
     except (TypeError, ValueError):
         return resolved
     if cw > 0:
-        return replace(resolved, context_window=min(cw, 8192) if provider == "realtime" else cw)
+        return replace(resolved, context_window=cw)
     return resolved
 
 
 def resolve_decision_llm_config(device_id: str | None = None) -> ResolvedLlmConfig:
-    """解析设备「动作/表情决策模型」配置（devices.decision_llm_provider，默认 unee）。
+    """解析设备「动作/表情决策模型」配置（devices.decision_llm_provider）。
 
     决策 prompt 很小，不继承 ``context_window``；云端 provider 复用该设备的
     ``llm_param``（ark 需已配模型/密钥，siliconflow 密钥走服务端 .env）。
     """
     provider = resolve_device_decision_provider(device_id)
+    if not provider:
+        raise ValueError("设备未配置独立决策模型")
     return _resolve_provider_llm_config(provider, device_id)

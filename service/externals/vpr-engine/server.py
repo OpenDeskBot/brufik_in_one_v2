@@ -51,7 +51,7 @@ CONFIG_PATH = Path(__file__).resolve().parent / "config.yaml"
 DEFAULT_MODEL_DIR = Path(__file__).resolve().parent / "models" / "wespeaker-cnceleb-resnet34"
 
 _embed = None
-_request_lock = asyncio.Lock()  # torch 推理串行化（与 funasr/insightface-engine 同策略）
+_request_lock = asyncio.Lock()  # torch 推理串行化
 
 # 运行时配置（startup 加载）
 _min_seconds = 0.0

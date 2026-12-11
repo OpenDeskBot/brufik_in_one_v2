@@ -99,24 +99,6 @@ def test_only_one_preview_runs_and_disconnect_joins_it():
     asyncio.run(run())
 
 
-def test_preview_http_deadline_does_not_change_full_asr_timeout(monkeypatch):
-    import io
-
-    from deskbot_server.client.asr.funasr_adapter import FunAsrAdapter
-    from deskbot_server.model.settings import AsrTextFilterSettings
-    calls = []
-    def request(req, *, timeout):
-        calls.append(timeout)
-        return io.BytesIO(b'{"text":"stop"}')
-    monkeypatch.setattr('urllib.request.urlopen', request)
-    adapter = FunAsrAdapter('http://127.0.0.1:9102', AsrTextFilterSettings())
-    async def run():
-        assert await adapter.transcribe_preview(b'pcm', 16000) == 'stop'
-        assert await adapter.transcribe(b'pcm', 16000) == 'stop'
-    asyncio.run(run())
-    assert calls == [.6, 30.0]
-
-
 def test_raw_preview_detects_stop_when_processed_vad_is_silent():
     async def run():
         confirmed = []
@@ -139,18 +121,3 @@ def test_raw_preview_detects_stop_when_processed_vad_is_silent():
         finally:
             await probe.aclose()
     asyncio.run(run())
-
-
-def test_raw_preview_upsamples_before_external_asr(monkeypatch):
-    import io
-
-    from deskbot_server.client.asr.funasr_adapter import FunAsrAdapter
-    from deskbot_server.model.settings import AsrTextFilterSettings
-    observed = []
-    def request(req, *, timeout):
-        observed.append((req.data, req.get_header('X-sample-rate')))
-        return io.BytesIO(b'{"text":"stop"}')
-    monkeypatch.setattr('urllib.request.urlopen', request)
-    adapter = FunAsrAdapter('http://127.0.0.1:9102', AsrTextFilterSettings())
-    asyncio.run(adapter.transcribe_preview(b'\x10\0' * 4000, 8000))
-    assert len(observed[0][0]) == 16000 and observed[0][1] == '16000'

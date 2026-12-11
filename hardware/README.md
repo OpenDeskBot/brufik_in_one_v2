@@ -12,7 +12,7 @@
 
 ## Publish a ROM
 
-Run `./hardware/release_rom.py` from the repository root. Each successful publication creates an immutable bundle in `hardware/releases/deskbot-v2/<version>/`. Commit the entire directory, including the Web Serial manifest and all four images. Both web installers discover complete bundles and select the latest version by default. Ordinary builds and USB uploads keep the current version.
+Run `./hardware/release_rom.py` from the repository root on Linux or macOS. Releases start at `0.0.1`. Each release increments the highest patch number in `hardware/releases/deskbot-v2/`. Commit the new version directory (manifest and four flash images) together with `hardware/firmware/utils/rom_version.h`. Ordinary builds and USB uploads retain the current version. The service discovers releases from this directory at request time.
 
 ## Toolchain
 
@@ -21,10 +21,10 @@ Run `./hardware/release_rom.py` from the repository root. Each successful public
 | Board | Custom **Deskbot v2 mainboard** (PCB V2.0 Base, ESP32-S3-WROOM-1U-N16R8) |
 | Platform | [pioarduino](https://github.com/pioarduino/platform-espressif32) **55.03.39** (do **not** use stock PlatformIO `espressif32` Arduino 2.0.17 / IDF 4.4.7) |
 | Framework | Arduino-ESP32 **3.3.9** + ESP-IDF **5.5.4** |
-| Host Python | **≥3.10** (recommend `python3.11 -m venv hardware/.venv` then `pip install platformio`) |
+| Host Python | **≥3.10** (recommend `python3.11 -m venv hardware/.venv` then `hardware/.venv/bin/pip install platformio`) |
 | Flash | [`./flash_rom.sh`](flash_rom.sh) (prefers `.venv/bin/pio`; ports include `/dev/tty.usbmodem*`) |
 
-Audio uses Arduino **`ESP_I2S`** (PDM RX mic + STD TX amp). Camera uplink prefers hardware JPEG, else RGB565 + `frame2jpg` (AWB warmup frames after init). `device_id` comes from `esp_read_mac` (`deskbot_<mac>`).
+Audio uses Arduino **`ESP_I2S`** (PDM RX mic + STD TX amp). The camera captures JPEG in hardware and discards warmup frames before streaming. `device_id` comes from `esp_read_mac` (`brfk_` + 12 hex MAC digits + a four-digit suffix stored in NVS).
 
 Servo axes: **X/pan (left/right) → GPIO15**, **Y/tilt (up/down) → GPIO16**.
 This mapping was confirmed one axis at a time on the USB robot after flashing on 2026-11-18.
@@ -35,9 +35,9 @@ the rebuilt ROM before the device changes. Keep the server's logical x/y unchang
 
 ## 1. Out of the box
 
-1. Edit [`firmware/deskbot_config.h`](firmware/deskbot_config.h): set `WIFI_DEFAULT_*` to your AP (or set the AP to match those macros), and set `DESKBOT_BOOTSTRAP_URL` to the HTTP/HTTPS server address, for example `http://your-server:9000`. An empty or root path selects `/api/device/bootstrap`; any explicit path is preserved, including its trailing slash. The provisioning page uses the same rules.
-2. Power on — the device joins WiFi, requests that exact discovery URL, then uses the returned resource, main WebSocket and camera URLs. These targets may use different hosts or ports. Existing WS/WSS settings must be replaced with the complete HTTP/HTTPS discovery endpoint. Device credentials are not implemented yet; device links currently check only device_id.
-3. To change WiFi later: power on, join the open soft-AP whose SSID is the **`device_id`** (e.g. `deskbot_e83dc1faea30`), then open the URL on the screen (usually **`http://192.168.4.1/`**).
+1. Open the firmware section on the homepage or the signed-in `/flash` page in desktop Chrome or Edge over HTTPS or localhost. Connect the robot to that computer by USB and select a released version (the latest is preselected). Download saves the application image. USB installation writes the four images in the manifest. Leave full erase unchecked to retain Wi-Fi, server settings and the device ID in NVS.
+2. At power-on, join the hotspot named after the device ID during the provisioning window (15 seconds by default). Select **开始配置** on the welcome page to open `http://192.168.4.1/` in a new window, or enter that address manually.
+3. Save Wi-Fi and an HTTP(S) server address reachable from the robot. A bare host or root path uses `/api/device/bootstrap`. Any other path is used as entered. The compiled default is `https://www.xiaowaibot.com/api/device/bootstrap`. The ROM supplies its ID and reads the voice, camera and asset URLs from the response.
 
 ---
 
@@ -51,7 +51,7 @@ the rebuilt ROM before the device changes. Keep the server's logical x/y unchang
 ./flash_rom.sh log [port]
 ```
 
-Backend: [`../service/`](../service/). Firmware WebSocket: **`/asr_chat`**. Camera frames go over the same WS (`camera_frame`); there is **no** always-on local camera HTTP page after STA is up (provisioning portal only during AP mode). Debug JPEG preview is on the server: `/camera_view`.
+Backend: [`../service/`](../service/). Firmware WebSocket: **`/asr_chat`**. Camera JPEGs use the separate uplink advertised by bootstrap (default `/camera_uplink`); there is **no** always-on local camera HTTP page after STA is up (provisioning portal only during AP mode). Debug JPEG preview is on the server: `/camera_view`.
 
 WiFi write-timeout patches (Arduino 3.x) target `NetworkClient.cpp` (fallback `WiFiClient.cpp`); see `scripts/`.
 
@@ -109,8 +109,8 @@ WiFi write-timeout patches (Arduino 3.x) target `NetworkClient.cpp` (fallback `W
 | Device | Signals | GPIO | Notes |
 |--------|---------|------|-------|
 | LCD SPI | MOSI/SCK/CS/DC | **GPIO5 / 4 / 6 / 7** | RST/BL tied to 3.3V |
-| Servo X (pan) | PWM | **GPIO16** | 3.7g small; avoids USB 19/20 & strapping pins |
-| Servo Y (tilt) | PWM | **GPIO15** | 9g large |
+| Servo X (pan) | PWM | **GPIO15** | 3.7g small; avoids USB 19/20 & strapping pins |
+| Servo Y (tilt) | PWM | **GPIO16** | 9g large |
 | Amp NS4168 | DIN/BCLK/LRC | **GPIO40 / 41 / 42** | I2S → 2011 speaker; SD=GPIO45 enable-high |
 | Mic | PDM CLK/DATA | **GPIO1 / GPIO2** | Onboard (LinkMems LMD2718T271) |
 | Servo power | 5V / GND | Separate 5V ≥1A | Common ground with logic |

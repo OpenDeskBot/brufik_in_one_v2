@@ -14,7 +14,7 @@ cd "$(dirname "$0")"   # → externals/insightface-engine
 info() { printf '[insightface-engine] %s\n' "$*"; }
 fail() { printf '[insightface-engine] 错误: %s\n' "$*" >&2; exit 1; }
 
-# ---------- 1. venv（funasr/vpr-engine 模式：主服务 venv 同款 Python + 版本自愈） ----------
+# ---------- 1. venv（主服务 venv 同款 Python + 版本自愈） ----------
 MAIN_VENV_PY="$PWD/../../.venv/bin/python"
 PYTHON_BIN=""
 if [ -x "$MAIN_VENV_PY" ]; then

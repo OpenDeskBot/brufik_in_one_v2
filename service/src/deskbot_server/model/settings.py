@@ -45,8 +45,6 @@ class AsrTextFilterSettings:
 
 @dataclass(frozen=True)
 class AsrSettings:
-    # 设备级 ASR provider 存 device 表（默认 funasr）；此处仅保留基础设施参数
-    external_url: str = "http://127.0.0.1:9102"
     text_filter: AsrTextFilterSettings = field(default_factory=AsrTextFilterSettings)
 
 
@@ -59,7 +57,7 @@ class LlmSettings:
 
 @dataclass(frozen=True)
 class TtsSettings:
-    provider: str = "moss-tts-nano"
+    provider: str = ""
     ws_url: str = ""
     lang: str = "zh"
     spk_id: int = 0
@@ -144,7 +142,6 @@ class AppSettings:
                 silero_threshold_low=float(vad.get("silero_threshold_low", 0.2)),
             ),
             asr=AsrSettings(
-                external_url=str(asr.get("external_url") or "http://127.0.0.1:9102"),
                 text_filter=AsrTextFilterSettings(
                     min_text_len=int(tf.get("min_text_len", 2)),
                     min_chinese_ratio=float(tf.get("min_chinese_ratio", 0.2)),
@@ -156,7 +153,7 @@ class AppSettings:
                 system_prompt=str(llm.get("system_prompt", "")),
             ),
             tts=TtsSettings(
-                provider=str(tts.get("provider") or "moss-tts-nano").strip().lower(),
+                provider=str(tts.get("provider") or "").strip().lower(),
                 ws_url=str(tts.get("ws_url", "")),
                 lang=str(tts.get("lang", "zh")),
                 spk_id=int(tts.get("spk_id", 0)),

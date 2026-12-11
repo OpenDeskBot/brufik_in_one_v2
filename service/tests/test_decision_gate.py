@@ -138,9 +138,9 @@ def test_decision_failure_defaults_to_proceed(monkeypatch):
     from deskbot_server.service.application import action_decision as ad
 
     def boom(_device_id):
-        raise RuntimeError("llm-unee down")
+        raise RuntimeError("test-model down")
 
     monkeypatch.setattr(ad, "resolve_decision_llm_config", boom)
     out = asyncio.run(ad.decide_turn_actions("dev_gate", "你好", None, judge_input=True))
     assert out["valid"] is True and out["respond"] is True
-    assert "llm-unee" in (out["error"] or "")
+    assert "test-model" in (out["error"] or "")

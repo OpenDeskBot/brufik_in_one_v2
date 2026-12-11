@@ -2,7 +2,7 @@
 
 本文描述当前 ROM 与主服务的实际通信契约，更新于 2026-12-11。启动发现为 **schema 2**，播放协议为 **PB v2**，紧凑媒体头版本为 **1**；这三个版本属于不同层。PB 是项目自定义的播放消息格式。
 
-本文不定义主服务到 ASR、TTS 或外部 Agent 的协议；这些服务由主服务适配，ROM 不直接连接。历史真机数据见文末链接，不能作为本次改动的真机验收证明。
+本文不定义主服务到 ASR、TTS 或外部 Agent 的协议；这些服务由主服务适配，ROM 不直接连接。
 
 ## 1. 云服务器配置与启动发现
 
@@ -21,7 +21,7 @@ ROM 在独立 bootstrap 任务中直接请求该地址，仅追加设备参数�
 GET /robot/bootstrap?device_id=deskbot_1234
 ```
 
-服务端内置启动接口是 `GET /api/device/bootstrap`，自定义公网路径由反向代理映射到它。省略设备 ID 时返回通用配置和默认表情包；ROM 自动附带 `device_id` 以获取分配给该设备的资源。返回 `code/message/data`：
+服务端内置启动接口是 `GET /api/device/bootstrap`，自定义公网路径由反向代理映射到它。设备参数接受 `device_id` 和 `deviceId`。省略设备 ID 时返回通用配置和默认表情包；ROM 自动附带 `device_id` 以获取分配给该设备的资源。返回 `code/message/data`：
 
 ```json
 {
@@ -58,7 +58,7 @@ GET /robot/bootstrap?device_id=deskbot_1234
 - 也支持根相对地址，例如 `/robot/audio`。它基于**启动接口的 origin**：`https://example.com/custom/bootstrap` 下的 `/robot/audio` 解析成 `wss://example.com/robot/audio`，不会补 `/custom`。
 - 相对地址不支持 `audio`、`../audio` 或 `//other-host/audio`。服务端下发地址不得包含 ROM 专用的 `device_id` 参数；服务端配置同时禁止预置 `version` 参数。
 - 媒体 URL 保留既有查询参数，ROM 再追加 `device_id` 和 `version`；资源 URL 原样请求。
-- HTTPS 启动接口禁止下发明文 WS/HTTP 目标；HTTP 启动接口可以升级到 WSS/HTTPS。HTTP 和 WSS 的 TLS 使用 SDK CA 证书包，不使用跳过证书验证的连接。
+- HTTPS 启动接口禁止下发明文 WS/HTTP 目标；HTTP 启动接口可以升级到 WSS/HTTPS。HTTPS 和 WSS 的 TLS 使用 SDK CA 证书包，不使用跳过证书验证的连接。
 - 不根据请求的 `Host`、`X-Forwarded-Host` 等头生成公开地址。
 
 服务端在 `config.yaml` 配置对外地址：
@@ -278,8 +278,4 @@ ROM 收尾可发送 `audio.flush=1`，包括空媒体包；当前持久对话桥
 3. ready 尚未区分传输就绪与对话上游就绪；启动音频可能丢失。
 4. 发现配置是本次启动快照，尚无运行中自动刷新与热切换。
 
-[媒体格式历史验收](media-wire-validation-2026-11-11.json)、[播放及取消历史记录](device-playback-verification-2026-11-10.json)、[旧 HTTP 启动验收](device-bootstrap-http-2026-11-11.json)均属于各自时间点的固件，不证明 schema 2 已完成真机验证。USB 测试复用 PB 基础封装，见 [USB_AUDIO_TEST.md](../../hardware/USB_AUDIO_TEST.md)。
-
-本次 schema 2 的编译、172 项相关测试及本机 HTTP 启停验证见 [2026-11-18 实施记录](device-discovery-2026-11-18.json)；尚未烧录真机或部署云端。
-
-后续已于同日完成云端部署及 USB 烧录，真机确认下载并启用新版资源、媒体和相机连接；验证范围及延迟修复见 [发布记录](rom-latency-release-2026-11-18.json)。
+设备侧 USB 音频和回声消除测试见 [USB 测试手册](../../hardware/USB_AUDIO_TEST.md)。schema 2 的历史联调数据见[启动发现报告](device-discovery-2026-11-18.json)与[固件发布记录](rom-latency-release-2026-11-18.json)。

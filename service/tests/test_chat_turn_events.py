@@ -97,9 +97,9 @@ def test_publish_chat_turn_carries_new_fields(temp_db):
     # 人脸画面与识别文本 / system prompt 透传
     assert evt["face_sight"] == turn.face_sight
     assert evt["system_prompt"] == turn.system_prompt
-    # 标签在已初始化 DB 下可按设备解析（未注册设备回落默认 provider）
-    assert evt["asr_model"] == "funasr · SenseVoiceSmall"
-    assert evt["tts_model"] == "moss-tts-nano · demo-1"
+    # 标签在已初始化 DB 下可按设备解析（未配置独立语音服务）
+    assert evt["asr_model"] is None
+    assert evt["tts_model"] is None
     assert rec.touched == [("deskbot_audio", "ok")]
 
 
@@ -132,4 +132,4 @@ def test_publish_chat_turn_text_source(temp_db):
     assert evt["face_sight"] is None  # text/scheduled 轮无视觉
     assert evt["system_prompt"] is None
     assert evt["asr_model"] is None  # source=text 不解析 asr
-    assert evt["tts_model"] == "moss-tts-nano · demo-1"
+    assert evt["tts_model"] is None

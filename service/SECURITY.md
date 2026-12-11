@@ -12,14 +12,15 @@
 ## 网络暴露
 
 - 默认绑定 `0.0.0.0`（`:9000` 设备链路与控制台）：公网暴露前请加防火墙、反向代理与 TLS
-- **LLM 凭据分两层**：设备级（`devices.llm_param["ark"]`，如 `ARK_API_KEY` 由用户为每台设备填写）与服务端公共凭证（系统默认大脑，即 `config.yaml` `llm.api_key_env` 指名的 `SILICONFLOW_API_KEY`）。后者**所有 `llm_provider` 为空的设备共用**（含其他账号绑定的设备），且当前无配额/限速——上线时请评估额度消耗，必要时自行加限流。任何密钥都不要写入 `config.yaml`（该文件进 git）或日志。
+- 实时服务使用设备保存的上游密钥，或回退到服务端配置的 `FLECKET_API_KEY` / `MOSS_API_KEY`。环境变量中的密钥可能供多台设备使用。将其保存在服务端环境中，避免写入版本库和日志。
 
 ## 认证与隔离
 
 - Web 控制台（`:9000`）：邮箱 + 密码注册登录；无默认账号、无邮件找回密码
 - 生产请设置随机长字符串 `DESKBOT_WEB_SECRET_KEY`
+- 启动发现、版本化表情包和官网固件下载对设备及浏览器公开。
 - **设备**连接 `:9000/asr_chat`：仅须 `device_id`（无 API Key / PIN）
-- **Web / HTTP / 调试订阅**（`/api/*`、`/camera_view`、`/device_pipeline` 订阅侧）：须控制台登录会话或 `debug_token`（`/api/debug/ws_token` 签发）
+- **Web / HTTP / 调试订阅**（受保护的设备 API、`/camera_view`、`/device_pipeline` 订阅侧）：须控制台登录会话或 `debug_token`（`/api/debug/ws_token` 签发）
 - 本地联调脚本可读取 `data/.free_api_key`（若存在），不用于任何服务端鉴权
 - 设备操作、定时任务、记忆、人脸数据按账号绑定的 `device_id` 隔离（`data/{device_id}/`）
 

@@ -489,7 +489,6 @@ MAX_LLM_TOOL_ROUNDS = 8
 _HISTORY_MAX_GAP_SECONDS = 5 * 60
 # - 历史消息累计 token 达到当前 LLM 上下文一半 → 停止追溯。
 #   窗口取设备 llm_param.context_window；未配置时回退该默认
-#   （本地引擎 llm-qwen/llm-minicpm/llm-unee 的每 slot n_ctx 为 8192 → 一半 4096）
 _DEFAULT_LLM_CTX_TOKENS = 8192
 
 

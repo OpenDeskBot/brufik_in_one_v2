@@ -1,33 +1,23 @@
-# 本地调试工具
+# 本地联调工具
 
-在 `.venv` 激活后运行。
-
-- **模拟设备主链路**（与固件一致）：URL 只需带 `device_id`（设备链路仅此一项鉴权，无 API Key / PIN）。
-- **调试订阅**（`/camera_view`、`/device_pipeline` 订阅侧）：在 Web 控制台「调试台」登录后签发 `debug_token`，URL 带 `debug_token=...`（兼容参数名 `debugtoken` / `ws_token`）。
-- **HTTP / 工具兜底**：`data/.free_api_key`（若存在）仅供本地联调脚本读取。
+从仓库的 `service/` 目录运行。检查当前服务和 ROM 协议，可先使用以下命令：
 
 ```bash
-source .venv/bin/activate
-
-# 推送 wav 测 /asr_chat 全链路
-python tools/test_client.py \
-  --ws-url "ws://127.0.0.1:9000/asr_chat?device_id=deskbot_dev" \
-  --input-wav demo_16k_mono.wav
-
-# 本机麦克风
-python tools/live_mic_client.py \
-  --ws-url "ws://127.0.0.1:9000/asr_chat?device_id=deskbot_dev"
-
-# 推图片测 camera_frame
-python tools/camera_test_client.py \
-  --ws-url "ws://127.0.0.1:9000/asr_chat?device_id=deskbot_dev" \
-  --image-dir ./samples
-
-# 设备-服务端网络连通性 / 并发 / PB 延迟（须真实设备在线）
-python tools/network_connectivity_test.py \
-  --device-id deskbot_e8f60a8cf9b0 \
-  --base-url http://127.0.0.1:9000 \
-  --concurrent-sec 20
+curl http://127.0.0.1:9000/health
+curl http://127.0.0.1:9000/api/device/bootstrap
+.venv/bin/python -m pytest -q tests/test_device_bootstrap.py tests/test_media_wire.py tests/test_pb_wire_format.py
 ```
 
-WAV 须 **16 kHz / mono / s16le**。
+## 真机资源与播放验证
+
+`tools/verify_device_resources.py` 会启动一个主服务实例，等待指定设备接入，再测试表情引用、小幅舵机运动、播放和取消，并生成 JSON 报告。请在测试环境运行，先留出服务端口，并将机器人的启动地址指向该实例。检查结束后实例会继续运行，按 Ctrl+C 退出。
+
+```bash
+PYTHONPATH=src .venv/bin/python tools/verify_device_resources.py --device-id brfk_84c7bb4cd6704345 --output /tmp/deskbot-resources.json
+```
+
+将示例设备 ID 替换成机器人显示的完整编号。调试画面订阅使用 `/camera_view`，流水线订阅使用 `/device_pipeline`，两者都需要有效的调试令牌和对应设备的访问权限。
+
+## 旧版模拟客户端
+
+`test_client.py` 和 `live_mic_client.py` 发送文本 JSON 音频与独立的 `flush`。`camera_test_client.py` 将 JSON 头和图像拆成两条消息。这些脚本针对旧协议。当前 ROM 将头和媒体合并到同一条二进制消息中，相机使用独立上行通道。编写兼容客户端时请按[设备协议](../docs/esp32_pb_protocol.md)实现握手、帧格式和播放回执。

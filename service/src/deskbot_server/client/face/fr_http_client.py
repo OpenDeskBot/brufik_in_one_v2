@@ -2,7 +2,7 @@
 
 请求/响应格式遵循 fr 外部服务契约（docs/external_services.md）：
 POST /detect，body=JPEG bytes → {"faces": [{landmarks, embedding, ...}, ...]}。
-实现风格镜像 funasr_adapter：urllib + asyncio.to_thread，无新依赖。
+urllib + asyncio.to_thread，无新依赖。
 """
 
 from __future__ import annotations

@@ -12,7 +12,7 @@
 
 ## 发布新版 ROM
 
-在仓库根目录执行 `./hardware/release_rom.py`，每次成功发布递增末位版本号。完整烧录包位于 `hardware/releases/deskbot-v2/<版本号>/`；将整个目录（含清单和四个分区镜像）提交到 Git 即可分发。首页和后台自动发现完整版本，默认选中最新版，下载和 USB 烧录共用当前选择。旧首版保留原名 `0.0.5-0.0.1`，下一版为 `0.0.2`。
+在 Linux 或 macOS 的仓库根目录执行 `./hardware/release_rom.py`。首次发布为 `0.0.1`，之后取发布目录中最高版本的末位加一。将 `hardware/releases/deskbot-v2/<版本号>/` 整个目录（清单及四段烧录镜像）和 `hardware/firmware/utils/rom_version.h` 一起提交。普通编译和串口烧录沿用当前版本。服务端收到请求时扫描完整发布包。
 
 ## 工具链
 
@@ -24,15 +24,15 @@
 | 宿主机 Python | **≥3.10**（推荐 `cd hardware && python3.11 -m venv .venv && .venv/bin/pip install platformio`） |
 | 烧录 | [`./flash_rom.sh`](flash_rom.sh)（优先 `.venv/bin/pio`；串口含 `/dev/tty.usbmodem*`） |
 
-音频走 Arduino **`ESP_I2S`**（PDM 收音 + STD 功放）。相机优先硬件 JPEG，否则 RGB565 + `frame2jpg`（init 后丢弃若干帧做 AWB）。`device_id` 由 `esp_read_mac` 生成（`deskbot_<mac>`）。
+音频走 Arduino **`ESP_I2S`**（PDM 收音 + STD 功放）。相机使用硬件 JPEG，初始化时先取预热帧，再开始上行。`device_id` 由 `esp_read_mac` 生成，格式为 `brfk_` 加 12 位 MAC 十六进制数和保存在 NVS 的四位数字后缀。
 
 ---
 
 ## 一、开箱即用
 
-1. 编辑 [`firmware/deskbot_config.h`](firmware/deskbot_config.h)：把 `WIFI_DEFAULT_*` 改成你家路由，或把热点改成与宏一致；并设置 `DESKBOT_BOOTSTRAP_URL` 为HTTP/HTTPS 服务器地址，例如 `http://你的服务器:9000`。未填路径或只填 `/` 时使用 `/api/device/bootstrap`，自定义路径原样使用。配网页遵循相同规则。
-2. 上电后连 WiFi，直接请求该启动接口，再连接接口返回的主 WebSocket 和相机地址、下载返回的表情资源。地址可以分属不同主机或端口；旧 WS/WSS 配置需重新填写。当前设备接入仍只检查 device_id，尚未实现设备凭证认证。
-3. 改家里 WiFi：上电后连接开放热点，SSID 为 **`device_id`**（如 `deskbot_e83dc1faea30`），浏览器打开屏幕地址（通常 **`http://192.168.4.1/`**）按 onboarding 保存。
+1. 打开官网首页固件区，或登录后台进入 `/flash`。在桌面 Chrome 或 Edge 中通过 HTTPS 或 localhost 访问，USB 接到浏览器所在电脑。选择已发布版本，默认最新。「下载 ROM」保存应用镜像，「通过 USB 烧录」按清单写入四段镜像。升级时保持整片擦除选项关闭，即可保留 NVS 中的 Wi-Fi、服务器地址和设备 ID。
+2. 开机后在配网窗口（默认 15 秒）连接以设备 ID 命名的热点。欢迎页的「开始配置」会请求在新窗口打开 `http://192.168.4.1/`，也可手动输入。
+3. 保存 Wi-Fi 和机器人可访问的 HTTP(S) 服务器地址。空路径或根路径自动追加 `/api/device/bootstrap`，其他路径原样使用。固件默认接口为 `https://www.xiaowaibot.com/api/device/bootstrap`。ROM 自动附带设备 ID，从响应中取得语音、相机与资源地址。
 
 ---
 
@@ -55,7 +55,7 @@
 | `./flash_rom.sh log [端口]` | 串口监视 |
 | `./flash_rom.sh all [端口]` | 烧录 + 监视 |
 
-后台见 [`../service/`](../service/)。固件 WebSocket：**`/asr_chat`**。摄像头 JPEG 经同一 WS 上行（`camera_frame`）；STA 正常运行后**没有**常驻本机摄像头网页（仅配网 AP 门户）。服务端调试预览：`/camera_view`。
+后台见 [`../service/`](../service/)。固件 WebSocket：**`/asr_chat`**。摄像头 JPEG 使用启动接口下发的独立上行地址（默认 `/camera_uplink`）；STA 正常运行后**没有**常驻本机摄像头网页（仅配网 AP 门户）。服务端调试预览：`/camera_view`。
 
 Arduino 3.x 的 WiFi write timeout 补丁优先改 `NetworkClient.cpp`（见 `scripts/`）。
 
@@ -114,8 +114,8 @@ Arduino 3.x 的 WiFi write timeout 补丁优先改 `NetworkClient.cpp`（见 `sc
 | 外设 | 信号 | GPIO | 备注 |
 |------|------|------|------|
 | **LCD** | MOSI / SCK / CS / DC | **GPIO5 / 4 / 6 / 7** | SPI；RST/BL 硬接 3.3V |
-| **舵机 左右 (X)** | PWM | **GPIO16** | 3.7g 小舵机；避开 USB 19/20 与 strapping 引脚 |
-| **舵机 上下 (Y)** | PWM | **GPIO15** | 9g 大舵机 |
+| **舵机 左右 (X)** | PWM | **GPIO15** | 3.7g 小舵机；避开 USB 19/20 与 strapping 引脚 |
+| **舵机 上下 (Y)** | PWM | **GPIO16** | 9g 大舵机 |
 | **功放 NS4168** | DIN / BCLK / LRC | **GPIO40 / 41 / 42** | I2S → 2011 喇叭；SD=GPIO45 高电平使能 |
 | **麦克风** | PDM CLK / DATA | **GPIO1 / GPIO2** | 主控板板载（聆麦 LMD2718T271） |
 | **舵机电源** | 5V / GND | 独立 5V≥1A | 与逻辑共地 |

@@ -15,6 +15,7 @@ from tests.test_controller_auth import api_client as api_client
 
 def test_production_manager_excludes_voice_models(tmp_path):
     from deskbot_server.service.external.manager import EXTERNALS_DIR
+    assert {p.parent.name for p in EXTERNALS_DIR.glob("*/service.yaml")} == {"insightface-engine", "vpr-engine"}
     manager = ExternalServiceManager(EXTERNALS_DIR, tmp_path, allowed_names=PERCEPTION_SERVICES)
     manager.discover()
     assert set(manager.names()) == PERCEPTION_SERVICES

@@ -1,6 +1,6 @@
 """语音识别服务（设备级动态路由）。
 
-ASR provider 按设备解析（device 表 asr_provider，默认 funasr），每次调用
+ASR provider 按设备解析（device 表 asr_provider），每次调用
 ``resolve_asr_adapter`` 构造无状态 adapter——不再全局 bind 单一实现。
 ``bind`` 保留作显式注入兜底（如测试与 ChatService 直连引用）。
 """

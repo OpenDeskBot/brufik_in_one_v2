@@ -15,17 +15,13 @@ logger = logging.getLogger("deskbot-server")
 
 
 def asr_model_label(device_id: str | None) -> str | None:
-    """ASR 生效 provider + 识别模型（funasr=本地 SenseVoiceSmall / doubao=Seed-ASR）。"""
+    """ASR 生效 provider + 识别模型。"""
     try:
-        from deskbot_server.dao.device_mapper import get_asr_provider
-        from deskbot_server.service.asr_routing import DEFAULT_ASR_PROVIDER, SUPPORTED_ASR_PROVIDERS
+        from deskbot_server.service.asr_routing import resolve_asr_provider
 
-        provider = get_asr_provider(device_id) if device_id else None
-        if provider not in SUPPORTED_ASR_PROVIDERS:
-            provider = DEFAULT_ASR_PROVIDER
-        if provider == "doubao":
+        if resolve_asr_provider(device_id) == "doubao":
             return "doubao · Seed-ASR(bigmodel)"
-        return "funasr · SenseVoiceSmall"
+        return None
     except Exception:
         logger.debug("[capability_labels] asr 标签解析失败 device_id=%s", device_id, exc_info=True)
         return None
@@ -48,16 +44,13 @@ def llm_model_label(device_id: str | None) -> str | None:
 
 
 def tts_model_label(device_id: str | None) -> str | None:
-    """TTS 生效 provider + 模型/音色：moss-tts-nano · demo-1 / doubao · seed-tts-2.0…。"""
+    """TTS 生效 provider + 模型/音色：doubao · seed-tts-2.0…。"""
     try:
         from deskbot_server.client.tts.doubao import DEFAULT_MODEL
-        from deskbot_server.client.tts.factory import DEFAULT_TTS_PROVIDER, SUPPORTED_TTS_PROVIDERS
-        from deskbot_server.client.tts.moss_adapter import DEFAULT_DEMO_ID
-        from deskbot_server.dao.device_mapper import get_tts_param, get_tts_provider
+        from deskbot_server.dao.device_mapper import get_tts_param
+        from deskbot_server.service.tts_routing import resolve_tts_provider
 
-        provider = get_tts_provider(device_id) if device_id else None
-        if provider not in SUPPORTED_TTS_PROVIDERS:
-            provider = DEFAULT_TTS_PROVIDER
+        provider = resolve_tts_provider(device_id)
         params = get_tts_param(device_id) if device_id else {}
 
         if provider == "macos":
@@ -70,9 +63,7 @@ def tts_model_label(device_id: str | None) -> str | None:
             if short.endswith("-expressive"):
                 short = short[: -len("-expressive")]
             return f"doubao · {short or model}"
-        raw = params.get("moss") or {}
-        demo = str(raw.get("demo_id") or "").strip() or DEFAULT_DEMO_ID
-        return f"moss-tts-nano · {demo}"
+        return None
     except Exception:
         logger.debug("[capability_labels] tts 标签解析失败 device_id=%s", device_id, exc_info=True)
         return None

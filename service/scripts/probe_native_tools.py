@@ -1,7 +1,7 @@
 """原生 function calling 探针：对真实引擎（本地 llama / ark_responses）跑工具调用矩阵。
 
 用法（在 service/ 目录）：
-    .venv/bin/python scripts/probe_native_tools.py --base http://127.0.0.1:9106/v1 --model qwen3.8-2b
+    .venv/bin/python scripts/probe_native_tools.py --base "$MODEL_BASE_URL" --model "$MODEL_NAME"
     .venv/bin/python scripts/probe_native_tools.py            # 用 config.yaml 系统默认（ark_responses）
 
 产出：每轮 tool_calls 是否产出 / arguments 是否合法 JSON / content 是否为空。

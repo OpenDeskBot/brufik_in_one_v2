@@ -5,6 +5,7 @@ import base64
 import json
 import logging
 import os
+import sys
 import time
 
 from fastapi import APIRouter, Request
@@ -326,9 +327,7 @@ def api_doubao_tts_synthesize(request: Request, user: RequireUser):
 @access('developer')
 @page('debug_llm.html')
 def debug_llm(request: Request, user: RequireUser):
-    from deskbot_server.service.application.action_decision import build_systemone_payload
     from deskbot_server.service.llm_context import build_action_decision_prompt
-    from deskbot_server.service.llm_routing import resolve_device_decision_provider
 
     cfg = load_config()
     llm_cfg = cfg.get("llm", {}) or {}
@@ -340,18 +339,7 @@ def debug_llm(request: Request, user: RequireUser):
         current = owned[0].device_id if owned else None
     initial_prompt = load_llm_system_prompt(current) if current else load_llm_system_prompt()
     try:
-        if current and resolve_device_decision_provider(current) == "unee":
-            payload = build_systemone_payload(
-                device_id=current, user_text="<用户话>", reply_text="<机器人回复>"
-            )
-            decision_appendix = (
-                "unee /v1/systemone choice 决策请求（state = 用户话 + 机器人回复）：\n"
-                + json.dumps(payload, ensure_ascii=False, indent=2)
-                if payload
-                else ""
-            )
-        else:
-            decision_appendix = build_action_decision_prompt(device_id=current or None)
+        decision_appendix = build_action_decision_prompt(device_id=current or None)
     except Exception as exc:  # 页面预览失败不影响调试页
         decision_appendix = f"（决策模型 prompt 预览失败：{exc}）"
 
@@ -380,6 +368,7 @@ def debug_simulation(request: Request, user: RequireUser):
 def api_tts_phoneme_tts(request: Request, user: RequireUser):
     """兼容旧地址的 TTS 音频合成接口；分片不再生成音素标签。"""
     from deskbot_server.client.tts.factory import build_tts_adapter
+    from deskbot_server.model.errors import ServiceNotBoundError
     from deskbot_server.model.settings import AppSettings
 
     payload = get_json(request, force=True, silent=True) or {}
@@ -387,12 +376,14 @@ def api_tts_phoneme_tts(request: Request, user: RequireUser):
     if not text:
         return jsonify({"ok": False, "error": "空文本"}), 400
     cfg = load_config()
-    provider = str((cfg.get("tts") or {}).get("provider") or "moss-tts-nano")
+    provider = str((cfg.get("tts") or {}).get("provider") or "")
     sr_cfg = int((cfg.get("tts") or {}).get("sample_rate", 48000))
     try:
         settings = AppSettings.from_config(cfg)
         adapter = build_tts_adapter(settings)
         sr, segs = asyncio.run(adapter.synthesize_phoneme_segments(text))
+    except ServiceNotBoundError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 409
     except Exception as exc:  # pragma: no cover
         return jsonify({"ok": False, "error": f"{type(exc).__name__}: {exc}"}), 502
     pcm = bytearray()
@@ -961,9 +952,9 @@ def health(request: Request):
 
     from deskbot_server.client.tts.doubao import load_doubao_tts_config
 
-    tts_cfg = load_doubao_tts_config()
-    tts_provider = str((cfg.get("tts") or {}).get("provider") or "moss-tts-nano").strip().lower()
-    tts_configured = bool(str(tts_cfg.api_key or "").strip())
+    tts_provider = str((cfg.get("tts") or {}).get("provider") or "").strip().lower()
+    tts_cfg = load_doubao_tts_config() if tts_provider == "doubao" else None
+    tts_configured = bool(tts_cfg.api_key) if tts_cfg else tts_provider == "macos" and sys.platform == "darwin"
 
     return jsonify(
         {
@@ -971,7 +962,7 @@ def health(request: Request):
             "tts_provider": tts_provider,
             "tts_configured": tts_configured,
             "deskbot_target": f"{deskbot_host}:{deskbot_port}",
-            "tts_target": tts_cfg.ws_url,
+            "tts_target": tts_cfg.ws_url if tts_cfg else "",
         }
     )
 

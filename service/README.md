@@ -1,8 +1,8 @@
 # deskbot-server
 
-ESP32 桌面机器人后端：设备上传语音（可选摄像头），外部 Flecket / MOSS Live 服务完成 **VAD、ASR、LLM、TTS**，主服务负责媒体桥接、设备与工具执行，经 **pb** 协议下发 PCM、屏幕动画与舵机指令。
+ESP32 桌面机器人后端：设备上传语音（可选摄像头），外部 Flecket / MOSS Live 服务完成 **VAD、ASR、LLM、TTS**，主服务负责媒体桥接、设备与工具执行，经 **pb** 协议下发 Opus/PCM、屏幕动画与舵机指令。
 
-本目录位于 monorepo [`brufik_in_one/service/`](../)。固件见 [`../hardware/`](../hardware/)。
+本目录位于 monorepo [`brufik_in_one_v2/service/`](../)。固件见 [`../hardware/`](../hardware/)。
 
 **License:** [GPL-3.0](LICENSE)
 
@@ -30,7 +30,7 @@ ESP32 桌面机器人后端：设备上传语音（可选摄像头），外部 F
 | **Web 控制台** | `http://<本机IP>:9000/` | 注册登录、设备绑定、定时任务、记忆等 |
 | **设备 WebSocket** | `ws://<本机IP>:9000/asr_chat?device_id=<id>` | ESP32 语音对话主链路（仅需 `device_id`，无 API Key / PIN） |
 
-Web / HTTP 接口与调试订阅使用**控制台登录会话**；调试 WebSocket（`/camera_view`、`/device_pipeline` 订阅侧）在「调试台」页面签发 `debug_token`。本地联调脚本可读取 `data/.free_api_key`（若存在）。
+Web / HTTP 接口与调试订阅使用**控制台登录会话**；调试 WebSocket（`/camera_view`、`/device_pipeline` 订阅侧）可通过 `GET /api/debug/ws_token` 获取令牌。
 
 ---
 
@@ -42,15 +42,15 @@ Web / HTTP 接口与调试订阅使用**控制台登录会话**；调试 WebSock
 
 ### 2. 鉴权方式（Web / HTTP / 调试订阅）
 
-控制台注册登录后，Web / HTTP 接口直接走会话；调试 WebSocket 订阅（`/camera_view`、`/device_pipeline`）在「调试台」页面获取 `debug_token`。设备固件**不需要**任何 Key。
+控制台注册登录后，Web / HTTP 接口直接走会话；调试 WebSocket 订阅（`/camera_view`、`/device_pipeline`）使用当前登录用户的 `debug_token`。设备固件**不需要**任何 Key。
 
 ### 3. 绑定设备
 
-**我的设备** 中添加 `device_id`（与固件一致，如 `deskbot_e83dc1faea30`）即可绑定。后续管理定时任务、记忆、人脸档案时需先**选择设备**。
+**我的设备** 中添加 `device_id`（与固件一致，如 `brfk_84c7bb4cd6704345`）即可绑定。后续管理定时任务、记忆、人脸档案时需先**选择设备**。
 
 ### 4. 连接设备对话
 
-在 ROM 配网页填写完整启动接口：
+开机后连接设备热点，点击「开始配置」。服务器字段可填机器人可访问的 HTTP(S) 根地址，也可填完整启动接口。例如：
 
 ```
 http://<本机IP>:9000/api/device/bootstrap
@@ -58,16 +58,16 @@ http://<本机IP>:9000/api/device/bootstrap
 
 ROM 读取接口返回的资源、主 WebSocket 和相机地址。服务端在 `server.device_bootstrap` 配置下发的地址，支持独立域名／端口；修改后设备下次启动获取，无需重刷 ROM。当前持久对话由外部 Agent 管理，不通过独立 flush 消息触发识别和回复。完整格式与升级要求见 [设备协议](docs/esp32_pb_protocol.md)。
 
-### 5. 无硬件时本地试跑
+### 5. 检查连接与固件
+
+从运行服务的电脑检查启动配置和发布目录：
 
 ```bash
-source .venv/bin/activate
-python tools/test_client.py \
-  --ws-url "ws://127.0.0.1:9000/asr_chat?device_id=deskbot_dev" \
-  --input-wav demo_16k_mono.wav
+curl http://127.0.0.1:9000/api/device/bootstrap
+curl http://127.0.0.1:9000/static/rom/index.json
 ```
 
-WAV 须 **16 kHz / mono / s16le**。麦克风实时测试见 [tools/README.md](tools/README.md)。
+启动接口省略设备 ID 时返回通用配置，ROM 会自动携带自己的 ID。首页固件区与后台 `/flash` 读取同一份版本列表。USB 接在用户电脑，浏览器安装选中版本；部署时需包含仓库的 `hardware/releases/deskbot-v2/`。详见[固件发布说明](../hardware/README_zh.md#发布新版-rom)。
 
 ### 6. 控制台常用功能
 
@@ -75,10 +75,11 @@ WAV 须 **16 kHz / mono / s16le**。麦克风实时测试见 [tools/README.md](t
 |------|------|
 | 工作台 | 设备管理快捷入口 |
 | 我的设备 | 绑定 / 切换 `device_id` |
-| 定时任务 | 查看 LLM 创建的 cron 任务（北京时间），可删除 |
-| 记忆 | 每日交流与操作记录、按人物分块的有来源资料、搜索、纠正及联动遗忘 |
+| 定时任务 | 查看一次性或周期性提醒、cron、内容与执行状态，可删除 |
+| 记忆 | 按人物或日期查看资料与每日原文 |
 | 人脸识别 | 按设备查看人脸档案 |
-| 调试台 | 设备在线、LLM 试聊、豆包 TTS、流水线等 |
+| 固件烧录 | 选择已发布版本，下载应用镜像或通过浏览器 USB 安装 |
+| 感知服务（开发者） | 管理人脸、声纹引擎与自动启动 |
 
 Flecket 实时 Agent 已接入动作与表情、人脸／声纹注册与识别查询、设备记忆、定时提醒、ROM 音量、音乐播放和图片展示。当前时间按每轮动态加入系统上下文，不再提供时间工具。声音与人设保留上游配置，工具按当前设备能力动态合并。媒体可在「媒体库」上传，详见 [docs/SERVER.md](docs/SERVER.md)。
 
@@ -88,23 +89,11 @@ Flecket 实时 Agent 已接入动作与表情、人脸／声纹注册与识别�
 
 ## 与 ESP32 的交互（概要）
 
-单条 WebSocket：`/asr_chat?device_id=<id>`。上行、下行均采用 **「JSON + 紧随一条 binary」**，长度由 **`next_bin_len`** 声明，**不用 base64**。
-
-```
-ESP32 麦克风 / 摄像头 → deskbot-server 媒体桥接 → 外部 Flecket / MOSS Live
-ESP32 播放 / 屏幕 / 舵机 ← PB / Opus 下行 ← 上游实时语音结果
-```
-
-语音识别、对话生成与语音合成统一由外部实时服务完成；主服务不安装、启停或回退到本地模型组合。
+设备先请求 HTTP(S) 启动接口，再连接返回的主通道（默认 `/asr_chat`）和启用的相机上行通道（默认 `/camera_uplink`），各自附带 `device_id`。
 
 ### 上行（设备 → 服务端）
 
-| JSON `type` | binary | 说明 |
-|-------------|--------|------|
-| `audio` + `next_bin_len` | Opus 或 PCM | 16kHz 单声道语音流；持久会话不以 flush 终止 |
-| `camera_frame` + `next_bin_len` | JPEG | 可选；人脸检测与调试预览 |
-| `pb_ack` | 无 | 播放缓冲回压 |
-| `device_hello` / `rom_result` | 无 | 能力握手／设备工具结果 |
+主通道发送 `device_hello`、16 kHz 单声道音频、播放回执 `pb_ack` 和工具结果 `rom_result`。相机通过独立连接上传 JPEG。基础格式在一条二进制消息中依次放入 4 字节大端 JSON 长度、UTF-8 JSON 和可选媒体数据；协商后音频与回执可用紧凑格式。语音分轮由上游实时服务处理。
 
 ### 下行（服务端 → 设备）
 
@@ -126,7 +115,7 @@ ESP32 播放 / 屏幕 / 舵机 ← PB / Opus 下行 ← 上游实时语音结果
 | 路径 | 说明 |
 |------|------|
 | `data/opendesk.db` | 用户、设备绑定、定时任务（SQLite） |
-| `data/.free_api_key` | 免费体验 Key（勿提交 Git；本地联调脚本可读取） |
+| `data/.free_api_key` | 历史联调脚本的可选输入，服务端鉴权使用会话或签名令牌 |
 | `data/{device_id}/` | 按设备隔离的配置、session、记忆等（**不入 Git**） |
 | `data/global/` | 全局共享配置（LLM 人设模板 `llm_system.txt` 等） |
 
@@ -148,7 +137,7 @@ ESP32 播放 / 屏幕 / 舵机 ← PB / Opus 下行 ← 上游实时语音结果
 
 ## SOP 工程约定与静态控制台
 
-服务端已接入显式路由/权限声明、启动校验、统一错误与请求统计、Service 事务、直接 SQL DAO 和调度生命周期。详细目录及兼容约定见 [架构](docs/ARCHITECTURE.md)，实际验收与尚存旧测试问题见 [SOP 实施记录](docs/SOP_COMPLIANCE.md)。
+服务端已接入显式路由/权限声明、启动校验、统一错误与请求统计、Service 事务、直接 SQL DAO 和调度生命周期。分层目录、权限校验与本地验证方法见[架构说明](docs/ARCHITECTURE.md)。
 
 控制台使用静态资源和 JSON API；原页面 URL 保留。修改 `src/deskbot_server/public/{site,admin}/views/` 后运行：
 
@@ -181,13 +170,12 @@ CHROME_PATH="/Applications/Google Chrome.app/Contents/MacOS/Google Chrome" npm r
 设备已保存的地址优先于服务默认地址，切换部署时也需更新该设备的地址。
 也可在服务端 `.env` 设置 `FLECKET_API_KEY`，后台密钥框留空。
 MOSS Live 与 flecket 的配置分别保留，API 不回显密钥。
-本地独立服务管理页面及 `/api/services` 全部接口已移除；主服务启动时不再
-发现、安装、拉起或守护本地模型进程，也不再依赖本地服务状态进行预热。
+人脸和声纹由独立感知服务管理，设备语音对话直接连接所选上游。
 
 每个设备连接对应一条持久 Flecket Realtime WebSocket：设备 Opus 解码成
 16kHz PCM16，通过 `input_audio_buffer.append` 持续上传；flecket 执行
 VAD、ASR、LLM、TTS，并返回 48kHz PCM16，服务端连续重采样为 16kHz Opus 下发。
-无需启动本地模型组合中的 ASR、LLM 和 TTS 服务。
+仓库随附的模型服务只有 InsightFace 人脸识别和 WeSpeaker 声纹识别。
 
 默认在播报期间及播完后 450ms 回传静音，防止扬声器回声形成自我打断循环；
 此时无法在播报期间插话。设备回声消除稳定后，可在后台开启「允许播放时插话」。
@@ -200,7 +188,7 @@ VAD、ASR、LLM、TTS，并返回 48kHz PCM16，服务端连续重采样为 16kH
 新一轮有效讲话会取消仍在生成的旧回答，再准备新回答，避免等待旧模型和语音生成结束。是否允许在播报期间插话，仍由后台开关控制。延迟日志 `[flecket latency]` 分别记录回答创建、上游首段音频与 ROM 首个播放进度；`[flecket tool]` 记录工具耗时及取消状态。
 
 本地模型组合已从启动、设备连接和设置入口移除。旧设备保存的 `local` 模式在下次启动时迁移为 `flecket`，既有外部服务地址、密钥及旧模型参数保留。缺少外部服务配置时会明确连接失败，不回退本地模型。
-旧本地对话调度不再启动。提醒由新的外部 Agent 调度器处理，默认每 5 秒轮询；设备忙碌、离线或用户打断时延后重试，设备确认播完才记为完成。社交主动对话保持停用。
+旧本地对话调度不再启动。提醒由新的外部 Agent 调度器处理，默认每 5 秒轮询；设备忙碌、离线或用户打断时延后重试，设备确认播完才记为完成。开启「见面主动招呼」后，Flecket 和 MOSS Live 在会话空闲、有近期人脸画面且距最近对话超过 30 分钟时，可按设备提示词发起一句问候；同一次持续入镜只问候一次。
 `/api/device_tts` 和 `/api/scene_playbook/run` 返回 410，原独立 ASR / LLM / TTS 配置接口已移除。
 协议及播放回归使用内存传输替身；真实服务与设备联调需运行环境网络权限。
 

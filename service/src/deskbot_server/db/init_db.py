@@ -76,7 +76,7 @@ def _migrate_devices_schema(engine) -> None:
         if "live_mode" not in cols:
             conn.execute(text("ALTER TABLE devices ADD COLUMN live_mode BOOLEAN NOT NULL DEFAULT 1"))
         if "asr_provider" not in cols:
-            conn.execute(text("ALTER TABLE devices ADD COLUMN asr_provider VARCHAR(32) NOT NULL DEFAULT 'funasr'"))
+            conn.execute(text("ALTER TABLE devices ADD COLUMN asr_provider VARCHAR(32) NOT NULL DEFAULT ''"))
         if "conversation_provider" not in cols:
             conn.execute(text("ALTER TABLE devices ADD COLUMN conversation_provider VARCHAR(32) NOT NULL DEFAULT 'flecket'"))
         if "conversation_param" not in cols:
@@ -89,7 +89,7 @@ def _migrate_devices_schema(engine) -> None:
         if "asr_param" not in cols:
             conn.execute(text("ALTER TABLE devices ADD COLUMN asr_param TEXT"))
         if "tts_provider" not in cols:
-            conn.execute(text("ALTER TABLE devices ADD COLUMN tts_provider VARCHAR(32) NOT NULL DEFAULT 'moss-tts-nano'"))
+            conn.execute(text("ALTER TABLE devices ADD COLUMN tts_provider VARCHAR(32) NOT NULL DEFAULT ''"))
         if "tts_param" not in cols:
             conn.execute(text("ALTER TABLE devices ADD COLUMN tts_param TEXT"))
         if "llm_provider" not in cols:
@@ -100,7 +100,7 @@ def _migrate_devices_schema(engine) -> None:
             conn.execute(
                 text(
                     "ALTER TABLE devices ADD COLUMN decision_llm_provider "
-                    "VARCHAR(64) NOT NULL DEFAULT 'unee'"
+                    "VARCHAR(64) NOT NULL DEFAULT ''"
                 )
             )
 

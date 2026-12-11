@@ -80,7 +80,6 @@ ENV_FIELDS = {
     "TTS_WS_URL": ("tts", "ws_url", str),
     "TTS_SPK_ID": ("tts", "spk_id", int),
     "TTS_SAMPLE_RATE": ("tts", "sample_rate", int),
-    "ASR_EXTERNAL_URL": ("asr", "external_url", str),
     "DESKBOT_WEB_PUBLIC_HOST": ("server", "web_public_host", str),
     "DESKBOT_SCHEDULER_ENABLED": ("scheduler", "enabled", _bool),
     "DESKBOT_SCHEDULER_POLL_INTERVAL": ("scheduler", "poll_interval_sec", float),

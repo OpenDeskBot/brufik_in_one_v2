@@ -1,4 +1,4 @@
-"""LLM 输出解析等纯文本工具，独立于 funasr/torch 等重依赖，
+"""LLM 输出解析等纯文本工具，独立于模型推理运行时，
 供 ``deskbot_server`` 主服务与 ``web/app.py`` 共享使用。
 """
 
@@ -97,7 +97,7 @@ def list_llm_expression_names(*, device_id: str | None = None) -> list[str]:
 
 
 def list_llm_expression_titles(*, device_id: str | None = None) -> dict[str, str]:
-    """表情场景名 → 中文标题（unee systemone 决策选项描述用）。"""
+    """表情场景名 → 中文标题（供机器人表演工具展示）。"""
     out: dict[str, str] = {}
     for row in _face_expr_scene_entries(device_id=device_id):
         name = str(row.get("name") or "").strip()

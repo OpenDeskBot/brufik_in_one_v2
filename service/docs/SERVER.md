@@ -4,15 +4,14 @@
 
 ## 启动
 
-```bash
-# 一键启动（含 Web 控制台）
-./run.sh
-SKIP_SETUP=1 ./run.sh
-```
+在仓库的 `service/` 下运行。首次启动会按需准备依赖，并从示例创建缺失的 `.env`。
 
 ```bash
-cp .env.example .env   # 配置 FLECKET_API_KEY 或 MOSS_API_KEY
+./run.sh start
+./run.sh status
 ```
+
+运行中可用 `./run.sh restart` 或 `./run.sh stop` 控制。外部会话使用对应上游的地址与密钥。
 
 | 端口 | 服务 |
 |------|------|
@@ -27,18 +26,14 @@ cp .env.example .env   # 配置 FLECKET_API_KEY 或 MOSS_API_KEY
 | 路径 | 说明 |
 |------|------|
 | `/robot-settings` | 机器人配置：选择外部 Agent、设置密钥、音色和机器人行为 |
-| `/app` | 工作台 |
-| `/app/devices` | 我的设备：绑定、切换 `device_id` |
-| `/app/scheduled-tasks` | 定时任务：cron 任务列表（东八区），可删除 |
-| `/my/memories` | 记忆，按人物或日期查看原文 |
-| `/app/face-profiles` | 人脸识别：按设备查看档案 |
-| `/app/settings` | 账号设置：资料、密码、LLM 模型配置 |
-| `/debug/devices` | 调试：在线设备、流水线 |
-| `/debug/llm` | 调试：LLM 试聊 |
-| `/debug/tts` | 调试：豆包 TTS |
-| `/debug/simulation` | 调试：pb 仿真 |
+| `/home`、`/my/devices` | 工作台、绑定或切换设备 |
+| `/my/reminders`、`/my/memories` | 提醒列表、每日记录和人物资料 |
+| `/my/people`、`/my/media` | 人物档案和设备媒体库 |
+| `/expr`、`/flash` | 设计与安装表情包、选择和烧录已发布的 ROM |
+| `/advanced` | 账户设置 |
+| `/perception-services` | 人脸与声纹进程管理（开发者） |
 
-本地联调脚本可读取 `data/.free_api_key`（若存在）；设备链路不涉及任何 Key。
+调试订阅使用当前用户的会话或签名令牌，并检查设备归属。设备上行使用设备 ID。
 
 ---
 
@@ -46,7 +41,7 @@ cp .env.example .env   # 配置 FLECKET_API_KEY 或 MOSS_API_KEY
 
 | 路径 | 说明 |
 |------|------|
-| `/asr_chat?device_id=` | **生产设备**：语音 + 可选 `camera_frame`；pb 下行（当前只检查 `device_id`，尚无设备凭证校验） |
+| `/asr_chat?device_id=` | **生产设备**：语音、控制、回执与 PB 下行（当前只检查 `device_id`，尚无设备凭证校验） |
 | `/camera_uplink?device_id=` | 独立 JPEG 上行，不抢占主连接；当前只检查 device_id |
 | `/camera_view?device_id=&debug_token=` | 调试：JPEG 预览（控制台签发 debug_token + 设备归属） |
 | `/device_pipeline?role=subscriber&device_id=&debug_token=` | 调试：流水线事件（订阅侧 debug_token；生产者仅 `device_id`） |
@@ -55,7 +50,7 @@ ROM 可配置 HTTP/HTTPS 服务器地址（默认路径 `/api/device/bootstrap`�
 
 `device_id` 别名：`device` / `deviceid` / `id`。协议：[../docs/esp32_pb_protocol.md](../docs/esp32_pb_protocol.md)。
 
-默认 **`asr_chat_device_pb_only: true`**：设备只收 `pb_*` + PCM。
+默认 **`asr_chat_device_pb_only: true`**：语音播放采用 PB + Opus/PCM，控制和能力握手走同一主通道。
 
 ---
 
@@ -66,7 +61,7 @@ ROM 可配置 HTTP/HTTPS 服务器地址（默认路径 `/api/device/bootstrap`�
 | `/health` | 健康检查（免 Key） |
 | `/api/devices` | 在线设备列表 |
 
-**ESP32 设备 WS 仅需 `device_id`**；HTTP `/api/*` 走有效用户的 Web 会话或 `debug_token`，未认证返回 `401`，访问他人设备返回 `403`。
+**ESP32 设备 WS 仅需 `device_id`**；启动发现和表情包下载公开。受保护的设备 HTTP 接口走有效用户的 Web 会话或 `debug_token`，未认证返回 `401`，访问他人设备返回 `403`。
 
 ---
 
@@ -76,7 +71,7 @@ ROM 可配置 HTTP/HTTPS 服务器地址（默认路径 `/api/device/bootstrap`�
 `flecket`，新设备默认 Flecket；既有外部服务配置、密钥和旧模型参数保留。
 本地模型组合已从启动、设备语音入口和模型设置页移除，不再作为失败回退。
 
-Flecket 保存的 Agent 管理基础人设、工具定义和音色。连接时读取原工具列表，合并当前设备的工具；同名内置工具采用设备端定义，其他上游工具保留。原人设后追加固定机器人规则，人物资料按本轮身份和最新文件版本动态加入回复提示词，音色留空时沿用上游配置。
+Flecket 保存的 Agent 管理基础人设、工具定义和音色。连接时读取原工具列表，合并当前设备的工具；同名内置工具采用设备端定义，其他上游工具保留。上游人设后追加设备人设和固定机器人规则，人物资料按本轮身份和最新文件版本动态加入回复提示词，音色留空时沿用上游配置。
 
 | 工具 | 执行位置 | 行为 |
 |---|---|---|
@@ -109,7 +104,7 @@ Flecket 保存的 Agent 管理基础人设、工具定义和音色。连接时�
 
 `robot_perform` 参数：`gesture`、`expression`（当前设备枚举，none 表示不使用）、`duration_ms`（200～3000）、`timing`（before_speech/with_speech/after_speech）、可选 `speak`。一轮最多一个表现计划；说话同时执行的轨迹和音频共用 PB/epoch，必要时补静音尾段维持设备时间轴，回传上游的已播放语音位置不包含补齐静音。纯动作等待 PB 完成回执；scheduled 只是已安排。
 
-新的外部提醒调度器默认每 5 秒轮询，由 `scheduler.external_poll_interval_sec` 调整（1～60）。只在一个实例启用，`DESKBOT_SCHEDULER_ENABLED=0` 可关闭。提醒通过连接中的 Flecket 发起新回复，真正播完才完成；用户交互、离线、打断时重试，默认超过 5 分钟未能播报的提醒按现有过期规则记为失败。重启会恢复未完成的 running 任务。不会调用旧 ChatService 或本地 TTS。社交主动对话仍停用。
+新的外部提醒调度器默认每 5 秒轮询，由 `scheduler.external_poll_interval_sec` 调整（1～60）。只在一个实例启用，`DESKBOT_SCHEDULER_ENABLED=0` 可关闭。提醒通过连接中的 Flecket 发起新回复，真正播完才完成；用户交互、离线、打断时重试，默认超过 5 分钟未能播报的提醒按现有过期规则记为失败。重启会恢复未完成的 running 任务。不会调用旧 ChatService 或本地 TTS。开启「见面主动招呼」后，Flecket 和 MOSS Live 在会话空闲、有近期人脸画面且距最近对话超过 30 分钟时，可按设备提示词发起一句问候；同一次持续入镜只问候一次。
 
 媒体页面 `/my/media`，API：`GET/POST /api/device-media`、`GET /api/device-media/{id}/file`、`DELETE /api/device-media/{id}`、`POST /api/device-media/control`。均校验当前用户的设备归属。资源按设备隔离，Agent 使用 id 访问，不能传任意本地路径或下载 URL。上传上限 5 MB，音乐保留前 3 分钟，最多 100 个资源；ffmpeg 仅启用受限本地媒体格式。
 
@@ -152,11 +147,10 @@ MOSS Live 继续提供直接语音桥接，以上 Agent 工具和主动提醒目
 
 管理页 `/my/memories` 提供人物和每日记录两个只读标签。选择姓名、人物 ID 或日期后，页面通过 `/app/api/memory/documents/{kind}` 读取当前绑定设备的文件原文。
 
-本地验证：`pytest -q tests/test_file_memory.py`；浏览器验证运行 `python tools/run_file_memory_browser.py`，需要 Node、Playwright 和 Chrome，可通过 `PLAYWRIGHT_MODULE` / `CHROME_PATH` 指定安装路径。测试使用临时数据和本机端口，不连接真实设备。验证记录见 [file-memory-2026-11-18.json](file-memory-2026-11-18.json)。
+本地验证：`pytest -q tests/test_file_memory.py`；浏览器验证运行 `python tools/run_file_memory_browser.py`，需要 Node、Playwright 和 Chrome，可通过 `PLAYWRIGHT_MODULE` / `CHROME_PATH` 指定安装路径。测试使用临时数据和本机端口，不连接真实设备。
 
 服务器真实 Agent 验证使用 `PYTHONPATH=src .venv/bin/python tools/verify_file_memory_agent.py --audio /path/to/synthetic-wavs --report /tmp/file-memory-agent.json`。需提前准备 `enroll/remember/episode/load/recall/correct/forget/after_forget.wav` 八份单声道 16kHz PCM16 合成语音，并在具有既有 Agent、ASR 和声纹服务配置的服务目录执行。脚本创建隔离测试账号和设备，使用真实模型、实际记忆工具和正式 HTTP 登录接口；模拟 ROM 播放回执，不使用真实麦克风、摄像头或执行器。声纹依赖就绪后才开始，默认清理测试数据；`--keep-fixture` 仅供诊断，之后必须清理。该脚本通过独立校验进程调用部署代码，不覆盖设备 WebSocket 接入及物理播放验收。
 
-2026-11-18 已部署并通过上述真实 Agent 联调：每日记录、声纹识别后的跨连接资料加载、历史检索、分段语音纠正、遗忘及重连后不再恢复。正式 HTTP 登录、读取和设备归属检查通过；5 条旧记忆迁移保留，7 组联调账号与设备已清理。部署备份、最终文件摘要、模型对话及修复记录见 [file-memory-deployment-2026-11-18.json](file-memory-deployment-2026-11-18.json)。
 
 ---
 
@@ -167,30 +161,24 @@ MOSS Live 继续提供直接语音桥接，以上 Agent 工具和主动提醒目
 - **设备配置**：`conversation_provider` / `conversation_param` 保存外部服务选择和连接参数，API 不回显密钥。
 - 主服务启动不再下载 Silero VAD 模型，也不依赖进程内 ONNX Runtime。
 
-架构概要：[docs/ARCHITECTURE.md](docs/ARCHITECTURE.md)。
+架构概要：[架构说明](ARCHITECTURE.md)。
 
 ---
 
 ## 联调
 
-```bash
-source .venv/bin/activate
-python tools/test_client.py \
-  --ws-url "ws://127.0.0.1:9000/asr_chat?device_id=deskbot_dev" \
-  --input-wav demo_16k_mono.wav
-```
-
-更多脚本见 [tools/README.md](tools/README.md)。
+在 `service/` 下运行启动发现与设备帧格式回归：
 
 ```bash
-source .venv/bin/activate
-pytest tests/ -q
+.venv/bin/python -m pytest -q tests/test_device_bootstrap.py tests/test_media_wire.py tests/test_pb_wire_format.py
 ```
+
+真机测试、脚本适用范围见[联调工具](../tools/README.md)。
 
 ## 感知服务管理
 
 `/perception-services` 与 `/api/perception-services` 为开发者入口，仅允许人脸 `insightface-engine` 和声纹 `wespeaker-resnet34`。`POST /api/perception-services/{name}/{operation}` 支持 install/start/stop/restart/auto-start；后者参数为布尔型 enabled。原 `/api/services` 和本地语音编排继续停用。
 
-两个独立进程由应用启动时的限定管理器拉起并监控，自动启动选择保存在 `data/services/state.json`，应用退出时先关闭实时会话再停止感知进程。声纹首次安装需在页面安装；已有独立环境可经部署检查后复用。健康检查要求 model_ready，且人脸 embedding_ready 为真；进程启动或端口可访问不代表模型就绪。
+两个独立进程由应用启动时的限定管理器拉起并监控，自动启动选择保存在 `data/services/state.json`，应用退出时先关闭实时会话再停止感知进程。使用 run.sh 启动会按需准备设置为自动启动的引擎；也可在感知服务页面手动安装。健康检查要求 model_ready，且人脸 embedding_ready 为真；进程启动或端口可访问不代表模型就绪。
 
 Realtime 摄像头分支同时启动限频人脸分析，保留即时网页预览；Flecket/MOSS 上传 PCM 同时交给有界声纹采样器。识别快照供人物注册使用；Flecket 每轮通过有时效的系统事件获得识别结果，也可用识别工具查询，注册工具负责登记新人物。识别姓名不写入永久人设，不替换上游 VAD、ASR、LLM 或 TTS。

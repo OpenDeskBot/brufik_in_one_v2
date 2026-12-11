@@ -134,8 +134,8 @@ def migrate_device_ownership(engine) -> None:
                 # layer; supply them explicitly for this raw transactional migration.
                 defaults = dict(
                     owner_user_id=None, volume=80, fps=10, auto_reply=True, servo_mode="", live_mode=True,
-                    conversation_provider="flecket", asr_provider="funasr", tts_provider="moss-tts-nano",
-                    llm_provider="", decision_llm_provider="unee",
+                    conversation_provider="flecket", asr_provider="", tts_provider="",
+                    llm_provider="", decision_llm_provider="",
                 )
                 from deskbot_server.db.models import _utcnow
 

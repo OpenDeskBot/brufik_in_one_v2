@@ -52,22 +52,8 @@ _PROTOCOL_MODEL_PREFIXES: dict[str, frozenset[str]] = {
 def _strip_prefixes_for(protocol: str) -> frozenset[str]:
     return _PROTOCOL_MODEL_PREFIXES.get(_normalized_protocol(protocol), frozenset())
 
-# 本地引擎端点：llama-server 支持 SSE；旧 JSON 包装器由流式传输层兼容。
-MINICPM_LLM_BASE_URL = "http://127.0.0.1:9105/v1"
-MINICPM_LLM_MODEL = "minicpm5-1b"
-QWEN_LLM_BASE_URL = "http://127.0.0.1:9106/v1"
-QWEN_LLM_MODEL = "qwen3.8-2b"
-# unee 的 Python 包装器内部再拉 llama-server；对外仍暴露 OpenAI 兼容端点
-UNEE_LLM_BASE_URL = "http://127.0.0.1:9107/v1"
-UNEE_LLM_MODEL = "unee"
-# 设备级 LLM provider 白名单：本地固定端点 / 云端 ark / 云端硅基流动；空/非法回落系统默认
-DEVICE_LLM_PROVIDERS = frozenset({"minicpm", "qwen", "unee", "realtime", "ark", "siliconflow"})
-LOCAL_LLM_PROVIDERS: dict[str, tuple[str, str]] = {
-    "realtime": ("http://127.0.0.1:9108/v1", "realtime-local"),
-    "minicpm": (MINICPM_LLM_BASE_URL, MINICPM_LLM_MODEL),
-    "qwen": (QWEN_LLM_BASE_URL, QWEN_LLM_MODEL),
-    "unee": (UNEE_LLM_BASE_URL, UNEE_LLM_MODEL),
-}
+DEVICE_LLM_PROVIDERS = frozenset({"ark", "siliconflow"})
+
 # 设备级 ark 参数白名单（llm_param["ark"]），解析 / 保存 / 掩码共用
 ARK_PARAM_FIELDS = ("api_key", "model_name", "base_url")
 ARK_DEVICE_PROTOCOL = "ark_responses"
@@ -387,7 +373,7 @@ LOCAL_LLM_HOSTS = {"127.0.0.1", "localhost", "::1"}
 def is_local_llm_url(api_base: str | None) -> bool:
     """判断 base_url 是否为本地/内网地址。
 
-    本地引擎（如 llm-minicpm / llm-unee）不需要 API Key、不支持流式，据此走豁免与降级路径。
+    本地引擎不需要 API Key、不支持流式，据此走豁免与降级路径。
     """
     host = _url_host(api_base)
     if not host:
@@ -860,7 +846,7 @@ async def chat_acompletion(
     cfg = config
     if first_token_timeout is None:
         first_token_timeout = resolve_first_token_timeout(cfg.protocol)
-    # 本地引擎（llm-minicpm / llm-unee 等）不支持 stream；任何调用路径都强制走非流式
+    # 本地引擎不支持 stream；任何调用路径都强制走非流式
     use_stream = bool(stream or on_tts_ready) and not is_local_llm_url(cfg.api_base)
     tts_extractor: JsonTtsStreamExtractor | None = None
 
@@ -1020,4 +1006,4 @@ def __getattr__(name):
         return getattr(llm_routing, name)
     raise AttributeError(name)
 
-ROUTING_COMPAT_NAMES = {'_ark_device_llm_config', 'resolve_device_decision_provider', '_local_device_llm_config', 'resolve_decision_llm_config', 'resolve_llm_config', '_siliconflow_device_llm_config', 'resolve_system_llm_config', 'resolve_device_llm_provider', '_resolve_provider_llm_config', 'build_siliconflow_config'}
+ROUTING_COMPAT_NAMES = {'_ark_device_llm_config', 'resolve_device_decision_provider', 'resolve_decision_llm_config', 'resolve_llm_config', '_siliconflow_device_llm_config', 'resolve_system_llm_config', 'resolve_device_llm_provider', '_resolve_provider_llm_config', 'build_siliconflow_config'}

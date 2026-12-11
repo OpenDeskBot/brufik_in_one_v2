@@ -1,14 +1,14 @@
 # 接口清单
 
-更新时间：2026-11-10
+更新时间：2026-12-11
 
-本文按当前代码实现整理所有对外接口，覆盖 Web 控制台与 deskbot 设备服务。重点列 HTTP / WebSocket 路由、鉴权、主要参数与返回用途；ESP32 pb 字段细节见 [esp32_pb_protocol.md](./esp32_pb_protocol.md)。固件工具链见 [../../hardware/README.md](../../hardware/README.md)。
+本文按当前代码实现整理面向用户和设备的主要接口，覆盖 Web 控制台与 deskbot 设备服务。重点列 HTTP / WebSocket 路由、鉴权、主要参数与返回用途；ESP32 pb 字段细节见 [esp32_pb_protocol.md](./esp32_pb_protocol.md)。固件工具链见 [../../hardware/README.md](../../hardware/README.md)。
 
 ## 服务与端口
 
 | 服务 | 默认地址 | 实现位置 | 说明 |
 |------|----------|----------|------|
-| Web 控制台 | `http://<host>:9000` | `deskbot_server.web` | FastAPI 页面、用户登录、设备/记忆/模型管理、调试页、代理到设备服务 |
+| Web 控制台 | `http://<host>:9000` | `deskbot_server.web` | FastAPI 页面、用户登录、设备/记忆/模型管理、设备与开发者调试页面 |
 | deskbot 设备服务 | `ws://<host>:9000` / `http://<host>:9000` | `deskbot_server.controller` / `deskbot_server.ws` | ESP32 主链路、调试订阅、设备下发、轻量 HTTP API |
 
 ## 鉴权约定
@@ -20,18 +20,19 @@
 | `/`、`/login`、`/register`、`/health`、`/static/*` | 公开 |
 | 已声明的其它页面 | 静态资源公开加载；浏览器取数据失败后跳转登录或展示权限提示 |
 | `/api/pages<页面路径>` | JSON 页面上下文，分别校验普通用户/开发者；未认证 401，权限不足 403 |
-| `/api/*` | 需要会话登录态；未登录返回 `401 {"ok": false, "error": "unauthorized"}` |
-| `/proxy/deskbot/*` | 需要登录态，并按当前用户绑定设备过滤/补全 `device_id` |
+| 用户数据接口 | 需要已登录的用户会话；设备操作校验账号归属 |
+| 开发者接口 | 页面上下文和操作另行校验开发者权限 |
 
-### deskbot 设备服务 `:9000`
+### 启动发现和已发布 ROM
 
-| 范围 | 鉴权 |
-|------|------|
-| `GET /health` | 公开 |
-| `/api/*` | 有效用户的 Web 会话或 `debug_token`；未认证、用户已删除或停用返回 `401`；指定设备须属于当前用户，否则返回 `403` |
-| `/asr_chat` | 仅需 `device_id`（无 API Key / PIN）；含语音与 `camera_frame` |
-| `/device_pipeline` 生产者 | 仅需 `device_id` |
-| `/device_pipeline` 订阅者、`/camera_view` | Web 控制台签发的 `debug_token` + 设备归属 |
+| 方法 | 路径 | 访问和用途 |
+|---|---|---|
+| GET | `/api/device/bootstrap` | 公开。省略设备 ID 返回通用配置。可传 `device_id` 或 `deviceId` 获取该设备的资源，两者同时出现时值须相同 |
+| GET | `/api/device/face-pack/{version}` | 公开。按启动接口给出的 URL 下载表情包，保留设备专用 URL 上的 `target` |
+| GET | `/static/rom/index.json` | 公开。返回有效发布包列表，数字版本按版本号倒序排列 |
+| GET | `/static/rom/<版本>/manifest.json`、`/static/rom/<版本>/<镜像名>` | 首页安装清单与分区镜像 |
+| GET | `/firmware/{filename}` | 公开下载指定已发布版本的应用镜像 |
+| GET | `/api/flash/roms/release:{filename}/download` | 后台登录用户下载所选版本的应用镜像，后台安装清单为 `/static/rom/<版本>/catalog.json` |
 
 常见错误：设备缺 `device_id` 为 WS close `1008 device_id_required`；未登录访问 Web API 为 `401`；操作未绑定设备为 `403 forbidden_device`。
 
@@ -41,7 +42,7 @@
 
 | 方法 | 路径 | 用途 | 主要输入 |
 |------|------|------|----------|
-| GET | `/` | 站点首页；已登录时跳转 `/home` | - |
+| GET | `/` | 官网及公开 ROM 安装入口 | - |
 | GET | `/login` | 登录页 | `next` query |
 | POST | `/login` | 登录提交 | form: `email`, `password`, `next` |
 | GET | `/register` | 注册页 | - |
@@ -73,19 +74,14 @@
 | POST | `/api/face-library/install` | 完整替换所选设备的待安装资源，支持远程重启的设备可传 `restart=true` |
 | GET | `/api/face-library/status` | 返回在线状态、已分配版本和设备上报的运行版本 |
 
-### 管理后台页面
+### 设备与设置页面
 
 | 方法 | 路径 | 用途 |
-|------|------|------|
-| GET | `/app/` | 工作台 |
-| GET | `/app/devices` | 设备管理 |
-| GET | `/app/scheduled-tasks` | 定时任务列表 |
-| GET | `/app/face-profiles` | 人脸档案 |
-| GET | `/app/memories` | 长期记忆 |
-| GET | `/app/llm-models` | LLM 模型配置 |
-| GET | `/app/settings` | 账号设置（资料、密码、LLM 模型配置） |
-| POST | `/app/settings/profile` | 更新显示名 | form: `display_name` |
-| POST | `/app/settings/password` | 修改密码 | form: `old_password`, `new_password`, `confirm_password` |
+|---|---|---|
+| GET | `/robot-settings` | 实时服务、Agent、人脸跟随和设备行为 |
+| GET | `/flash` | 浏览器选择预编译 ROM，通过本机 USB 安装 |
+| GET | `/my/media`、`/my/miot` | 设备媒体库、米家授权 |
+| GET | `/perception-services` | 开发者管理人脸与声纹服务 |
 
 ### 调试页面
 
@@ -94,7 +90,7 @@
 | GET | `/debug/devices` | 在线设备、流水线、表情/舵机调试 |
 | GET | `/debug/tts` | 豆包 TTS 调试 |
 | GET | `/debug/llm` | LLM 试聊与 system prompt |
-| GET | `/debug/simulation` | 模拟对话/显示调试 |
+| GET | `/debug/simulation` | 跳转到设备调试页 |
 
 ## Web 控制台 JSON API `:9000`
 
@@ -120,40 +116,31 @@
 | GET | `/app/api/scheduled-tasks` | 查询设备定时任务 | query: `device_id` 可选，默认当前设备 |
 | DELETE | `/app/api/scheduled-tasks/{task_id}` | 删除定时任务 | path: `task_id`, query: `device_id` 可选 |
 | GET | `/app/api/face-profiles` | 查询人脸档案摘要 | query: `device_id` 可选 |
-| PUT/PATCH | `/app/api/face-profiles/{person_id}` | 更新人脸名称 | JSON: `name`, query: `device_id` 可选 |
-| DELETE | `/app/api/face-profiles/{person_id}` | 删除人脸档案 | path: `person_id`, query: `device_id` 可选 |
+| PUT/PATCH | `/app/api/face-profiles/{profile_id}` | 更新人脸名称 | JSON: `name`, query: `device_id` 可选 |
+| DELETE | `/app/api/face-profiles/{profile_id}` | 删除人脸档案 | path: `person_id`, query: `device_id` 可选 |
 | GET | `/app/api/memory/documents/{kind}` | 列出人物或日期，携带 key 时读取文件原文 | kind 取 people 或 daily，key 取人物 ID 或 YYYYMMDD |
 | GET | `/app/api/memories` | 查询长期记忆 | query: `device_id` 可选 |
 | GET | `/app/api/memories/{entry_id}` | 查询单条记忆 | path: `entry_id` |
-| GET | `/app/api/llm-models` | 查询设备 LLM 模型列表与当前生效配置 | query: `device_id` 可选 |
-| POST | `/app/api/llm-models` | 新增设备 LLM 模型 | JSON: `name`, `model_name`, `protocol`, `base_url`, `api_key` |
-| PUT | `/app/api/llm-models/{model_id}` | 更新设备 LLM 模型 | JSON: `name`, `model_name`, `protocol`, `base_url`, `api_key` 可选 |
-| DELETE | `/app/api/llm-models/{model_id}` | 删除设备 LLM 模型 | path: `model_id` |
-| POST | `/app/api/llm-models/select` | 选择/清空当前 LLM 模型 | JSON: `model_id`，可为 `null` |
 
 这些接口均会校验当前用户是否拥有目标 `device_id`。未选设备返回 `400`，设备不属于当前用户返回 `403`。
 
-### 机器人设置 API（机器人配置页；TTS 为设备级配置）
+### 机器人设置、媒体与感知 API
 
-TTS provider / 音色 / 凭证已移至设备级（devices 表 `tts_provider` / `tts_param`），
-`config.yaml` 不再承载 TTS 配置，`/app/api/tts/*` 全局端点（含 preview 配额）已移除。
-豆包 API Key 由各设备自配（`tts_param.doubao.api_key`），服务器不持有公共凭证。
-
-| 方法 | 路径 | 用途 | 主要输入 |
-|------|------|------|----------|
-| GET | `/api/robot-settings` | 能力状态（ASR/LLM/决策模型/TTS/人脸 + 服务快照 + env 覆盖） | session: `device_id` |
-| POST | `/api/robot-settings/decision` | 切换设备级「动作/表情决策模型」provider（写 device 表 `decision_llm_provider`，默认 `unee`，立即生效） | JSON: `provider` |
-| GET | `/api/robot-settings/llm/config-info` | LLM 配置对话框元信息：ark 当前值（api_key 掩码）、siliconflow 模型预设 + 服务端密钥状态、本地模型只读固定端点 | query: `provider` |
-| POST | `/api/robot-settings/llm/config` | 保存设备级 LLM 配置到 `devices.llm_param[provider]`（不写 `.env` / `config.yaml`）：ark 存 `api_key`/`model_name`/`base_url`（掩码/空不覆盖），siliconflow **只存 `model_name`**——其密钥是服务端公共凭证（`.env` `SILICONFLOW_API_KEY`），payload 里的 `api_key` 会被字段白名单丢弃 | JSON: `provider`, `api_key`, `model_name`, `base_url` |
-| POST | `/api/robot-settings/llm/test` | LLM 试聊（临时 config 不落盘；overrides 表单覆盖优先，本地模型免 Key；siliconflow 不要求当前设备，只需要模型） | JSON: `provider`, `text`, `overrides`? |
-| POST | `/api/robot-settings/conversation` | 切换 Flecket / MOSS Live；保存设备参数后断开主连接，由 ROM 自动重连；需登录并选中本人设备。密钥不回传。 | JSON: `provider` (`flecket` / `moss-live`), `api_key`?, `voice`?, `camera`? |
-| PATCH | `/api/robot-settings/agent` | 更新所选设备的人设与工具，保存后重连。返回生效的 `agent`，可通过 `GET /api/robot-settings` 的 `conversation.agent` 读取。 | 至少一项：`persona`（1～4000 字符），或工具开关 `memory`、`miot`、`reminders`、`face`、`voiceprint`、`performance`、`volume`、`media`（布尔值）。 |
-| POST | `/api/robot-settings/tts` | 切换 TTS provider（写 device 表 tts_provider，立即生效） | JSON: `provider` |
-| GET | `/api/robot-settings/tts/config-info` | TTS 配置对话框元信息：音色列表 + 当前设备参数（api_key 掩码，设备 tts_param 优先回落 .env） | session: `device_id` |
-| POST | `/api/robot-settings/tts/config` | 保存设备级 TTS 参数到 tts_param（JSON：`{"moss": {"demo_id"}, "doubao": {api_key, speaker, resource_id, model, ws_url, sample_rate}}`；空值/掩码按 payload > 设备 > .env 回填） | session: `device_id` |
-| POST | `/api/robot-settings/tts/clear-device-override` | 重置设备 TTS：provider=moss-tts-nano + tts_param 清空 | session: `device_id` |
-| GET | `/api/robot-settings/tts/test-info` | 测试对话框元信息（兼容；当前音色设备级） | session: `device_id` |
-| POST | `/api/robot-settings/tts/test` | 合成试听（不落盘；overrides / voice_id 临时覆盖，设备参数优先） | JSON: `provider`, `text`, `voice_id`?, `overrides`? |
+| 方法 | 路径 | 用途 |
+|---|---|---|
+| GET | `/api/robot-settings` | 获取当前设备的对话配置、Agent 偏好与行为设置 |
+| POST | `/api/robot-settings/conversation` | 保存 Flecket / MOSS Live 连接与音色配置，触发设备重连 |
+| PATCH | `/api/robot-settings/agent` | 更新人设、工具开关、见面问候开关及提示词 |
+| PUT | `/api/robot-settings/provider-key` | 保存所选上游服务的密钥 |
+| GET | `/api/robot-settings/flecket-models` | 获取 Flecket 模型目录 |
+| POST | `/api/robot-settings/behavior` | 设置自动回复或跟随模式 |
+| GET | `/api/robot-settings/speaker` | 查询在线状态、音量与控制能力 |
+| GET / POST | `/api/device-media` | 列出或上传当前设备的媒体，每份最多 5 MB，每台最多 100 份 |
+| GET | `/api/device-media/{asset_id}/file` | 获取设备媒体文件 |
+| DELETE | `/api/device-media/{asset_id}` | 删除指定资源 |
+| POST | `/api/device-media/control` | 向设备下发媒体操作 |
+| GET | `/api/perception-services` | 查询两个感知进程（开发者权限） |
+| POST | `/api/perception-services/{name}/{operation}` | 安装、启动、停止、重启或设置自动启动（开发者权限） |
 
 ### Web 调试 API
 
@@ -176,59 +163,21 @@ TTS provider / 音色 / 凭证已移至设备级（devices 表 `tts_provider` / 
 | GET | `/api/user_memory` | 读取设备长期记忆原始列表 | query/session: `device_id` |
 | POST | `/api/user_memory` | 新增长期记忆 | JSON: `text`, `device_id` 可选 |
 | DELETE | `/api/user_memory/{entry_id}` | 删除长期记忆 | path: `entry_id`, query/session: `device_id` |
-| GET | `/api/face_mouth_by_phoneme` | 读取音素口型组表 | query/session: `device_id` |
-| POST | `/api/face_mouth_by_phoneme` | 保存音素口型组表 | JSON: 组表数组或文档 |
+| GET | `/api/face_mouth_by_phoneme` | 开发者读取口型编辑素材 | query/session: `device_id` |
+| POST | `/api/face_mouth_by_phoneme` | 开发者保存口型编辑素材 | JSON: `mouth_by_phoneme_groups` 数组 |
 | GET | `/api/face_expr_scenes` | 读取表情场景配置 | query/session: `device_id` |
 | POST | `/api/face_expr_scenes` | 保存表情场景配置 | JSON: 场景数组 |
 | GET | `/api/scene_playbooks` | 读取场景 playbook 配置 | query/session: `device_id` |
 | POST | `/api/scene_playbooks` | 保存场景 playbook 配置 | JSON: playbook 数组 |
 | GET | `/api/health` | 检查 deskbot-server 与 TTS 端口是否可连 | - |
 
-### 代理 API
+## 设备 WebSocket
 
-| 方法 | 路径 | 用途 |
-|------|------|------|
-| GET/POST/PUT/DELETE/OPTIONS | `/proxy/deskbot/{subpath}` | 登录用户访问 `:9000` HTTP API 的代理入口；会过滤 `/api/devices`，并对需要设备的路径校验/补全当前 `device_id` |
+### 主连接和相机上行
 
-代理会将请求转发到 `deskbot_upstream_base()`。当前设备相关的代理路径包括 `/api/device_servo`、`/api/device_tts`、`/api/device_pb_scene`、`/api/device_pb_anim`、`/api/device_pb_expr_scene`、`/api/device_pb_scenes`、`/api/scene_playbook/run`。
+启动发现分别给出主通道（默认 `/asr_chat`）和相机通道（默认 `/camera_uplink`）。两条连接均需设备 ID。主通道先收服务端 TEXT `ready`，ROM 发送 `device_hello`。主通道承载语音、播放和工具回执，设备通过独立的相机连接上行 JPEG。
 
-## deskbot WebSocket `:9000`
-
-### `/asr_chat`
-
-生产设备主链路。默认 URL：
-
-```text
-ws://<host>:9000/asr_chat?device_id=<id>
-```
-
-`device_id` 别名：`device_id`、`deviceid`、`device`、`id`。连接成功后服务端发送：
-
-```json
-{"type": "ready", "device_id": "<id>"}
-```
-
-设备上行消息：
-
-| 方向 | 消息 | binary | 用途 |
-|------|------|--------|------|
-| 设备 -> 服务端 | `{"type":"audio","codec":"opus|pcm16","next_bin_len":N}` | 下一帧为音频 | 输入语音；也兼容 `data` base64 或裸 binary |
-| 设备 -> 服务端 | `{"type":"flush"}` | 无 | 结束当前语音段，触发 ASR/LLM/TTS |
-| 设备 -> 服务端 | `{"type":"camera_frame","codec":"jpeg","next_bin_len":N,"seq":...}` | 下一帧为 JPEG | 上传画面用于人脸检测、预览、跟随 |
-| 设备 -> 服务端 | `{"type":"pb_ack", ...}` | 无 | 播放回压与状态上报；会进入设备流水线订阅 |
-| 设备 -> 服务端 | `{"type":"user_text","text":"..."}` | 无 | 调试：跳过 ASR，直接进入对话 |
-| 设备 -> 服务端 | `{"type":"ping"}` | 无 | 保活；非 pb-only 模式回 `pong` |
-
-服务端下行消息：
-
-| 消息 | binary | 用途 |
-|------|--------|------|
-| `pb_start` / `pb_chunk` / `pb_end` | 可选，取决于 `audio.next_bin_len` | 多片 pb 下发，含 PCM、表情、舵机 |
-| `pb_single` | 可选 | 单片 pb 下发 |
-| `face_info` | 无 | 仅 `send_face_info_to_asr_chat=true` 且非 pb-only 时可能下发 |
-| `ready` / `pong` / 错误类 JSON | 无 | 握手、保活、异常提示 |
-
-默认 `asr_chat_device_pb_only: true`，设备端应只依赖 `pb_*` + PCM。pb wire 规则见 [esp32_pb_protocol.md](./esp32_pb_protocol.md)。
+基础数据帧在一条 binary message 中依次写入 4 字节大端 JSON 长度、JSON 和可选媒体；协商后可使用紧凑音频和回执格式。上游 Agent 负责分轮。握手示例及 PB 格式见[设备协议](esp32_pb_protocol.md)。
 
 ### `/camera_view`
 
@@ -260,7 +209,7 @@ ws://<host>:9000/device_pipeline?device_id=<id>
 ws://<host>:9000/device_pipeline?role=subscriber&device_id=<id>&debug_token=<token>
 ```
 
-订阅者 `role` 支持 `subscriber`、`sub`、`viewer`、`consumer`；`device_id` 可省略，省略时订阅全部设备。
+订阅者 `role` 支持 `subscriber`、`sub`、`viewer`、`consumer`。订阅必须指定一个本人拥有的设备；缺少设备 ID 时以 1008 关闭。
 
 | 角色 | 方向 | 消息 | 用途 |
 |------|------|------|------|
@@ -273,13 +222,9 @@ ws://<host>:9000/device_pipeline?role=subscriber&device_id=<id>&debug_token=<tok
 | 生产者 | 服务端 -> 客户端 | `{"type":"pipeline_rejected","reason":"invalid_payload"}` | 事件无效 |
 | 全部 | 客户端 -> 服务端 | `{"type":"ping"}` | 服务端回 `pong` |
 
-### `/camera`
+## 设备 HTTP API
 
-旧独立相机通道已移除。连接会收到错误消息并以 close code `1008` 关闭，应改用 `/asr_chat` 的 `camera_frame`。
-
-## deskbot HTTP API `:9000`
-
-所有 `/api/*` 均支持 `OPTIONS` CORS 预检。除 `/health` 外，鉴权走有效用户的 Web 会话或 `debug_token`；未认证返回 `401`，访问他人设备返回 `403`。
+下表的控制操作需要有效用户身份及相应设备权限。`/health` 和上文列出的启动发现、公开下载接口支持匿名读取。
 
 | 方法 | 路径 | 用途 | 主要输入 |
 |------|------|------|----------|
@@ -291,18 +236,17 @@ ws://<host>:9000/device_pipeline?role=subscriber&device_id=<id>&debug_token=<tok
 | GET | `/api/pipeline_recent` | 获取流水线事件滚动窗口；不指定设备时仅返回当前用户绑定设备的事件 | query: `device_id` 可选，`limit` 默认最多 100 |
 | GET | `/api/device_servo` | 向设备 `/asr_chat` 下发舵机，可串接本地表情 | query: `device_id`, `dyaw`, `dpitch`, `ms`, `xm`, `ym`, `action`, `level`, `with_scene`/`append_scene` |
 | GET | `/api/device_pb_scenes` | 列出内置/配置的 pb 场景名 | - |
-| GET/POST | `/api/device_tts` | 跳过 LLM，直接 TTS 并下发到设备 | query 或 JSON: `device_id`, `text`, `scene` 可选 |
-| GET/POST | `/api/scene_playbook/run` | 执行场景 playbook，并与 TTS/表情/舵机交错下发 | GET: `device_id`, `name`; POST JSON: `device_id`, `playbook` 或 `name` |
+| GET/POST | `/api/device_tts` | 已停用，返回 410 | query 或 JSON: `device_id`, `text`, `scene` 可选 |
+| GET/POST | `/api/scene_playbook/run` | 已停用，返回 410 | GET: `device_id`, `name`; POST JSON: `device_id`, `playbook` 或 `name` |
 | GET | `/api/device_pb_scene` | 按场景名向设备顺序下发 `pb_start -> pb_chunk* -> pb_end` | query: `device_id`, `scene` |
 | GET/POST | `/api/servo_config` | 读取/写入舵机配置文件 | query/JSON: `device_id` 可选；POST body 为 servo 文档 |
-| GET/POST | `/api/face_mouth_by_phoneme` | 读取/写入音素口型组表 | query/JSON: `device_id` 可选；POST body 为组表 |
 | GET/POST | `/api/device_pb_anim` | 下发仅含 `anim` 的单片 `pb_single` | GET: `device_id`, `anim_b64`, `chunk_ms`, `action`, `level`; POST JSON: `device_id`, `anim`, `chunk_ms`, `action`, `level` |
 | GET/POST | `/api/face_expr_scenes` | 读取/写入设计表情场景 | query/JSON: `device_id` 可选；POST body 为场景数组 |
 | GET | `/api/device_pb_expr_scene` | 按设计表情场景名向设备下发 pb 链 | query: `device_id`, `scene` 或 `name` |
 
 `/api/device_servo` 的 `action` 作用于整条任务：`append` 排队，`replace` 按优先级替换，`default` 沿用队列默认规则。角度必须为有限数值。无表情时仍返回 `type=pb_single`；指定有效 `with_scene` / `append_scene` 时，返回 `type=pb_start`，动作与表情共用 `req=scene_req`，序号从 0 连续递增，表情在动作之后播放，最后一个表情块以 `pb_end` 结束。`scene_frames` 为本地表情引用块数，未传输渲染图元；未知可选表情降级为单片舵机任务。
 
-未知 `/api/*` 返回 `404 {"error":"not found","path":"..."}`。不支持的方法返回 `405`。
+未注册的接口返回 HTTP 404。不支持的方法返回 `405`。
 
 ## 源码索引
 
@@ -313,7 +257,6 @@ ws://<host>:9000/device_pipeline?role=subscriber&device_id=<id>&debug_token=<tok
 | Web 管理后台路由 | `service/src/deskbot_server/web/blueprints/app_bp.py` |
 | 2C 页面/API 路由 | `service/src/deskbot_server/web/blueprints/app2c_bp.py` |
 | Web 调试路由 | `service/src/deskbot_server/web/blueprints/debug_bp.py` |
-| Web 到 deskbot 代理 | `service/src/deskbot_server/web/blueprints/proxy_bp.py` |
 | `/asr_chat` 会话处理 | `service/src/deskbot_server/service/device_ws_service.py` |
 | `/device_pipeline` 协议 | `service/src/deskbot_server/ws/device_pipeline.py` |
 | `/camera_view` 预览 | `service/src/deskbot_server/controller/web_controller.py` |
@@ -321,10 +264,10 @@ ws://<host>:9000/device_pipeline?role=subscriber&device_id=<id>&debug_token=<tok
 | 人脸检测 / 跟随 | `service/src/deskbot_server/vision/`、`service/src/deskbot_server/service/camera_face_service.py` |
 
 
-## SOP 接入约定（2026-11-10）
+## 页面加载与表单
 
 页面 HTML/JS/CSS 与用户数据分开：例如 `GET /home` 返回静态入口，`GET /api/pages/home` 返回受保护的 JSON 上下文。`GET /dev/users` 的资源同样公开，`GET /api/pages/dev/users` 必须有开发者权限，用户记录不包含密码哈希。
 
 登录、注册、退出保留原表单地址。浏览器发送 `Accept: application/json` 时，成功返回 `{"ok":true,"redirect":"/home"}` 等跳转数据；普通表单仍可使用 302。每个 HTTP 响应都有 `X-Request-ID`；未预期的 5xx 不再返回内部异常明文。
 
-静态 URL 与页面路径沿用旧接口；没有无限定范围的 HTML 回退。其它协议细节见 [架构](ARCHITECTURE.md) 与 [验收记录](SOP_COMPLIANCE.md)。
+静态 URL 与页面路径沿用旧接口；没有无限定范围的 HTML 回退。页面装配和权限校验见[架构说明](ARCHITECTURE.md)。

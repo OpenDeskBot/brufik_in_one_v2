@@ -1,7 +1,7 @@
 # Deskbot 硬件规格文档
 
 > 产品名称：Deskbot（内部）/ Brufik（公开仓库）
-> 固件版本：0.0.5
+> 固件版本见[版本头文件](../hardware/firmware/utils/rom_version.h)，可烧录的发布包见[版本目录](../hardware/releases/deskbot-v2/)。
 
 ---
 
@@ -12,9 +12,9 @@
 | 开发板 | **Seeed XIAO ESP32S3 Sense** → 自研 **Deskbot v2 主控板（PCB V2.0 Base，ESP32-S3-WROOM-1U-N16R8）**（引脚以 [`firmware/deskbot_config.h`](../hardware/firmware/deskbot_config.h) 为准；以下引脚均为 **PCB V2.0（Base）** 实际 GPIO，丝印即 GPIO 号，早期 XIAO 参考设计已废弃） |
 | MCU | ESP32-S3（Xtensa 双核 LX7） |
 | 框架 | Arduino-ESP32 3.3.9 + ESP-IDF 5.5.4 |
-| PlatformIO 平台 | pioarduino 55.03.9 |
+| PlatformIO 平台 | pioarduino 55.03.39 |
 | PlatformIO 环境名 | `seeed_xiao_esp32s3` |
-| Flash 容量 | 8MB |
+| Flash 容量 | 16 MB（当前分区布局使用前 8 MiB） |
 | PSRAM | 已启用（CONFIG_SPIRAM=y） |
 | WiFi | 2.4GHz 802.11 b/g/n（板载） |
 | 串口波特率 | 115200（USB CDC） |
@@ -40,7 +40,7 @@
 | 显示分辨率 | **284 × 240** 像素（硬件旋转 3，横屏模式） |
 | 色深 | RGB565（16-bit） |
 | 接口 | SPI Mode 3，80MHz |
-| 行偏移 | 36（DESKBOT_DISPLAY_ROW_OFFSET） |
+| 行偏移 | 0（DESKBOT_DISPLAY_ROW_OFFSET） |
 | 列偏移 | 0（DESKBOT_DISPLAY_COL_OFFSET） |
 | 亮度 | 最大（寄存器 0x51=255，0x53=0x2C） |
 | RST/BL | 硬接 3.3V，不由 MCU 控制 |
@@ -72,13 +72,13 @@
 | XCLK 频率 | 10MHz（20MHz 会导致 DMA 损坏/绿屏） |
 | 帧尺寸 | VGA 640×480（曾用 QVGA 320×240，画质差；OV3660 驱动上限远高于此） |
 | 像素格式 | 传感器内 JPEG（硬件 JPEG） |
-| JPEG 质量 | 8（0-63，越低越好） |
-| 最大 JPEG 大小 | 256KB/帧（VGA+质量 8 最坏场景约 180KB） |
-| 传感器锐化 | +2（-3..3 边缘增强，0=默认）；denoise 关闭（抹细节） |
-| 帧缓冲 | 2 个缓冲区，位于 PSRAM |
+| JPEG 质量 | 12（数值越小，JPEG 压缩越少） |
+| 最大 JPEG 大小 | 采集侧上限 2 MiB/帧 |
+| 传感器锐化 | +3（-3..3 边缘增强，0=默认）；denoise 关闭（抹细节） |
+| 帧缓冲 | 1 个缓冲区，位于 PSRAM |
 | 抓取模式 | CAMERA_GRAB_WHEN_EMPTY |
-| 默认帧率 | 1 FPS（1000ms 间隔，可服务端动态调整） |
-| 预热 | 初始化后丢弃 30 帧（AWB/AGC 收敛） |
+| 默认帧率 | 初始间隔 500 ms；固件依上行拥塞调整为 1000、2000 或 4000 ms |
+| 预热 | 初始化时最多取 3 次预热帧（AWB/AGC 收敛） |
 | 任务栈 | 16KB，优先级 3，绑定 APP_CPU_NUM |
 
 ### 摄像头引脚分配
@@ -102,7 +102,7 @@
 | PWDN | -1（未使用） |
 | RESET | -1（未使用） |
 
-> 引脚以 `firmware/camera.cpp` 顶部宏为准（PCB V2.0 Base 实际布线）；上表原为 v1/XIAO 转接板旧值，勿再参考。
+> 引脚以 `firmware/camera.cpp` 顶部宏为准（PCB V2.0 Base 实际布线）。
 
 ### 摄像头服务端配置
 
@@ -127,7 +127,7 @@
 | 项目 | X 轴（水平/左右） | Y 轴（垂直/上下） |
 |------|-------------------|-------------------|
 | 类型 | 3.7g 微型舵机（5V，20.2×8.5mm，JR2.54） | SG90 / 9g 舵机（JR2.54） |
-| GPIO | 16 | 15 |
+| GPIO | 15 | 16 |
 | 角度范围 | 0° - 180° | 70° - 110°（限位行程） |
 | 中心位置 | 90° | 90° |
 | 脉冲范围 | 1000μs - 2000μs | 1000μs - 2000μs |
@@ -162,7 +162,7 @@
 | 功放芯片 | **NS4168**（I2S 输入 D 类功放，v2 主控板板载，替代原 MAX98357A） |
 | 扬声器 | 2011 型，8Ω 1W 腔体喇叭（1.25 插头） |
 | I2S 总线 | I2S_NUM_1，STD 模式 |
-| 采样率 | **16000Hz 统一下发**（moss 引擎 48k 由服务端降采样；豆包直连 16k；设备端"整块解码→播放"结构下 24k/48k 会进入解码预算边缘带） |
+| 采样率 | **16000Hz 统一下发**（上游音频由主服务适配） |
 | 位深 | 16-bit |
 | 声道 | 单声道（支持 WAV 立体声回放） |
 | DMA 缓冲 | 6 × 240 帧（ESP_I2S 驱动固定，≈5.8KB；解码突发需小于其覆盖时长） |
@@ -182,9 +182,7 @@
 | 声道 | 单声道 |
 | 帧大小 | 320 样本 = 20ms @ 16kHz |
 | 编码 | Opus，VOIP 模式，复杂度 0，码率 24kbps |
-| 语音增强 | 高通滤波器（α=0.969）+ 5× 增益 |
-| VAD | 能量门限 + EMA，触发比 1.3×，底噪阈值 140 |
-| 上行批量 | 5 个 Opus 帧/WS 消息 |
+| 上行批量 | 常规每包 2 个 20 ms Opus 帧 |
 | 最大连续上行 | 30 秒/段 |
 | 任务栈 | 28KB，优先级 6，绑定 APP_CPU_NUM |
 
@@ -207,17 +205,9 @@
 | CLK | 1 |
 | DATA | 2 |
 
-### VAD（语音活动检测）配置
+### 语音分轮
 
-| 参数 | 值 |
-|------|-----|
-| mode | 3 |
-| frame_ms | 30 |
-| min_speech_ms | 250 |
-| max_silence_ms | 500 |
-| pre_speech_ms | 300 |
-| silero_threshold | 0.5 |
-| silero_threshold_low | 0.2 |
+设备以 16 kHz 单声道上行。实时对话由所选 Flecket 或 MOSS Live 上游执行语音检测和分轮。
 
 ---
 
@@ -257,13 +247,13 @@ D8  = GPIO7    D9  = GPIO8    D10 = GPIO9
 | 8-bit 并行 | 摄像头数据 | D0-D7 + VSYNC/HREF/PCLK |
 | PWM (MCPWM) | 舵机控制 | 50Hz, 1000-2000μs 脉冲 |
 | WiFi | 网络连接 | STA 模式（正常）/ AP 模式（配网） |
-| WebSocket | 云端通信 | ws:// 或 wss://，路径 /asr_chat |
+| WebSocket | 云端通信 | ws:// 或 wss://，启动发现返回主连接与相机地址 |
 | HTTP | 配网门户 | AP 模式下 WebServer 192.168.4.1 |
 | USB CDC | 串口调试 | 115200 baud |
 
 ### WebSocket 协议细节
 
-- 端点：`ws://<host>:<port>/asr_chat?device_id=<mac>`（仅 `device_id` 鉴权，无 API Key / PIN）
+- 端点：`ws://<host>:<port>/asr_chat?device_id=<id>`。相机使用独立的 `/camera_uplink`，两者使用设备标识
 - 最大消息大小：1MB
 - TCP 超时：15s，写超时：5s
 - 线格式：`u32be(json_len) + json_utf8 + optional_binary`
@@ -275,8 +265,8 @@ D8  = GPIO7    D9  = GPIO8    D10 = GPIO9
 ## 9. 音频处理（全双工）
 
 - 音频前端集成 **ESP-SR AFE**（`audio_frontend_esp_sr.cpp`）：AEC 回声消除 / NS 降噪 / AGC / VAD
-- **全双工**：已移除 speaker/mic 半双工互斥，播放时麦克风照常采集，机器人可以边听边说、随时被打断
-- 上行统一 16kHz（`SAMPLE_RATE`），下行 TTS 音频同样统一 16kHz（config.yaml `tts.sample_rate`）；切句在服务端 Silero VAD
+- **全双工**：已移除 speaker/mic 半双工互斥，播放时麦克风照常采集，是否允许播放时插话由设备的对话设置决定
+- 上行统一 16kHz（`SAMPLE_RATE`），下行 TTS 音频同样统一 16kHz；实时语音分轮由外部 Agent 处理
 
 ---
 
@@ -288,18 +278,18 @@ D8  = GPIO7    D9  = GPIO8    D10 = GPIO9
 3. USB-C 接口需确保 CC1/CC2 5.1k 下拉电阻焊接正确，否则无法被主机识别
 
 ### 🔌 引脚冲突
-1. 舵机避开 USB 19/20 与 strapping 引脚：当前固件 X（左右）→ **GPIO16**（3.7g 小舵机）、Y（上下）→ **GPIO15**（9g 大舵机）
+1. 舵机避开 USB 19/20 与 strapping 引脚：当前固件 X（左右）→ **GPIO15**（3.7g 小舵机）、Y（上下）→ **GPIO16**（9g 大舵机）
 2. **PCB V2.0（Base）** 已按上述 GPIO 直接布线，按丝印焊接即可；早期 XIAO 转接板方案（舵机曾连到 D6/D7 UART0）已废弃
 3. 板载 LED 引脚与音频/摄像头冲突，**不可用**
 
 ### 📷 摄像头
 1. XCLK 必须为 **10MHz**，20MHz 会导致 ESP32-S3 上 DMA 损坏（绿屏）
-2. 初始化后需丢弃 **30 帧**预热画面（AWB/AGC 收敛）
+2. 初始化后先取预热画面（AWB/AGC 收敛）
 3. 120° 广角镜头会产生桶形畸变，服务端可配置去畸变（默认关闭）
 
 ### 🔊 音频
 1. 音频前端含 **AEC / NS / AGC / VAD**（ESP-SR AFE），全双工采集，播放时不静音麦克风
-2. AGC 压缩增益默认 12dB（`DESKBOT_AFE_AGC_COMPRESSION_GAIN_DB`），避免 AEC 残留抬过 VAD 阈值
+2. AGC 压缩增益默认 9dB（`DESKBOT_AFE_AGC_COMPRESSION_GAIN_DB`），避免 AEC 残留抬过 VAD 阈值
 3. Opus 编码复杂度设为 0（最低），优先保证实时性
 
 ### 🖥️ 显示屏
@@ -308,10 +298,8 @@ D8  = GPIO7    D9  = GPIO8    D10 = GPIO9
 3. 顶部有 4px 安全区，绘制内容应避开
 
 ### 📡 通信
-1. WebSocket 最大帧 1MB，单帧 JPEG 最大 32KB
-2. 下行 PB 帧最大 64KB JSON + 320KB 二进制（10s @ 16kHz PCM，统一下发采样率）
-3. PB 帧间需 50ms 间隔，PB 块间需 150ms 间隔
-4. WiFi 默认 SSID：`deskbot_wifi`，密码：`hello2026`
+1. ROM 主通道接收的整条消息上限为 256 KiB，JSON 头上限为 64 KiB。主通道与相机上行有各自的队列和大小限制。详见[设备协议](../service/docs/esp32_pb_protocol.md)。
+2. WiFi 默认 SSID：`deskbot_wifi`，密码：`hello2026`
 
 ### 🔧 调试
 1. USB CDC 串口波特率 115200

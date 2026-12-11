@@ -112,15 +112,6 @@ def test_short_phrase_cache_preserves_audio_and_separates_voice_settings(monkeyp
     asyncio.run(run())
 
 
-def test_realtime_model_routes_to_independent_local_service():
-    from deskbot_server.service.llm_routing import _local_device_llm_config
-    cfg = _local_device_llm_config('realtime')
-    assert cfg.model == 'realtime-local'
-    assert cfg.api_base == 'http://127.0.0.1:9108/v1'
-    assert cfg.context_window == 8192
-    assert not cfg.api_key
-
-
 def test_realtime_prompt_keeps_clock_out_of_reusable_system_prefix(monkeypatch):
     from deskbot_server.client.llm.runtime import ResolvedLlmConfig
     from deskbot_server.config import load_config

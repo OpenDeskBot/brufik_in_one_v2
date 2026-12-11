@@ -72,7 +72,7 @@ def test_resolve_llm_config_context_window(temp_db):
     from deskbot_server.dao.device_mapper import update_llm_param
     from deskbot_server.service.llm_routing import resolve_llm_config
 
-    # 前半段用显式 cfg 隔离真实 config.yaml，只验证「设备覆盖 / 非法回落」语义
+    # 用显式 cfg 隔离真实 config.yaml，只验证「设备覆盖 / 非法回落」语义
     no_win = {"llm": {"protocol": "openai", "model_name": "m"}}
 
     # 无设备 → 系统默认；config 未声明窗口 → None
@@ -91,17 +91,13 @@ def test_resolve_llm_config_context_window(temp_db):
     update_llm_param("dev_llm_cfg", '{"context_window": -5}')
     assert resolve_llm_config("dev_llm_cfg", no_win).context_window is None
 
-    # 接线验证（真实 config.yaml）：系统默认声明的窗口传导到未配置的设备。
-    # 从 config 读取期望值而非硬编码，避免以后调窗口时这条测试变成假失败。
-    from deskbot_server.config import load_config
-
     update_llm_param("dev_llm_cfg", None)
-    declared = (load_config().get("llm") or {}).get("context_window")
-    assert resolve_llm_config("dev_llm_cfg").context_window == declared
+    configured = {"llm": {"model_name": "test-model", "context_window": 4096}}
+    assert resolve_llm_config("dev_llm_cfg", configured).context_window == 4096
 
 
-def test_history_token_budget_follows_context_window(temp_db):
-    from deskbot_server.config import load_config
+def test_history_token_budget_follows_context_window(temp_db, monkeypatch):
+    from deskbot_server.service import llm_routing
     from deskbot_server.dao.device_mapper import update_llm_param
     from deskbot_server.service.application.chat_flow import _history_token_budget
 
@@ -110,7 +106,8 @@ def test_history_token_budget_follows_context_window(temp_db):
 
     _bind_device()
     # 设备未配置 param → 用系统默认（config.yaml llm.context_window）的一半
-    declared = int((load_config().get("llm") or {}).get("context_window") or 0)
+    declared = 4096
+    monkeypatch.setattr(llm_routing, "load_config", lambda: {"llm": {"model_name": "test", "context_window": declared}})
     assert _history_token_budget("dev_llm_cfg") == (declared // 2 if declared else 4096)
 
     # 设备 llm_param 覆盖系统默认
@@ -122,18 +119,9 @@ def test_resolve_llm_config_device_provider_branches(temp_db, monkeypatch):
     """设备级真源：llm_provider 白名单生效，llm_param["ark"] 承载云端密钥/模型，非法值回落系统默认。"""
     from deskbot_server.dao.device_mapper import update_llm_param, update_llm_provider
     from deskbot_server.service.llm_routing import resolve_llm_config
-    from deskbot_server.client.llm.runtime import ARK_OPENAI_BASE_URL, QWEN_LLM_BASE_URL, QWEN_LLM_MODEL, SILICONFLOW_BASE_URL, SILICONFLOW_DEFAULT_MODEL
+    from deskbot_server.client.llm.runtime import ARK_OPENAI_BASE_URL, SILICONFLOW_BASE_URL, SILICONFLOW_DEFAULT_MODEL
 
     _bind_device()
-
-    # 本地 qwen：固定端点、免 key、source=device
-    update_llm_provider("dev_llm_cfg", "qwen")
-    cfg = resolve_llm_config("dev_llm_cfg")
-    assert cfg.protocol == "openai"
-    assert cfg.api_base == QWEN_LLM_BASE_URL
-    assert cfg.model == QWEN_LLM_MODEL
-    assert cfg.api_key == ""
-    assert cfg.source == "device"
 
     # ark：llm_param["ark"] 生效（key / model）；base_url 缺省回落内置默认
     update_llm_provider("dev_llm_cfg", "ark")
@@ -173,7 +161,11 @@ def test_resolve_llm_config_device_provider_branches(temp_db, monkeypatch):
     assert resolve_llm_config("dev_llm_cfg").extra_body is None
 
     # 非法 / 空 provider（app_bp PUT 可写任意串）→ 白名单校验回落系统默认
+    default = {"llm": {"model_name": "test-model"}}
+    update_llm_provider("dev_llm_cfg", "qwen")
+    with pytest.raises(ValueError, match="已移除"):
+        resolve_llm_config("dev_llm_cfg", default)
     update_llm_provider("dev_llm_cfg", "openai")
-    assert resolve_llm_config("dev_llm_cfg").source == "system"
+    assert resolve_llm_config("dev_llm_cfg", default).source == "system"
     update_llm_provider("dev_llm_cfg", "")
-    assert resolve_llm_config("dev_llm_cfg").source == "system"
+    assert resolve_llm_config("dev_llm_cfg", default).source == "system"

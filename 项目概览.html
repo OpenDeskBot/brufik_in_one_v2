@@ -133,14 +133,13 @@
 
 <div class="hero">
   <h1>Brufik <span>in One</span></h1>
-  <p>一个把 <b>硬件 / 固件</b> 与 <b>语音 AI 后台</b> 合在一个仓库里的开源「桌面陪伴机器人」项目。设备端是一只会转头、有表情、能对话的小机器人；后台端是一条完整的 <b>VAD → ASR → LLM → TTS</b> 语音管线，外加人脸识别、记忆、定时任务和 Web 管理控制台。两者通过一条 WebSocket 长连接（<code>/asr_chat</code>）实时联动。</p>
+  <p>一个把 <b>硬件 / 固件</b> 与 <b>语音 AI 后台</b> 合在一个仓库里的开源「桌面陪伴机器人」项目。设备端是一只会转头、有表情、能对话的小机器人；后台将设备音频转发给 <b>Flecket 或 MOSS Live</b>，外加人脸识别、记忆、定时任务和 Web 管理控制台。两者通过一条 WebSocket 长连接（<code>/asr_chat</code>）实时联动。</p>
   <div class="pills">
     <span class="pill hw">ESP32-S3 固件</span>
     <span class="pill hw">双轴舵机转头</span>
     <span class="pill hw">1.83″ 表情屏</span>
-    <span class="pill sv">FunASR 本地识别</span>
-    <span class="pill sv">通义千问 LLM</span>
-    <span class="pill sv">Doubao / Paddle TTS</span>
+    <span class="pill sv">Flecket / MOSS Live 实时语音</span>
+    <span class="pill sv">WeSpeaker 声纹识别</span>
     <span class="pill sv">人脸识别 + 跟随</span>
     <span class="pill">GPL-3.0 / CERN-OHL</span>
   </div>
@@ -169,7 +168,7 @@
   <table>
     <tr><th>目录</th><th>角色</th><th>内容</th></tr>
     <tr><td><b>hardware/</b> <span class="pill hw" style="font-size:10px">设备</span></td><td>实体机器人</td><td>ESP32-S3 固件、机械结构件（STEP/说明书）、PCB 设计文件（Gerber/BOM，V2.0 双板）、烧录脚本、自定义 bootloader / 分区表</td></tr>
-    <tr><td><b>service/</b> <span class="pill sv" style="font-size:10px">大脑</span></td><td>云端 / 本地后台</td><td><code>deskbot-server</code>（主服务，WS+Web）、<code>paddlespeech-server</code>（本地 TTS 旁路）、协议文档、配置</td></tr>
+    <tr><td><b>service/</b> <span class="pill sv" style="font-size:10px">大脑</span></td><td>云端 / 本地后台</td><td><code>deskbot-server</code>（主服务，WS+Web）、人脸与声纹引擎、协议文档、配置</td></tr>
   </table>
 </section>
 
@@ -276,26 +275,12 @@
 <!-- ============ SERVICE ============ -->
 <section id="sv-pipeline">
   <h2>🎙️ 语音管线 <span class="tag sv">SERVICE</span></h2>
-  <p class="lead">后台核心是一条完整的语音对话流水线，每个环节都可在 <code>config.yaml</code> 调参或切换实现。</p>
-
-  <div class="flow">
-    <div class="step" style="border-top:3px solid var(--ok)"><div class="n">① 端点检测</div><div class="t">VAD</div><div class="d">WebRTC VAD<br>判断说没说话</div></div>
-    <div class="arrow">→</div>
-    <div class="step" style="border-top:3px solid var(--sv)"><div class="n">② 语音转文字</div><div class="t">ASR</div><div class="d">FunASR<br>SenseVoiceSmall（本地）</div></div>
-    <div class="arrow">→</div>
-    <div class="step" style="border-top:3px solid var(--purple)"><div class="n">③ 大模型</div><div class="t">LLM</div><div class="d">通义千问 qwen-flash<br>工具循环</div></div>
-    <div class="arrow">→</div>
-    <div class="step" style="border-top:3px solid var(--pink)"><div class="n">④ 文字转语音</div><div class="t">TTS</div><div class="d">Doubao / PaddleSpeech<br>含音素口型</div></div>
-    <div class="arrow">→</div>
-    <div class="step" style="border-top:3px solid var(--hw)"><div class="n">⑤ 组帧下发</div><div class="t">pb wire</div><div class="d">音频+口型+舵机<br>+屏字</div></div>
-  </div>
-
+  <p class="lead">机器人通过 <code>/asr_chat</code> 上传声音。服务端连接设备所选的实时语音服务，把生成的音频发回机器人。</p>
   <table>
-    <tr><th>环节</th><th>实现</th><th>要点</th></tr>
-    <tr><td><b>VAD</b></td><td>WebRTC VAD</td><td>mode=3，30ms 帧，最短语音 250ms / 最长静音 500ms</td></tr>
-    <tr><td><b>ASR</b></td><td>FunASR · SenseVoiceSmall</td><td>本地模型（~900MB），中文，支持 Opus/PCM16@16kHz，含文本过滤（最短长度 / 中文占比）</td></tr>
-    <tr><td><b>LLM</b></td><td>DashScope（通义千问）</td><td>OpenAI 兼容接口，默认 <code>qwen-flash</code>，JSON 模式 + 多轮工具调用（最多 8 轮）</td></tr>
-    <tr><td><b>TTS</b></td><td>PaddleSpeech / Doubao 双后端</td><td>输出 24kHz 单声道 PCM + 音素级时间戳用于口型</td></tr>
+    <tr><th>能力</th><th>执行位置</th></tr>
+    <tr><td>实时语音对话</td><td>Flecket 或 MOSS Live，由每台设备的「机器人设置」选择。</td></tr>
+    <tr><td>人脸检测与识别</td><td>本机 InsightFace 引擎，端口 9103。</td></tr>
+    <tr><td>声纹识别</td><td>本机 WeSpeaker 引擎，端口 9104。</td></tr>
   </table>
 </section>
 
@@ -364,20 +349,7 @@
 
 <section id="sv-tts">
   <h2>👄 TTS 与口型同步 <span class="tag sv">SERVICE</span></h2>
-  <p class="lead">这是该项目让机器人「活起来」的关键——把语音、嘴型、屏显文字三者对齐。</p>
-  <div class="grid g2">
-    <div class="card sv">
-      <h4>🔊 双 TTS 后端</h4>
-      <p><b>PaddleSpeech（默认·本地）：</b>ONNX 流式声码器，按音素数把 PCM 均分得到近似时长，端口 8092 旁路服务。</p>
-      <p><b>Doubao（豆包·云端，可选）：</b>字节 Seed-TTS 2.0 双向 WebSocket，可返回 <code>words/phonemes</code> 精确时间戳；无时间戳时按拼音音节回退均分。</p>
-    </div>
-    <div class="card sv">
-      <h4>📝 底部屏显文字</h4>
-      <p>LLM 输出可带 <code>screen_text</code>（支持 <code>\n</code> 换行）+ <code>screen_text_color</code>。后台渲染成 pb 动画里的文字图层，<b>底部居中</b>显示、自动换行。</p>
-      <p>与朗读分离：<code>tts</code> 是念出来的，<code>screen_text</code> 只显示不念。</p>
-    </div>
-  </div>
-  <div class="note"><b>音素口型映射：</b><code>face_mouth_by_phoneme.json</code> 把音素映射到嘴部图层形状/位置/颜色；TTS 返回的音素时间轴驱动屏幕逐帧换嘴型，从而和声音同步——这就是最近一次提交「Doubao TTS backend with phoneme lip-sync」做的事。</div>
+  <p>Flecket 或 MOSS Live 生成回复语音。后台分片下发，固件按实际播放音量改变嘴型。</p>
 </section>
 
 <section id="sv-console">
@@ -422,8 +394,8 @@
       <h4><span class="ico sv">1</span>启动后台</h4>
       <div class="kvs">
         <dt>进入</dt><dd><code>cd service</code></dd>
-        <dt>配置</dt><dd>复制 <code>.env.example</code>，填 <code>LLM_API_KEY</code></dd>
-        <dt>启动</dt><dd><code>./run.sh</code>（拉起 TTS + 主服务 + 控制台）</dd>
+        <dt>配置</dt><dd>在机器人设置中配置对话服务和密钥</dd>
+        <dt>启动</dt><dd><code>./run.sh start</code>（启动主服务及已启用的感知引擎）</dd>
         <dt>控制台</dt><dd><code>http://&lt;IP&gt;:9000/</code></dd>
         <dt>设备 WS</dt><dd><code>ws://&lt;IP&gt;:9000/asr_chat</code></dd>
       </div>
@@ -449,8 +421,8 @@
       <h4>👍 亮点</h4>
       <ul class="clean">
         <li><b>端云职责清晰：</b>设备极简（只解析 3 类 pb 帧），智能全在后台，固件好维护。</li>
-        <li><b>拟人化反馈到位：</b>语音 + 表情 + 口型 + 转头 + 屏字五通道，音素级同步，"活"感强。</li>
-        <li><b>可插拔：</b>ASR/LLM/TTS 各自可换；TTS 本地(Paddle)/云(Doubao) 双后端。</li>
+        <li><b>拟人化反馈到位：</b>语音 + 表情 + 口型 + 转头 + 屏字五通道，嘴型随音量变化，"活"感强。</li>
+        <li><b>可插拔：</b>各设备可分别选择 Flecket 或 MOSS Live。</li>
         <li><b>产品化完整：</b>带账号体系、API Key、记忆/人脸/定时管理与调试控制台。</li>
         <li><b>开源全栈：</b>从 STEP 结构件、PCB、bootloader 到后台一应俱全，可完整复刻。</li>
       </ul>
@@ -458,8 +430,8 @@
     <div class="card" style="border-top:3px solid var(--yellow)">
       <h4>🔍 可关注点</h4>
       <ul class="clean">
-        <li><b>依赖外部 API：</b>LLM 走 DashScope、Doubao 走字节云，需密钥与网络，非纯本地。</li>
-        <li><b>资源占用：</b>本地 ASR 模型 ~900MB + 人脸模型，后台对机器有一定要求。</li>
+        <li><b>依赖外部 API：</b>对话需要连通所选的实时语音服务并完成鉴权。</li>
+        <li><b>资源占用：</b>人脸和声纹引擎各自加载本地模型。</li>
         <li><b>设备录音是定长轮次：</b>固件按最长 10s/轮录音，长句/打断体验取决于 VAD 调参。</li>
         <li><b>配置偏手工：</b>固件 WiFi/Key 为编译期写死（也支持热点配网），首次门槛偏开发者向。</li>
       </ul>

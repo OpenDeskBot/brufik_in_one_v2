@@ -7,7 +7,6 @@ import yaml
 from deskbot_server.service.robot_capability import CapabilityError, RobotCapabilityService
 
 MINIMAL_CONFIG = {
-    "asr": {"external_url": "http://127.0.0.1:9102"},
     "llm": {"base_url": "https://example.invalid", "model_name": "ep-test"},
     "tts": {"sample_rate": 16000},
 }
@@ -26,7 +25,7 @@ def _voiceprint_svc(tmp_path, monkeypatch):
 
 def test_voiceprint_status_default_none(tmp_path, monkeypatch):
     svc = _voiceprint_svc(tmp_path, monkeypatch)
-    status = svc.get_status(None)
+    status = svc.get_external_status()
     vp = status["capabilities"]["voiceprint"]
     assert vp["current"] == "none"
     assert [c["id"] for c in vp["candidates"]] == ["none", "vpr"]
@@ -68,6 +67,6 @@ def test_apply_voiceprint_unknown_mode_rejected(tmp_path, monkeypatch):
 
 def test_get_status_includes_voiceprint_capability(tmp_path, monkeypatch):
     svc = _voiceprint_svc(tmp_path, monkeypatch)
-    status = svc.get_status(None)
+    status = svc.get_external_status()
     assert "voiceprint" in status["capabilities"]
     assert "face" in status["capabilities"]  # 人脸能力不受影响
