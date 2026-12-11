@@ -20,7 +20,7 @@
 #define SAMPLE_RATE 16000
 
 // 完整 HTTP(S) 启动接口；其余连接和资源地址由这个接口下发。
-#define DESKBOT_BOOTSTRAP_URL "http://39.107.38.241:9000/api/device/bootstrap"
+#define DESKBOT_BOOTSTRAP_URL "https://www.xiaowaibot.com/api/device/bootstrap"
 
 /* ========== 硬件接线（Deskbot v2 自研板，已从 Seeed XIAO ESP32S3 Sense 移植）==========
  * 引脚表来源：open-desk-bot-v2/hardware 固件 DESKBOT_BOARD_V2=1 分支（经 app.log 实机验证）。
