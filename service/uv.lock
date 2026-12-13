@@ -523,6 +523,7 @@ version = "0.1.0"
 source = { editable = "." }
 dependencies = [
     { name = "croniter" },
+    { name = "cryptography" },
     { name = "fastapi" },
     { name = "httpx" },
     { name = "itsdangerous" },
@@ -547,7 +548,6 @@ dev = [
 miot = [
     { name = "aiofiles" },
     { name = "aiohttp" },
-    { name = "cryptography" },
     { name = "pydantic" },
 ]
 
@@ -556,7 +556,7 @@ requires-dist = [
     { name = "aiofiles", marker = "extra == 'miot'", specifier = ">=25.1.0" },
     { name = "aiohttp", marker = "extra == 'miot'", specifier = ">=3.14.1" },
     { name = "croniter", specifier = "==2.0.7" },
-    { name = "cryptography", marker = "extra == 'miot'", specifier = ">=42" },
+    { name = "cryptography", specifier = ">=42" },
     { name = "fastapi", specifier = ">=0.115.0" },
     { name = "httpx", specifier = "==0.28.1" },
     { name = "itsdangerous", specifier = "==2.2.0" },
