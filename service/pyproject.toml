@@ -70,4 +70,4 @@ ignore = ["E501", "E741"]
 split-on-trailing-comma = false
 
 [tool.setuptools.package-data]
-deskbot_server = ["public/**/*", "pb/data/*.json"]
+deskbot_server = ["public/**/*", "pb/data/*.json", "config/behavior.yaml"]

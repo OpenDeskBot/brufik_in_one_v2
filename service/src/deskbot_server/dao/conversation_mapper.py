@@ -3,7 +3,7 @@
 from deskbot_server.dao.decorators import select_one, update
 
 
-@select_one("SELECT conversation_provider, conversation_param FROM devices WHERE device_id=:device_id")
+@select_one("SELECT conversation_provider, conversation_param, activated_at FROM devices WHERE device_id=:device_id")
 def get_conversation(device_id: str) -> dict | None:
     """Read device conversation settings."""
 

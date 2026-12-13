@@ -9,9 +9,11 @@ from urllib.parse import urlencode, urlsplit
 
 from deskbot_server.client.flecket_live import is_cloud_endpoint, realtime_url
 from deskbot_server.config import get_config, read_secret
+from deskbot_server.dao import device_mapper
 from deskbot_server.dao.conversation_mapper import get_conversation, update_conversation
 from deskbot_server.db.models import DevicePolicy
 from deskbot_server.db.transaction import transaction
+from deskbot_server.model.dynamic_prompt import DynamicPrompt
 from deskbot_server.model.errors import DataAccessError
 from deskbot_server.model.realtime import (
     AGENT_TOOL_GROUPS,
@@ -33,6 +35,14 @@ from deskbot_server.utils.async_helpers import run_blocking
 
 def conversation_provider(device_id: str | None) -> str:
     row = get_conversation(device_id) if device_id else None
+    return _provider(row)
+
+
+def connected_provider(device_id: str) -> str:
+    """Called only on the authenticated main link, never during provisioning or settings reads."""
+    row = get_conversation(device_id)
+    if row and not row["activated_at"]:
+        device_mapper.mark_activated(device_id)
     return _provider(row)
 
 
@@ -136,6 +146,7 @@ def moss_config(device_id: str) -> MossLiveConfig:
         api_key=str(raw.get("api_key") or read_secret("MOSS_API_KEY")),
         voice=raw.get("voice") or DEFAULT_VOICE,
         camera=raw.get("camera", True) is True,
+        dynamic_prompt=DynamicPrompt.for_device(device_id, row and row.get("activated_at")),
     )
 
 
@@ -153,6 +164,7 @@ def flecket_config(device_id: str) -> FlecketConfig:
         allow_barge_in=raw.get("allow_barge_in", True) is True,
         voice=raw.get("voice") or "",
         camera=raw.get("camera", True) is True,
+        dynamic_prompt=DynamicPrompt.for_device(device_id, row and row.get("activated_at")),
     )
 
 

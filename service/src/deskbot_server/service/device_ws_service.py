@@ -1140,10 +1140,12 @@ class DeviceWsService(metaclass=SingletonMeta):
         if not device_id:
             await websocket.close(code=1008, reason="device_id required")
             return
-        from deskbot_server.service.conversation_service import conversation_provider
+        from deskbot_server.service.conversation_service import connected_provider
         from deskbot_server.service.moss_live_service import handle_moss_connection
+        from deskbot_server.utils.async_helpers import run_blocking
 
-        await handle_moss_connection(self, websocket, device_id, provider=conversation_provider(device_id))
+        provider = await run_blocking(connected_provider, device_id)
+        await handle_moss_connection(self, websocket, device_id, provider=provider)
 
     def _accept_camera_frame(self, device_id: str | None, media: bytes, *, source: str) -> None:
         """缓存最新帧并投递耗时业务；调用方的 WS 接收循环不等待处理完成。"""

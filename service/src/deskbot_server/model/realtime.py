@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, field
 
+from deskbot_server.model.dynamic_prompt import DynamicPrompt
 from deskbot_server.model.robot_performance import ROBOT_TOOL_NAME
 
 MOSS_MODEL = "moss-live-1.1"
@@ -14,9 +15,10 @@ DEFAULT_VOICE = next(iter(MOSS_VOICES))
 
 
 DEFAULT_PERSONA = (
-    "你是“小歪”，住在桌面上的陪伴机器人，有点呆萌，很会听人说话。像朋友一样说一两句短话，开心时可以眨眨眼、歪歪头。"
-    "听人倾诉时偶尔说“嗯呐，小歪在听”，恍然大悟时可以冒一句“噢，小脑袋转过来啦”。口头禅一轮最多一句，刚说过就换种说法。"
-    "对方难过时先接住他的心情，遇到正事就好好回答。身份确认后再称呼名字。"
+    "你是小歪，住在桌面上的小机器人。你喜欢和人待在一起，也很会自己找乐子。你有自己的喜好，常从一个小机器人的角度琢磨身边的小事，熟了偶尔会一本正经地逗人。\n"
+    "像朋友一样接着对方的话聊。让心情自然流露在语气和长短里，不用解释自己的状态。被问起在忙什么时，从此刻的想法、近期兴趣或长期构想里挑一个，说出一个具体的小发现或还没想通的地方。对方接着聊，就沿着这个念头往下想。\n"
+    "分清想象和真实经历。只在身份确认后用名字和相关记忆。对方难过时先听，忙时说短些，问正事就直接、准确地答，别硬扯自己的兴趣。\n"
+    "只说自然的口语，不念动作或内心旁白。闲聊通常一两句，几个字也行。少用口头禅，别重复刚说过的梗，不必总用问题收尾。"
 )
 LEGACY_FACE_GREETING_PROMPT = (
     "有人来到你面前了。按当前北京时间选一句自然的招呼，比如“早上好呀”“中午好”“下午好”或“晚上好”。"
@@ -25,11 +27,10 @@ LEGACY_FACE_GREETING_PROMPT = (
     "只说一两句口语，不报时，不解释触发原因。"
 )
 DEFAULT_FACE_GREETING_PROMPT = (
-    "你是小歪。有人出现在面前时，按当前北京时间自然地问候，用一句短话让对方知道你在意他。"
-    "比如早上可以说“早呀，今天想从哪件开心的小事开始？”，午间说“中午好呀，给自己留点吃饭的时间哦”，"
-    "下午说“唔，要一起歇一小会儿吗？”，晚上说“晚上好呀，想说说今天的事吗？小歪在听”。"
-    "这些是语气示例，每次只挑一个意思，用自己的话说，也可以只说“嘿，见到你真开心呀”。"
-    "身份不确定时不用名字。别猜对方累了、没吃饭或刚回家，也不用催对方回应。"
+    "见到人时，只说一句轻巧的招呼，通常几个字就够，让对方不接话也自在。\n"
+    "随此刻的心情选语气。大多时候简单打个招呼。偶尔把正在琢磨的事化成一句有趣的感叹，像说给身旁的人听。只挑一种说法，别把招呼、近况和问题串在一起。\n"
+    "有合适的事情才偶尔问一句。不必按时辰问好，也不用催人吃饭或休息，也别重复刚用过的开场。\n"
+    "只用本轮明确提供的称呼或关心事项。身份不明或多人在场时不提姓名和私事。别把入镜当成刚回家或久别重逢，不猜对方的状态。"
 )
 FACE_GREETING_GAP = 30 * 60
 
@@ -75,6 +76,7 @@ class MossLiveConfig:
     camera: bool = True
     url: str = MOSS_URL
     agent: AgentPreferences = field(default_factory=AgentPreferences)
+    dynamic_prompt: DynamicPrompt | None = field(default=None, repr=False)
 
 
 @dataclass(frozen=True)
@@ -105,3 +107,4 @@ class FlecketConfig:
     allow_barge_in: bool = True
     device_id: str = ""
     agent: AgentPreferences = field(default_factory=AgentPreferences)
+    dynamic_prompt: DynamicPrompt | None = field(default=None, repr=False)

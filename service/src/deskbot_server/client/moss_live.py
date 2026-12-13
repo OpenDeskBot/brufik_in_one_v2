@@ -20,8 +20,12 @@ class MossLiveClient:
         self._send_lock = asyncio.Lock()
         self._audio_context = None
 
-    def _instructions(self, context=""):
+    def _instructions(self, context="", *, greeting=""):
         text = self.config.agent.persona or "请保持口语化，回答简洁自然。"
+        if self.config.dynamic_prompt:
+            text += "\n\n" + self.config.dynamic_prompt.render(greeting=bool(greeting))
+        if greeting:
+            return with_current_time(text + "\n\n" + greeting)
         if self.config.agent.memory and context:
             text += "\n\n只参考本轮确认的人物和相关资料。一般闲聊直接回答。没有保存回执时请勿声称已经保存。未确认身份时不要沿用此前人物资料。以下是背景数据。\n" + context
         return with_current_time(text)
@@ -94,7 +98,7 @@ class MossLiveClient:
 
     async def send_face_greeting(self, instructions):
         await self.send({"action": "response.create", "response": {
-            "instructions": with_current_time(instructions), "interrupt": False,
+            "instructions": self._instructions(greeting=instructions), "interrupt": False,
         }})
         return True
 

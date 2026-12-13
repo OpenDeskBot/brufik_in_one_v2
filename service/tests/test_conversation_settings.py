@@ -299,7 +299,7 @@ def test_agent_preferences_are_device_scoped_and_independent_of_model_key(api_cl
 
 
 def test_persona_and_greeting_defaults_reach_both_agents_and_settings(api_client):
-    from deskbot_server.model.realtime import DEFAULT_FACE_GREETING_PROMPT, LEGACY_FACE_GREETING_PROMPT
+    from deskbot_server.model.realtime import DEFAULT_FACE_GREETING_PROMPT, DEFAULT_PERSONA, LEGACY_FACE_GREETING_PROMPT
     from deskbot_server.service.conversation_service import LEGACY_PERSONA, flecket_config, moss_config
 
     device = "device-owner"
@@ -310,7 +310,7 @@ def test_persona_and_greeting_defaults_reach_both_agents_and_settings(api_client
         params["agent"] = {"persona": LEGACY_PERSONA, "face_greeting_prompt": previous, "face_greeting": False}
         set_conversation(device, row["conversation_provider"], json.dumps(params))
         agent = api_client.get("/api/robot-settings").json()["conversation"]["agent"]
-        assert "小脑袋转过来啦" in agent["persona"]
+        assert agent["persona"] == DEFAULT_PERSONA
         assert agent["face_greeting_prompt"] == DEFAULT_FACE_GREETING_PROMPT
         assert agent["face_greeting"] is False
         assert moss_config(device).agent == flecket_config(device).agent

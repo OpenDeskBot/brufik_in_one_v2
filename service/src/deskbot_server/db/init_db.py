@@ -65,6 +65,16 @@ def _migrate_devices_schema(engine) -> None:
     with engine.begin() as conn:
         # SQLite DDL must share the transaction with the legacy preference copy.
         conn.exec_driver_sql("BEGIN IMMEDIATE")
+        if "activated_at" not in cols:
+            conn.exec_driver_sql("ALTER TABLE devices ADD COLUMN activated_at DATETIME")
+            # Legacy devices may have been provisioned long before their first connection.
+            # Keep the earliest known evidence of use, never the provisioning timestamp.
+            for stamp in ("claimed_at", "last_seen_at"):
+                if stamp in cols:
+                    conn.exec_driver_sql(
+                        f"UPDATE devices SET activated_at=datetime({stamp}) WHERE datetime({stamp}) IS NOT NULL "
+                        f"AND (activated_at IS NULL OR datetime({stamp}) < activated_at)"
+                    )
         if "volume" not in cols:
             conn.execute(text("ALTER TABLE devices ADD COLUMN volume INTEGER NOT NULL DEFAULT 80"))
         if "fps" not in cols:

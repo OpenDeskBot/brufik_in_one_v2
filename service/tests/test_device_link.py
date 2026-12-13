@@ -240,6 +240,8 @@ def test_auto_enroll_requires_new_identity_main_proof_and_screen_code(api_client
             state = sock.receive_json()
             assert state["conversation"] == "disabled" and not state["mic"] and not state["camera_ms"]
             assert 10000000 <= state["claim_code"] <= 99999999
+            activated_at = device_mapper.get_by_device_id(did).activated_at
+            assert activated_at is not None
             refused(path, "main", ec.generate_private_key(ec.SECP256R1()))
             refused("/camera_uplink?device_id=" + did, "camera")
             device_mapper.set_auto_reply(did, False)
@@ -251,6 +253,7 @@ def test_auto_enroll_requires_new_identity_main_proof_and_screen_code(api_client
             assert api_client.delete("/app/api/devices/"+did+"?transfer=1").status_code == 200
             with pytest.raises(WebSocketDisconnect):
                 sock.receive_json()
+        assert device_mapper.get_by_device_id(did).activated_at == activated_at
         assert api_client.delete(PATH.replace(DEVICE,did), headers=HEADERS).json()["changed"]
         refused(path, "main")
     finally:

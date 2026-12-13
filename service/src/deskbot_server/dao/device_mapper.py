@@ -74,6 +74,11 @@ def ensure_identity(uid: str, device_id: str) -> str:
     """登记独立设备，不更改已存在设备的所有权和设置。"""
 
 
+@db_update("UPDATE devices SET activated_at=datetime('now') WHERE device_id=:device_id AND activated_at IS NULL")
+def mark_activated(device_id: str) -> int:
+    """首次通过认证的设备主连接，重连和换绑不改变激活日。"""
+
+
 @db_update(
     """UPDATE devices SET owner_user_id=:user_id, display_name=:display_name, claimed_at=datetime('now')
     WHERE device_id=:device_id AND (owner_user_id IS NULL OR owner_user_id=:user_id)"""
