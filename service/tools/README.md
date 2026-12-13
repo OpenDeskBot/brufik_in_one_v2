@@ -13,7 +13,7 @@ curl http://127.0.0.1:9000/api/device/bootstrap
 `tools/verify_device_resources.py` 会启动一个主服务实例，等待指定设备接入，再测试表情引用、小幅舵机运动、播放和取消，并生成 JSON 报告。请在测试环境运行，先留出服务端口，并将机器人的启动地址指向该实例。检查结束后实例会继续运行，按 Ctrl+C 退出。
 
 ```bash
-PYTHONPATH=src .venv/bin/python tools/verify_device_resources.py --device-id brfk_84c7bb4cd6704345 --output /tmp/deskbot-resources.json
+PYTHONPATH=src .venv/bin/python tools/verify_device_resources.py --device-id brfk_84c7bb4cd670 --output /tmp/deskbot-resources.json
 ```
 
 将示例设备 ID 替换成机器人显示的完整编号。调试画面订阅使用 `/camera_view`，流水线订阅使用 `/device_pipeline`，两者都需要有效的调试令牌和对应设备的访问权限。

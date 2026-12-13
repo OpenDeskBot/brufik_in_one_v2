@@ -13,9 +13,10 @@ spec.loader.exec_module(enroll)
 
 
 def test_usb_to_local_server(monkeypatch):
-    device, key = "brfk_012345abcdef1234", "04" + "ab" * 64
+    device, key = "brfk_012345abcdef", "04" + "ab" * 64
     port = Mock()
-    port.readline.side_effect = [b"booting\n", b"DESKBOT_KEY ../bad 04\n", f"DESKBOT_KEY {device} {key}\r\n".encode()]
+    port.readline.side_effect = [b"booting\n", b"DESKBOT_KEY ../bad 04\n",
+                                 f"DESKBOT_KEY {device}1234 {key}\n".encode(), f"DESKBOT_KEY {device} {key}\r\n".encode()]
     assert enroll.read_identity(port) == (device, key)
     port.write.assert_called_once_with(b"device_key\n")
     monkeypatch.setenv(enroll.TOKEN_NAME, "test-token")

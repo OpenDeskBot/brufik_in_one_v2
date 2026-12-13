@@ -216,7 +216,7 @@ def test_idle_is_local_and_cannot_be_disabled_by_behavior_api(api_client, monkey
 
 def test_auto_enroll_requires_new_identity_main_proof_and_screen_code(api_client, monkeypatch):
     from deskbot_server.auth import device_key
-    did = "brfk_0123456789ab1234"
+    did = "brfk_0123456789ab"
     path = "/asr_chat?device_id=" + did
     key = ec.generate_private_key(ec.SECP256R1())
     hub = DeviceWsService()

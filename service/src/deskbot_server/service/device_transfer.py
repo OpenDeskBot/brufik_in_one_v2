@@ -1,5 +1,6 @@
 """Owner release and signed factory reset share a single data boundary."""
 import asyncio
+import hashlib
 import json
 from contextlib import suppress
 
@@ -28,7 +29,14 @@ def transferred(device_id, request_id):
         return tx.get(DeviceReset, (device_id, request_id)) is not None
 
 
-def release(device_id, *, owner=None, request_id=None, verified_key=None):
+def binding_revision(device):
+    """Identify the claim displayed at confirmation without exposing its owner."""
+    if not device or not device.owner_user_id:
+        return ""
+    return hashlib.sha256(f"{device.device_id}|{device.owner_user_id}|{device.claimed_at}".encode()).hexdigest()
+
+
+def release(device_id, *, owner=None, request_id=None, verified_key=None, expected_binding=None):
     """Only release ownership once all private data has been removed."""
     from deskbot_server.service import face_profile_service, memory_service, voice_profile_service
     from deskbot_server.service.device_data_service import _wipe_caches, _wipe_files
@@ -41,6 +49,8 @@ def release(device_id, *, owner=None, request_id=None, verified_key=None):
         device = tx.scalar(select(Device).filter_by(device_id=did))
         if device is None or (owner and device.owner_user_id != owner):
             return False
+        if expected_binding is not None and binding_revision(device) != expected_binding:
+            raise ValueError("设备绑定已变化，请重新读取设备")
         if request_id:
             key = tx.get(DeviceKey, did)
             if not key or key.public_key != verified_key:

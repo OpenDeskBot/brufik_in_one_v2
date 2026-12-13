@@ -35,6 +35,10 @@ void handle_cmd(String cmd) {
   if (Serial.available() > 0 && cmd == "") {
     cmd = Serial.readStringUntil('\n');
     cmd.trim();
+    if (cmd.startsWith("usb_") && (cmd == "usb_info" || cmd.startsWith("usb_proof ") || cmd.startsWith("usb_reset "))) {
+      device_usb_maintenance(cmd);
+      return;
+    }
   }
 
   if (!cmd.isEmpty()) {

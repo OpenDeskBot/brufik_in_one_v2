@@ -20,7 +20,7 @@
     </div>
   </div>
   <div style="display:flex;gap:8px;margin-top:16px;max-width:560px;flex-wrap:wrap">
-    <input class="tinput" v-model="newId" placeholder="设备 ID，例如 brfk_aabbccddeeff1234" @keyup.enter="bind">
+    <input class="tinput" v-model="newId" placeholder="设备 ID，例如 brfk_aabbccddeeff" @keyup.enter="bind">
     <input class="tinput" v-model.trim="claimCode" inputmode="numeric" maxlength="8" placeholder="屏幕绑定码（未显示可留空）" @keyup.enter="bind">
     <button :disabled="!!busyAction" class="btn primary" @click="bind">＋ 绑定新设备</button>
   </div>

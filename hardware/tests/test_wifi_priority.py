@@ -55,7 +55,6 @@ class Preferences {
   void clear(){store[ns].clear();}
 };
 ''',
-        "esp_random.h": "#pragma once\n#include <cstdint>\ninline uint32_t esp_random(){return 1234;}\n",
         "esp_wifi.h": r'''
 #pragma once
 using esp_err_t=int;
@@ -208,13 +207,6 @@ int main(){
   assert(nvs_wifi_list(saved,NVS_MAX_SAVED_WIFI)==2 && saved[0].password.empty());
   assert(nvs_wifi_upsert("New open network",""));
   assert(nvs_wifi_list(saved,NVS_MAX_SAVED_WIFI)==3 && saved[0].password.empty());
-
-  // Even when random output repeats, reset must generate a different persistent identity.
-  const auto old_suffix=nvs_get_device_suffix();
-  nvs_device_factory_reset();
-  nvs_device_factory_reset();
-  assert(old_suffix==nvs_get_device_suffix());
-  assert(old_suffix>=1000 && old_suffix<=9999);
 }
 ''')
     executable = tmp_path / "check"

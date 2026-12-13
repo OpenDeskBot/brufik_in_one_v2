@@ -15,3 +15,4 @@ bool device_reset_acknowledged(const char* id);
 void device_server_connected();
 // Call only from setup()/loop() on the internal stack.
 void device_identity_poll();
+void device_usb_maintenance(const String& command);

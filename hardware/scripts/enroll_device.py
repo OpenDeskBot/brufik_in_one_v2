@@ -9,7 +9,7 @@ import time
 from urllib.parse import urlsplit
 
 TOKEN_NAME = "DESKBOT_FLECKET_PROVISIONING_TOKEN"
-KEY_LINE = re.compile(rb"DESKBOT_KEY (brfk_[0-9a-f]{12}[0-9]{4}) (04[0-9a-f]{128})")
+KEY_LINE = re.compile(rb"DESKBOT_KEY (brfk_[0-9a-f]{12}) (04[0-9a-f]{128})")
 
 
 def read_identity(port, timeout=30, *, on_line=None):
@@ -25,7 +25,7 @@ def read_identity(port, timeout=30, *, on_line=None):
         match = KEY_LINE.fullmatch(raw.strip())
         if match:
             return tuple(value.decode("ascii") for value in match.groups())
-    raise TimeoutError("未读到设备公钥，请检查串口和固件版本，必要时按板上的复位键")
+    raise TimeoutError("未读到设备公钥，请检查串口并使用 0.0.7 及以上固件，必要时按板上的复位键")
 
 
 def register(server, device, key):

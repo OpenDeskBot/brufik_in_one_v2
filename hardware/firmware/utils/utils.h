@@ -37,7 +37,7 @@ bool parse_packed_frame(const uint8_t* data, size_t length, PackedFrame& out);
 uint8_t* new_packed_bin(const char* json, const uint8_t* bin, size_t bin_len, size_t* out_len);
 
 void setup_FFat();
-/** 设备唯一 ID，格式 deskbot_<mac>（基于 WiFi STA MAC） */
+/** 设备唯一 ID，格式 brfk_<mac>（Wi-Fi STA MAC，12 位小写十六进制） */
 const char* get_device_id();
 
 /** JSON 字符串转义（``"`` ``\`` 控制字符等）。 */

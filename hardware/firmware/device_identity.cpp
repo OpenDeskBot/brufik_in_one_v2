@@ -51,6 +51,17 @@ struct Curve {
   bool load() { return mbedtls_ecp_group_load(&group, MBEDTLS_ECP_DP_SECP256R1) == 0; }
 };
 
+bool sign_message(const String& message, char (&encoded)[129]) {
+  uint8_t digest[32], sig[64];
+  Curve curve;
+  if (!curve.load() || mbedtls_mpi_read_binary(&curve.d, secret, 32) ||
+      mbedtls_sha256((const uint8_t*)message.c_str(), message.length(), digest, 0) ||
+      mbedtls_ecdsa_sign(&curve.group, &curve.r, &curve.s, &curve.d, digest, sizeof(digest), random_fill, nullptr) ||
+      mbedtls_mpi_write_binary(&curve.r, sig, 32) || mbedtls_mpi_write_binary(&curve.s, sig+32, 32)) return false;
+  hex(sig, sizeof(sig), encoded);
+  return true;
+}
+
 bool initialize_key() {
   Preferences prefs;
   if (!prefs.begin("deskbot_key", false)) return false;
@@ -145,9 +156,10 @@ bool device_request_reset() {
 
 bool device_resume_reset() {
   if (!device_reset_pending()) return true;
-  if (pending.length() <= 33 || (pending[0] != 'L' && pending[0] != 'S')) return false;
+  const bool usb = pending == "USB";
+  if (!usb && (pending.length() <= 33 || (pending[0] != 'L' && pending[0] != 'S'))) return false;
   String target = pending.substring(33);
-  if (pending[0] == 'L') {
+  if (usb || pending[0] == 'L') {
     Preferences prefs;
     if (!prefs.begin("deskbot_wifi", false) || !prefs.clear()) return false;
     prefs.end();
@@ -158,6 +170,15 @@ bool device_resume_reset() {
       if (FFat.exists(path) && !FFat.remove(path)) return false;
     }
     nvs_ws_factory_reset();
+    if (usb) {
+      if (!prefs.begin("deskbot_key", false)) return false;
+      if (prefs.isKey("server") && !prefs.remove("server")) return false;
+      if (!prefs.remove("pending")) return false;
+      last_server = "";
+      pending = "";
+      Serial.println("DESKBOT_RESET_DONE");
+      return true;
+    }
     char builtin[server_endpoint::kUrlCapacity]{};
     deskbot_ws_format_active_url(builtin, sizeof(builtin));
     if (target != builtin) {
@@ -191,14 +212,8 @@ bool device_sign_hello(WebSocketsClient& client, JsonObjectConst offer, const ch
   const String anim = face_assets_version();
   String message = String("deskbot/2|") + channel + "|" + get_device_id() + "|" + nonce + "|" +
                    String(boot_id) + "|" + anim + "|" + reset;
-  uint8_t digest[32], sig[64];
-  Curve curve;
-  if (!curve.load() || mbedtls_mpi_read_binary(&curve.d, secret, 32) ||
-      mbedtls_sha256((const uint8_t*)message.c_str(), message.length(), digest, 0) ||
-      mbedtls_ecdsa_sign(&curve.group, &curve.r, &curve.s, &curve.d, digest, sizeof(digest), random_fill, nullptr) ||
-      mbedtls_mpi_write_binary(&curve.r, sig, 32) || mbedtls_mpi_write_binary(&curve.s, sig+32, 32)) return false;
   char encoded[129];
-  hex(sig, sizeof(sig), encoded);
+  if (!sign_message(message, encoded)) return false;
   JsonDocument hello;
   hello["type"] = "hello";
   hello["public_key"] = public_hex;
@@ -209,4 +224,54 @@ bool device_sign_hello(WebSocketsClient& client, JsonObjectConst offer, const ch
   String json;
   serializeJson(hello, json);
   return !hello.overflowed() && client.sendTXT(json);
+}
+
+// Only the internal-stack serial handlers reach this code, including during Wi-Fi setup.
+// USB proofs cannot be replayed as WS handshakes or signed cloud transfer requests.
+void device_usb_maintenance(const String& command) {
+  static String s_reset_nonce;
+  static uint32_t s_issued_at;
+  if (!public_hex[0]) return;
+  if (command == "usb_info") {
+    Serial.printf("DESKBOT_USB %s %s %s %d\n", get_device_id(), public_hex, VERSION, device_reset_pending());
+    return;
+  }
+  if (device_reset_pending()) {
+    Serial.println("DESKBOT_USB_ERROR pending");
+    return;
+  }
+  if (command.startsWith("usb_reset ")) {
+    if (!s_reset_nonce.length() || command.substring(10) != s_reset_nonce || millis()-s_issued_at > 30000u) {
+      Serial.println("DESKBOT_USB_ERROR expired");
+      return;
+    }
+    s_reset_nonce = "";
+    Preferences prefs;
+    if (!prefs.begin("deskbot_key", false) || prefs.putString("pending", "USB") != 3) {
+      Serial.println("DESKBOT_USB_ERROR storage");
+      return;
+    }
+    prefs.end();
+    Serial.printf("DESKBOT_RESET_QUEUED %s\n", get_device_id());
+    Serial.flush();
+    delay(150);
+    ESP.restart();
+    return;
+  }
+  if (!command.startsWith("usb_proof ")) return;
+  const int split = command.indexOf(' ', 10);
+  if (split <= 10) return;
+  const String op = command.substring(10, split);
+  const String nonce = command.substring(split + 1);
+  if ((op != "enroll" && op != "unbind" && op != "reset") ||
+      nonce.length() != 64 || strspn(nonce.c_str(), "0123456789abcdef") != 64) return;
+  const String message = String("deskbot/usb/1|") + op + "|" + get_device_id() + "|" + nonce;
+  char signature[129];
+  if (!sign_message(message, signature)) {
+    Serial.println("DESKBOT_USB_ERROR sign");
+    return;
+  }
+  s_reset_nonce = op == "reset" ? nonce : String("");
+  s_issued_at = millis();
+  Serial.printf("DESKBOT_PROOF %s %s %s\n", get_device_id(), nonce.c_str(), signature);
 }

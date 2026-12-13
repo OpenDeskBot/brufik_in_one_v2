@@ -42,3 +42,25 @@ def published_releases():
 
 def release_directory(release):
     return ROM_RELEASES_DIR / "deskbot-v2" / release["version"]
+
+
+def maintenance_manifest(version):
+    """Allow only published v2 images with the known NVS and FFat boundaries."""
+    import hashlib
+
+    release = next((r for r in published_releases() if r["version"] == version), None)
+    if not release:
+        raise ValueError("unknown release")
+    folder = release_directory(release)
+    parts = json.loads((folder / "manifest.json").read_bytes())["builds"][0]["parts"]
+    images = []
+    for part in parts:
+        data = (folder / part["path"]).read_bytes()
+        digest = hashlib.sha256(data).hexdigest()
+        if part["offset"] == 0x8000 and digest != "fa70da6fa131b6712338008a85ebc5a8815c3d3ad79d190a9939618182ffb1e8":
+            raise ValueError("unknown partition table")
+        if part["offset"] == 0x10000 and digest != release["sha256"]:
+            raise ValueError("invalid firmware")
+        images.append(dict(path=part["path"], offset=part["offset"], sha256=digest, size=len(data),
+                           md5=hashlib.md5(data, usedforsecurity=False).hexdigest()))
+    return dict(version=version, images=images)

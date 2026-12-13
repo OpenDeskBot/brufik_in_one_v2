@@ -13,12 +13,14 @@ from websockets.exceptions import ConnectionClosed
 from deskbot_server.config import get_config
 from deskbot_server.dao import device_mapper
 from deskbot_server.dao.device_key_mapper import get_key, remove_key, set_key
-from deskbot_server.db.models import DevicePolicy
+from deskbot_server.db.models import DeviceAuthSetting, DevicePolicy
 from deskbot_server.db.transaction import transaction
 from deskbot_server.pb.media_wire import MEDIA_PROFILE
 from deskbot_server.service import device_transfer
 from deskbot_server.service.device_identity_service import ensure_device_identity, require_device_id
 from deskbot_server.utils.async_helpers import run_blocking
+
+ROM_DEVICE_ID = re.compile(r"brfk_[0-9a-f]{12}")
 
 _active: dict[str, set] = {}
 _locks = [asyncio.Lock() for _ in range(64)]
@@ -89,6 +91,13 @@ def verify_hello(raw, device_id, channel, nonce):
     return {"boot_id": boot, "anim_version": anim}, encoded, reset
 
 
+def strict_auth(tx):
+    setting = tx.get(DeviceAuthSetting, 1)
+    if setting is not None:
+        return setting.strict
+    return get_config().get("server", {}).get("device_auth", "auto") != "auto"
+
+
 def _authorize(device_id, channel, encoded):
     """Never adopt a previously known identity, including revoked or prepaid devices."""
     with transaction() as tx:
@@ -98,12 +107,11 @@ def _authorize(device_id, channel, encoded):
                 raise ValueError("key mismatch")
             policy = tx.get(DevicePolicy, device_id)
             return bool(policy and policy.awaiting_claim)
-        if (channel != "main" or get_config().get("server", {}).get("device_auth", "auto") != "auto"
-                or not re.fullmatch(r"brfk_[0-9a-f]{12}[0-9]{4}", device_id)):
+        if channel != "main" or not ROM_DEVICE_ID.fullmatch(device_id):
             raise ValueError("unknown device")
         # Serialize the existence check with first registration across processes, too.
         tx.connection().exec_driver_sql("BEGIN IMMEDIATE")
-        if device_mapper.get_by_device_id(device_id, transaction=tx):
+        if strict_auth(tx) or device_mapper.get_by_device_id(device_id, transaction=tx):
             raise ValueError("device requires explicit enrollment")
         ensure_device_identity(device_id, transaction=tx)
         set_key(device_id, encoded, transaction=tx)

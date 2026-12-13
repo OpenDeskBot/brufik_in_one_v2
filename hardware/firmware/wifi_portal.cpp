@@ -23,9 +23,9 @@ void redirect_to_portal() {
 }
 
 // The regular command dispatcher is unavailable before playback queues exist.
-// Keep this boot escape bounded and limited to the same action as the portal.
+// Accept only bounded USB maintenance and the boot escape here.
 void poll_boot_continue() {
-  static char s_command[32];
+  static char s_command[96];
   static size_t s_length = 0;
   static bool s_overflow = false;
   for (size_t budget = 0; budget < 64 && Serial.available(); ++budget) {
@@ -33,7 +33,9 @@ void poll_boot_continue() {
     if (ch == '\r') continue;
     if (ch == '\n') {
       s_command[s_length] = '\0';
-      if (!s_overflow && strcmp(s_command, "continue_boot") == 0) {
+      if (!s_overflow && strncmp(s_command, "usb_", 4) == 0) {
+        device_usb_maintenance(String(s_command));
+      } else if (!s_overflow && strcmp(s_command, "continue_boot") == 0) {
         g_wifi_portal_exit_continue = true;
         g_wifi_done_config = true;
         Serial.println("[wifi] continue boot requested over USB");

@@ -38,7 +38,8 @@
         <section aria-label="小歪固件">
           <h2>小歪固件</h2>
           <p><label>Deskbot v2 固件版本 <select></select></label></p>
-          <p role="status">用 USB 数据线连接机器人。保留 Wi-Fi、服务器地址和设备 ID 时，请保持“Erase device（擦除设备）”未勾选。</p>
+          <p role="status">用 USB 数据线连接机器人。保留 Wi-Fi、服务器地址和设备密钥时，请保持“Erase device（擦除设备）”未勾选。</p>
+          <p>从 0.0.6 或更早版本升级到 0.0.7 及以上版本后，设备 ID 将去掉末尾四位数字。请重新登记和绑定，旧数据和模型授权不会迁移。</p>
           <div class="actions">
             <esp-web-install-button>
               <button slot="activate" type="button" disabled>通过 USB 烧录</button>

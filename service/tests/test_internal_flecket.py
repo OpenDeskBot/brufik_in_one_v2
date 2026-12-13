@@ -13,7 +13,7 @@ PATH = "/api/internal/devices/device-other/flecket"
 ENV = "DESKBOT_FLECKET_PROVISIONING_TOKEN"
 AUTH = {"Authorization": "Bearer provisioning-test-token"}
 BODY = {"model": "agent+A", "api_key": "device-secret", "voice": "voice/B"}
-NEW_DEVICE = "brfk_aabbccddeeff1234"
+NEW_DEVICE = "brfk_aabbccddeeff"
 
 
 def test_provisioning_requires_its_own_token_and_is_undocumented(api_client, monkeypatch):

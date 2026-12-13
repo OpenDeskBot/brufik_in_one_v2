@@ -18,7 +18,7 @@ http://192.168.1.10:9000
 ROM 在独立 bootstrap 任务中直接请求该地址，仅追加设备参数：
 
 ```http
-GET /robot/bootstrap?device_id=deskbot_1234
+GET /robot/bootstrap?device_id=brfk_aabbccddeeff
 ```
 
 服务端内置启动接口是 `GET /api/device/bootstrap`，自定义公网路径由反向代理映射到它。设备参数只接受 `device_id`。省略设备 ID 时返回通用配置和默认表情包；ROM 自动附带 `device_id` 以获取分配给该设备的资源。返回 `code/message/data`：
@@ -29,7 +29,7 @@ GET /robot/bootstrap?device_id=deskbot_1234
   "message": "ok",
   "data": {
     "schema": 2,
-    "device_id": "deskbot_1234",
+    "device_id": "brfk_aabbccddeeff",
     "realtime": {
       "protocol": "deskbot.pb.v2.auth2",
       "url": "wss://voice.example.com:9443/media/audio?region=cn"
@@ -94,7 +94,9 @@ server:
 
 **服务端与 ROM 必须同步升级。** 新版 ROM 只连接启动接口标记为 `deskbot.pb.v2.auth2` 的服务。旧版 ROM 无法通过新版签名握手。部署前先用测试设备验证登记和重连，保留可配套回滚的旧服务和固件。
 
-ROM 首次启动在 NVS 保存固定设备 ID 和 P-256 私钥。重启、重新配网、恢复出厂、解绑和正常升级都保留两者。整片擦除或擦除 NVS 会破坏设备身份。
+ROM 0.0.7 起，设备 ID 为 `brfk_` 加 Wi-Fi STA MAC 的 12 位小写十六进制数，无分隔符。首次启动在 NVS 保存 P-256 私钥。整片擦除或擦除 NVS 后，同一块板子的 ID 不变，密钥会重新生成。
+
+先更新服务端，再将旧设备升级至 0.0.7 或更高版本。升级后热点名、USB 和网络连接都使用新 ID。旧 ID 的绑定、资料及 Flecket 授权保留原处。即使保留了私钥，新 ID 也需按下述策略重新登记、绑定并单独配置模型授权。
 
 - 开源自用默认 `server.device_auth: auto`。新设备首次在可信局域网通过主连接签名验证后，服务端自动记录公钥。相机和流水线无法登记。已有设备记录、已吊销或已预配置的 ID 不接受自动补录。
 - 公网或商用部署应在首次开放前设置 `DESKBOT_DEVICE_AUTH=strict`，启用 HTTPS/WSS 并通过可信渠道预登记公钥。自动登记无法判断第一个提交者是否为原厂设备。
@@ -109,7 +111,7 @@ hardware/.venv/bin/python hardware/scripts/enroll_device.py --port /dev/cu.usbmo
 - 默认连接本机 `http://127.0.0.1:9000`，优先读环境变量 `DESKBOT_FLECKET_PROVISIONING_TOKEN`，本机也可读 `service/.env`。使用 `--server https://服务域名` 时必须显式设置环境变量。工具不跟随重定向。
 - 工具以 115200 波特率发送 `device_key`。若还在配网，可在工具等待读取期间按复位键，开机时会输出 `DESKBOT_KEY <device_id> <public_key>`。
 - 受信任的登记程序用 Bearer 凭证请求 `PUT /api/internal/devices/{device_id}/key`，JSON 仅传 `public_key`，内容为 `04` 加 X、Y 两个各 64 位小写十六进制坐标。首次登记不绑定账号，不覆盖设备资料，不配置模型密钥。相同公钥重复登记不打断连接。
-- 使用 `--revoke DEVICE_ID` 调用对应的 DELETE 接口。吊销或替换公钥会关闭当前进程中的设备连接。物理串口命令 `device_key_rotate` 会删除本机密钥并重启，之后要重新登记。普通升级请保留 NVS，擦除后设备 ID 和密钥都可能变化。
+- 使用 `--revoke DEVICE_ID` 调用对应的 DELETE 接口。吊销或替换公钥会关闭当前进程中的设备连接。物理串口命令 `device_key_rotate` 会删除本机密钥并重启，之后要重新登记。普通升级请保留 NVS，擦除后需要重新登记公钥。
 - 生产使用 HTTPS/WSS。签名用于证明设备持有私钥，传输加密和服务端身份验证由 TLS 提供。私钥存放在 NVS，量产时应单独评估 Flash 加密和物理访问保护。多进程部署还需跨进程广播吊销事件。
 
 ### 离线解绑与转赠

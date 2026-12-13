@@ -6,12 +6,9 @@
 #include <Arduino.h>
 #include "server_endpoint.h"
 
-/** NVS 命名空间：deskbot_dev（dev_suffix / ap_offer / ws）、deskbot_wifi（凭证列表）。 */
+/** NVS 命名空间：deskbot_dev（ap_offer / ws）、deskbot_wifi（凭证列表）。 */
 
-/* ========== 设备后缀 / 开机 AP 等待 ========== */
-
-/** 设备 ID 后缀（1000–9999）；NVS 无则生成并持久化。 */
-uint32_t nvs_get_device_suffix();
+/* ========== 开机 AP 等待 ========== */
 
 /** 开机 AP 配网窗口（秒），默认 15，范围 5–60。 */
 unsigned nvs_get_ap_offer_timeout_sec();

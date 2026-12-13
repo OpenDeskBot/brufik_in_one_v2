@@ -289,3 +289,12 @@ class DeviceReset(Base):
 
     device_id: Mapped[str] = mapped_column(ForeignKey("devices.device_id", ondelete="CASCADE"), primary_key=True)
     request_id: Mapped[str] = mapped_column(String(32), primary_key=True)
+
+
+class DeviceAuthSetting(Base):
+    """One installation-wide choice. With no row, use the deployment configuration."""
+    __tablename__ = "device_auth_setting"
+    __table_args__ = (CheckConstraint("id = 1"),)
+
+    id: Mapped[int] = mapped_column(Integer, primary_key=True)
+    strict: Mapped[bool] = mapped_column(Boolean, nullable=False)

@@ -902,3 +902,6 @@ import{e,_ as t,o as i,i as r,x as o,a,n as s,t as n,m as l,b as d,E as c,c as h
         height: calc(90vh - 168px);
       }
     `],t([v()],Na.prototype,"_client",void 0),t([v()],Na.prototype,"_state",void 0),t([v()],Na.prototype,"_installErase",void 0),t([v()],Na.prototype,"_installConfirmed",void 0),t([v()],Na.prototype,"_installState",void 0),t([v()],Na.prototype,"_provisionForce",void 0),t([v()],Na.prototype,"_error",void 0),t([v()],Na.prototype,"_busy",void 0),t([v()],Na.prototype,"_ssids",void 0),t([v()],Na.prototype,"_selectedSsid",void 0),customElements.define("ewt-install-dialog",Na);export{Na as EwtInstallDialog};
+
+// Deskbot: expose the bundled serial loader to the developer-only, no-erase installer.
+export {Ca as Transport, Fa as ESPLoader, Ua as resetDevice};

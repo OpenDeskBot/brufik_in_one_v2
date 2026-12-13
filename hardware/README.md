@@ -26,7 +26,7 @@ Self-hosted servers automatically enroll new devices on their first signed conne
 | Host Python | **≥3.10** (recommend `python3.11 -m venv hardware/.venv` then `hardware/.venv/bin/pip install platformio`) |
 | Flash | [`./flash_rom.sh`](flash_rom.sh) (prefers `.venv/bin/pio`; ports include `/dev/tty.usbmodem*`) |
 
-Audio uses Arduino **`ESP_I2S`** (PDM RX mic + STD TX amp). The camera captures JPEG in hardware and discards warmup frames before streaming. `device_id` comes from `esp_read_mac` (`brfk_` + 12 hex MAC digits + a four-digit suffix stored in NVS).
+Audio uses Arduino **`ESP_I2S`** (PDM RX mic + STD TX amp). The camera captures JPEG in hardware and discards warmup frames before streaming. `device_id` comes from `esp_read_mac` (`brfk_` + 12 lowercase hex digits from the Wi-Fi STA MAC).
 
 Servo axes: **X/pan (left/right) → GPIO15**, **Y/tilt (up/down) → GPIO16**.
 This mapping was confirmed one axis at a time on the USB robot after flashing on 2026-11-18.
@@ -37,7 +37,7 @@ the rebuilt ROM before the device changes. Keep the server's logical x/y unchang
 
 ## 1. Out of the box
 
-1. Open the firmware section on the homepage or the signed-in `/flash` page in desktop Chrome or Edge over HTTPS or localhost. Connect the robot to that computer by USB and select a released version (the latest is preselected). Download saves the application image. USB installation writes the four images in the manifest. Leave full erase unchecked to retain Wi-Fi, server settings and the device ID in NVS.
+1. Open the firmware section on the homepage or the signed-in `/flash` page in desktop Chrome or Edge over HTTPS or localhost. Connect the robot to that computer by USB and select a released version (the latest is preselected). Download saves the application image. USB installation writes the four images in the manifest. Leave full erase unchecked to retain Wi-Fi, server settings and the device key in NVS. Upgrades from versions before 0.0.7 change the ID. Enroll and bind the new ID and provision model access again. Data stays with the old ID.
 2. At power-on, join the hotspot named after the device ID during the provisioning window (15 seconds by default). Select **开始配置** on the welcome page to open `http://192.168.4.1/` in a new window, or enter that address manually.
 3. Save Wi-Fi and an HTTP(S) server address reachable from the robot. A bare host or root path uses `/api/device/bootstrap`. Any other path is used as entered. The compiled default is `https://www.xiaowaibot.com/api/device/bootstrap`. The ROM supplies its ID and reads the voice, camera and asset URLs from the response.
 

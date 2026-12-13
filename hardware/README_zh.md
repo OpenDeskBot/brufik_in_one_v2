@@ -30,13 +30,13 @@ macOS 已配好开发环境时，可以运行 `./hardware/scripts/test_local.com
 | 宿主机 Python | **≥3.10**（推荐 `cd hardware && python3.11 -m venv .venv && .venv/bin/pip install platformio`） |
 | 烧录 | [`./flash_rom.sh`](flash_rom.sh)（优先 `.venv/bin/pio`；串口含 `/dev/tty.usbmodem*`） |
 
-音频走 Arduino **`ESP_I2S`**（PDM 收音 + STD 功放）。相机使用硬件 JPEG，初始化时先取预热帧，再开始上行。`device_id` 由 `esp_read_mac` 生成，格式为 `brfk_` 加 12 位 MAC 十六进制数和保存在 NVS 的四位数字后缀。
+音频走 Arduino **`ESP_I2S`**（PDM 收音 + STD 功放）。相机使用硬件 JPEG，初始化时先取预热帧，再开始上行。`device_id` 由 `esp_read_mac` 生成，格式为 `brfk_` 加 Wi-Fi STA MAC 地址的 12 位小写十六进制数。
 
 ---
 
 ## 一、开箱即用
 
-1. 打开官网首页固件区，或登录后台进入 `/flash`。在桌面 Chrome 或 Edge 中通过 HTTPS 或 localhost 访问，USB 接到浏览器所在电脑。选择已发布版本，默认最新。「下载 ROM」保存应用镜像，「通过 USB 烧录」按清单写入四段镜像。升级时保持整片擦除选项关闭，即可保留 NVS 中的 Wi-Fi、服务器地址和设备 ID。
+1. 打开官网首页固件区，或登录后台进入 `/flash`。在桌面 Chrome 或 Edge 中通过 HTTPS 或 localhost 访问，USB 接到浏览器所在电脑。选择已发布版本，默认最新。「下载 ROM」保存应用镜像，「通过 USB 烧录」按清单写入四段镜像。升级时保持整片擦除选项关闭，即可保留 NVS 中的 Wi-Fi、服务器地址和设备密钥。从旧版升级到 0.0.7 及以上版本后，请重新登记和绑定新 ID，并重新配置模型授权。旧数据保留在原 ID 下。
 2. 开机后在配网窗口（默认 15 秒）连接以设备 ID 命名的热点。欢迎页的「开始配置」会请求在新窗口打开 `http://192.168.4.1/`，也可手动输入。
 3. 保存 Wi-Fi 和机器人可访问的 HTTP(S) 服务器地址。空路径或根路径自动追加 `/api/device/bootstrap`，其他路径原样使用。固件默认接口为 `https://www.xiaowaibot.com/api/device/bootstrap`。ROM 自动附带设备 ID，从响应中取得语音、相机与资源地址。
 

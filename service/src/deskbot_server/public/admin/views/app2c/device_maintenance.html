@@ -1,0 +1,227 @@
+{% extends "base_2c.html" %}
+{% block page_title %}设备维护 · 小歪{% endblock %}
+{% block global_setup_suppress_device %}1{% endblock %}
+{% block extra_head %}
+<script src="{{ url_for('static', filename='vendor/vue.global.prod.min.js') }}"></script>
+<script src="{{ url_for('static', filename='device-usb.js') }}"></script>
+<style>
+#maintenanceApp[v-cloak]{display:none}
+#maintenanceApp section{padding:clamp(16px,3vw,24px);margin-bottom:18px;background:var(--panel);border:var(--bw) solid var(--line);border-radius:var(--rl)}
+#maintenanceApp :is(h2,h3,p){margin:0}
+#maintenanceApp h3{font-size:16px}
+#maintenanceApp p{color:var(--dim);font-size:14px;line-height:1.7}
+#maintenanceApp .row-usb{display:flex;align-items:center;flex-wrap:wrap;gap:12px}
+#maintenanceApp .row-usb>div:first-child{flex:1 1 280px}
+#maintenanceApp .row-usb+.row-usb{padding-top:18px;margin-top:18px;border-top:1px solid var(--line)}
+#maintenanceApp .box-usb{padding:14px 18px;background:var(--panel2);border-radius:var(--rs);margin-top:16px;overflow-wrap:anywhere}
+#maintenanceApp .warn-usb{color:#b42318}
+#maintenanceApp progress{display:block;width:100%;margin-top:10px;accent-color:var(--accent)}
+#maintenanceApp select{background:var(--panel);border:1px solid var(--line);border-radius:var(--rs);color:inherit;padding:9px}
+#maintenanceApp label{display:flex;align-items:center;gap:8px;cursor:pointer}
+#maintenanceApp input[role=switch]{appearance:none;box-sizing:border-box;cursor:pointer;margin:0;width:44px;height:24px;padding:2px;border:2px solid var(--line);border-radius:16px;background:var(--panel2)}
+#maintenanceApp input[role=switch]::before{content:"";display:block;width:16px;height:16px;border-radius:50%;background:var(--ink)}
+#maintenanceApp input[role=switch]:checked{background:var(--accent)}
+#maintenanceApp input[role=switch]:checked::before{transform:translateX(20px);background:white}
+#maintenanceApp input[role=switch]:disabled{opacity:.6;cursor:wait}
+#maintenanceApp [role=status]{position:sticky;bottom:12px;z-index:1;border:1px solid var(--line)}
+#maintenanceApp dialog{width:min(420px,92vw);margin:auto;padding:24px;background:var(--panel);color:var(--ink);border:var(--bw) solid var(--line);border-radius:var(--rl)}
+#maintenanceApp dialog::backdrop{background:rgba(15,20,28,.45)}
+#maintenanceApp dialog form{display:grid;gap:16px;overflow-wrap:anywhere}
+#maintenanceApp dialog label{display:grid;cursor:auto}
+#maintenanceApp dialog input{padding:10px;font:inherit;border:1px solid var(--line);border-radius:var(--rs)}
+#maintenanceApp dialog .row-usb{justify-content:flex-end}
+</style>
+{% endblock %}
+{% block content %}
+<div id="maintenanceApp" v-cloak>
+ <div class="pagehd"><h1>设备维护</h1></div>
+ <section>
+  <div class="row-usb">
+   <div><h2>严格设备认证</h2><p>全站生效，从下一次握手开始执行。[[ policy ? '已登记 '+policy.registered+' 台设备。' : '' ]]</p></div>
+   <label><input type="checkbox" role="switch" aria-label="严格设备认证" :checked="!!policy?.strict" :disabled="busy || !policy" @change="toggle">[[ !policy?'未读取':policy.strict?'已开启':'已关闭' ]]</label>
+  </div>
+  <p class="box-usb">开启后只接受已登记公钥的设备。关闭后，全新设备首次连接并通过签名校验时自动登记。两种模式都会验证签名，已登记设备必须匹配原公钥。</p>
+ </section>
+ <section>
+  <div class="row-usb">
+   <div><h2>USB 设备</h2><p>用数据线接到这台电脑，并关闭占用串口的工具。操作只针对浏览器选中的串口。</p></div>
+   <button class="btn primary" v-if="!connected" :disabled="busy || !supported" @click="connect">连接 USB 设备</button>
+   <template v-else><button class="btn ghost" :disabled="busy" @click="refresh">重新读取</button><button class="btn ghost" :disabled="busy" @click="disconnect">断开</button></template>
+  </div>
+  <p v-if="!supported" class="box-usb">当前浏览器无法访问串口。请用电脑上的 Chrome 或 Edge，通过 HTTPS 或 localhost 打开此页。</p>
+  <template v-if="connected">
+   <div class="box-usb">
+    <template v-if="identity">
+     <strong>[[ identity.device_id ]] · ROM [[ identity.version || '旧版' ]]</strong>
+     <p v-if="state">公钥指纹 [[ state.fingerprint ]] · [[ state.conflict?'公钥冲突':state.registered?'已认证':'未认证' ]] · [[ state.bound?'已绑定':state.awaiting_claim?'待认领':'未绑定' ]]</p>
+    </template>
+    <p v-if="identity?.pending" class="warn-usb">设备有未完成的重置，完成后请重新读取。</p>
+    <p v-else-if="!identity?.version">未读到 USB 维护协议。请等待启动后重新读取，或先烧录 0.0.7 及以上版本，再重新连接。</p>
+    <p v-if="identity?.device_id.length===21" class="warn-usb">旧版 ID。升级到 0.0.7 及以上版本后，请重新读取、登记和绑定新 ID。旧数据和模型授权不会迁移。</p>
+    <p v-if="state?.conflict" class="warn-usb">公钥与本站记录不符，已禁止覆盖原公钥和解绑。请核对设备。</p>
+   </div>
+   <div class="row-usb" style="margin-top:18px">
+    <div><h3>烧录 ROM</h3><p>保留机身配置和密钥。烧录时请保持供电和连接。</p></div>
+    <select v-model="version" aria-label="选择 ROM 版本" :disabled="busy" @change="clean">
+     <option v-for="(v,i) in versions" :key="v" :value="v">[[ v ]][[ i===0?'（最新）':'' ]]</option>
+    </select>
+    <button class="btn primary" :disabled="busy || !version || identity?.pending" @click="flash">保留数据烧录</button>
+   </div>
+   <div class="row-usb">
+    <div><h3>设备认证</h3><p>验证机身签名并登记公钥。新设备仍需用户配对认领。</p></div>
+    <button class="btn ghost" :disabled="!ready || identity.device_id.length!==17 || state.registered || state.conflict" @click="perform('enroll')">[[ state?.registered?'已认证':'添加为认证设备' ]]</button>
+   </div>
+   <div class="row-usb">
+    <div><h3>恢复出厂设置</h3><p>清除机身 Wi-Fi、自定义服务器和表情缓存，保留设备 ID、密钥、账号绑定及云端数据。</p></div>
+    <button class="btn ghost warn-usb" :disabled="!ready" @click="perform('reset')">恢复出厂设置</button>
+   </div>
+   <div class="row-usb">
+    <div><h3>解除账号绑定</h3><p>永久清除本站原主人的会话、记忆、人脸、声纹、媒体和个人配置。保留设备认证和出厂授权，机身 Wi-Fi 不变。</p></div>
+    <button class="btn ghost warn-usb" :disabled="!ready || !state.registered || !state.bound" @click="perform('unbind')">解绑设备</button>
+   </div>
+  </template>
+  <div v-if="note || error" class="box-usb" role="status" :class="{'warn-usb':error}">[[ error || note ]]<progress v-if="percent!==null" :value="percent" max="100"></progress></div>
+ </section>
+ <dialog ref="confirmDialog" aria-labelledby="confirmTitle" aria-describedby="confirmDetail" @close="dismiss">
+  <form @submit.prevent="proceed">
+   <h2 id="confirmTitle">[[ confirmation.title ]]</h2>
+   <p id="confirmDetail">[[ confirmation.detail ]]</p>
+   <label v-if="confirmation.tail">输入设备 ID 末四位 [[ confirmation.tail ]] 确认
+    <input v-model="typed" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="4" placeholder="设备 ID 末四位">
+   </label>
+   <div class="row-usb">
+    <button class="btn ghost" type="button" autofocus @click="$refs.confirmDialog.close()">取消</button>
+    <button class="btn primary" :disabled="busy || confirmation.tail!==typed.toLowerCase()" type="submit">确认[[ confirmation.title ]]</button>
+   </div>
+  </form>
+ </dialog>
+</div>
+{% endblock %}
+{% block scripts %}
+<script>
+(()=>{
+  let link=null,disposed=false,confirmed=null;
+  async function api(path='',data){
+    const r=await fetch('/api/device-maintenance'+path,data?{method:'POST',headers:{'Content-Type':'application/json','X-Deskbot-Maintenance':'1'},body:JSON.stringify(data)}:{cache:'no-store'});
+    const result=await r.json();
+    if(!r.ok || !result.ok) throw Error(result.error||'维护请求失败');
+    return result;
+  }
+  Vue.createApp({delimiters:['[[',']]'],
+    data(){return {supported:!!navigator.serial&&window.isSecureContext,policy:null,busy:false,connected:false,
+      confirmation:{},typed:'',identity:null,state:null,versions:[],version:'',note:'',error:'',percent:null};},
+    computed:{
+      ready(){return !!(!this.busy && this.connected && this.identity?.version && !this.identity.pending && this.state);}
+    },
+    mounted(){this.run(async()=>{
+      this.policy=await api();
+      const r=await fetch('/static/rom/index.json',{cache:'no-store'});
+      this.versions=(await r.json()).map(v=>v.version).filter(v=>/^\d+\.\d+\.\d+$/.test(v));
+      this.version=this.versions[0]||'';
+      if(!this.version) throw Error('当前没有已发布的 ROM');
+    });},
+    beforeUnmount(){disposed=true;this.disconnect();},
+    methods:{
+      clean(){window.DeskbotUI?.clean();},
+      ask(title,detail,fn,tail=''){
+        this.confirmation={title,detail,tail};
+        this.typed='';
+        confirmed=fn;
+        this.$refs.confirmDialog.showModal();
+      },
+      dismiss(){
+        confirmed=null;
+        this.typed='';
+        this.clean();
+      },
+      proceed(){
+        if(!confirmed || this.busy || this.typed.toLowerCase()!==this.confirmation.tail)return;
+        const fn=confirmed;
+        confirmed=null;
+        this.$refs.confirmDialog.close();
+        return this.run(fn);
+      },
+      async run(fn){
+        if(this.busy)return;
+        this.busy=true;this.error=this.note='';
+        try{await window.DeskbotUI.duringWrite(fn);}
+        catch(e){if(e.name!=='NotFoundError')this.error=e.message||'操作失败，请重新连接';}
+        finally{this.busy=false;this.percent=null;this.clean();}
+      },
+      toggle(event){
+        const strict=event.target.checked;
+        event.target.checked=this.policy.strict;
+        this.ask(strict?'开启严格认证':'关闭严格认证',
+          strict?'未登记的设备下次连接将被拒绝。':'全新设备通过签名验证后可自动登记。',
+          async()=>{this.policy=await api('/auth',{strict});});
+      },
+      async disconnect(){
+        if(this.$refs.confirmDialog?.open)this.$refs.confirmDialog.close();
+        const old=link;link=null;this.note='';this.connected=false;this.identity=this.state=null;
+        if(old)await old.close();
+      },
+      connect(){return this.run(async()=>{
+        const port=await navigator.serial.requestPort();
+        if(disposed)return;
+        const usb=new DeskbotUSB(port,()=>{
+          if(link===usb){this.disconnect();this.error='USB 连接已断开，请重新连接。';}
+        });
+        link=usb;
+        try{await usb.open();}catch(e){link=null;throw e;}
+        if(disposed || link!==usb){await usb.close();return;}
+        this.connected=true;
+        await this.readIdentity();
+      });},
+      refresh(){return this.run(()=>this.readIdentity());},
+      async readIdentity(){
+        this.identity=this.state=null;this.note='正在读取设备信息…';
+        const id=await link.identify();
+        if(id && this.connected){
+          this.identity=id;
+          this.state=await api('/inspect',id);
+        }
+        this.note='';
+      },
+      perform(action){
+        if(!this.ready)return;
+        const usb=link,id=this.identity,tail=id.device_id.slice(-4);
+        const [title,detail]={
+          enroll:['登记公钥','验证机身签名并将公钥登记到本站，账号绑定保持不变。'],
+          reset:['恢复出厂设置','清除机身网络配置和表情缓存并重启。保留设备密钥和账号绑定。此操作不可撤销。'],
+          unbind:['解绑设备','解除本站绑定，永久删除原主人在该设备的个人数据。机身网络配置不变。此操作不可撤销。']
+        }[action];
+        this.ask(title,id.device_id+' · '+detail,async()=>{
+          if(!usb || usb!==link)throw Error('设备已断开');
+          const data={device_id:id.device_id,public_key:id.public_key,action};
+          this.note='正在验证设备签名…';
+          if(action==='unbind')data.binding=this.state.binding;
+          const {nonce}=await api('/challenge',data);
+          const signature=await usb.proof(action,id,nonce);
+          this.state=await api('/complete',{...data,nonce,signature});
+          if(action==='reset'){
+            await usb.reset(id,nonce);
+            await this.disconnect();
+            this.note='设备已接收重置请求。重启后请重新连接并配网。';
+          }else{
+            this.note=action==='enroll'?'已登记设备公钥。':'已解绑，设备可由新主人认领。';
+            this.policy=await api();
+          }
+        },action==='enroll'?'':tail);
+      },
+      flash(){
+        const v=this.version,usb=link;
+        const target=this.identity?.device_id || '未识别身份的串口设备';
+        this.ask('烧录 ROM '+v,target+' · 请确认连接的是小歪 v2。烧录期间请勿离开页面或拔线。',async()=>{
+          if(!usb || usb!==link)throw Error('设备已断开');
+          this.note='正在下载并校验 ROM…';
+          const manifest=await api('/rom/'+v);
+          try{await usb.flash(v,manifest,(text,p)=>{this.note=text+' · '+p+'%';this.percent=p;},this.identity?.device_id);}
+          finally{await this.disconnect();}
+          this.note='ROM '+v+' 已烧录，固件和 NVS 校验通过。请等待重启后重新连接。';
+        });
+      }
+    }
+  }).mount('#maintenanceApp');
+})();
+</script>
+{% endblock %}

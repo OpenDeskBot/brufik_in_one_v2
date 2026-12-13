@@ -166,7 +166,9 @@ async function render(html, payload, device, commit = () => {}, signal) {
 }
 document.addEventListener('focusin',event=>{const el=event.target;if(el.matches('.shell main input,.shell main textarea,.shell main select')&&!changed.has(el))changed.set(el,field(el));});
 window.addEventListener('beforeunload',event=>{if(dirty()||writes){event.preventDefault();event.returnValue='';}});
-window.DeskbotUI={nativeFetch,render,notice,canLeave,patchVue,clean:()=>changed.clear(),get shellSignal(){return shellController?.signal;},get device(){return scope?.device||'';},reloadDevice:id=>navigator(location.href,{device:id,replace:true,approved:true}),get navigate(){return navigator;},set navigate(fn){navigator=fn;},
+window.DeskbotUI={nativeFetch,render,notice,canLeave,patchVue,
+ async duringWrite(fn){writes++;try{return await fn();}finally{writes--;}},
+ clean:()=>changed.clear(),get shellSignal(){return shellController?.signal;},get device(){return scope?.device||'';},reloadDevice:id=>navigator(location.href,{device:id,replace:true,approved:true}),get navigate(){return navigator;},set navigate(fn){navigator=fn;},
  async switchDevice(id){if(switching||!canLeave())return false;switching=true;try{await fetch('/app/api/devices/select',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({device_id:id})});return await navigator(location.href,{device:id,replace:true,approved:true});}catch(error){notice(error.message);return false;}finally{switching=false;}}
 };
 })();
