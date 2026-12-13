@@ -27,7 +27,7 @@
 |------|------|
 | `/robot-settings` | 机器人配置：选择外部 Agent、设置密钥、音色和机器人行为 |
 | `/home`、`/my/devices` | 工作台、绑定或切换设备 |
-| `/my/reminders`、`/my/memories` | 提醒列表、公共记忆和人物记忆 |
+| `/my/reminders`、`/my/memories` | 提醒管理与试播、公共记忆和人物记忆 |
 | `/my/people`、`/my/media` | 人物档案和设备媒体库 |
 | `/expr`、`/flash` | 设计与安装表情包、选择和烧录已发布的 ROM |
 | `/advanced` | 账户设置 |
@@ -82,30 +82,47 @@ Flecket 保存的 Agent 管理基础人设、工具定义和音色。连接时�
 | `memory_search` | 服务端 | 按关键词或分类查询本人有效条目，每页最多五条 |
 | `memory_save` | 服务端 | 按本人明确要求保存、修订或完成，修订时携带条目编号和人物版本 |
 | `memory_forget` | 服务端 | 按本人明确要求删除条目并重置会话 |
-| `schedule_task` | 服务端 | 一次性、周期性提醒 CRUD；创建和修改支持相对秒／分钟或五段 cron；列表支持 limit/offset 和 total/has_more |
+| `schedule_task` | 服务端 | 管理一次性和周期性提醒。列表支持 limit/offset 和 total/has_more |
 | `rom_volume` | ROM | get/set/adjust 实际扬声器音量，确认后同步设备设置 |
 | `media_list` | 服务端 | 查询本设备上传的音乐与图片 |
 | `play_music` | 服务端传输、ROM 播放 | 默认先简短回复再播放；speak=false 直接播放 |
 | `show_image` | ROM | 默认先回复再展示；speak=false 直接展示，收到实际绘制回执才报告 displayed |
 | `stop_media` | 服务端与 ROM | 停止音乐、取消图片；图片停止没有设备确认时返回 unconfirmed，不报告全部成功 |
 
-工具回传遵循 `function_call_output`。慢工具在独立任务中执行，不阻塞音频和打断接收；call_id 去重，重连或新输入阻止旧轮续写。所有工具可用 `speak=false` 安静执行。未知工具返回错误，不执行任意代码。ROM 工具只在设备声明对应能力时注册。
+Flecket 的工具回执分为受理和实际结果两步。`accepted` 表示已进入当前连接的后台队列，`scheduled` 表示已安排与语音配合的动作或媒体。两者都不能用来宣称已经执行成功。每个调用只回传一次 `function_call_output`。后台工作不会阻塞下一轮对话。
+
+| 类型 | 执行方式 |
+|---|---|
+| 静默动作和媒体、停止媒体、音量写入、米家控制 | 校验后受理，后台等待设备结果。默认成功静默，失败或超时在空闲时告知。 |
+| 单独注册人脸和声纹、米家同步 | 后台执行，结果仅报告登记状态或同步数量。联合登记时先对声纹指定 `wait_for_result=true`，再用返回的人员 ID 登记人脸。 |
+| 米家单属性查询 | 独立查询可用 `action=props`、`key`、`background=true`，其他依赖结果的查询保留同步。 |
+| 提醒、记忆、身份识别、音量读取、媒体目录 | 直接返回真实结果。音量和设备状态读取等待同类在先写入。 |
+
+每个连接最多 12 个后台任务，同类控制按接收顺序执行。连续设置同一音量或米家属性时，只执行尚未开始的最后一次设置。相对音量调节按顺序累计。15 秒内未确认的操作按超时处理，不自动重发。第三方 SDK 已发出的请求可能仍会完成。连接关闭时丢弃待播结果和排队的请求。需要持续执行的提醒使用独立的持久化调度器。
+
+日志中的 `[flecket tool]` 统计模型等待工具回传的时间，`[tool result]` 记录后台任务最终状态和耗时，通过 job 字段关联。慢工具在独立任务中执行，不阻塞音频和打断接收；call_id 去重，重连或新输入阻止旧轮续写。所有工具可用 `speak=false` 安静执行。未知工具返回错误，不执行任意代码。ROM 工具只在设备声明对应能力时注册。
 
 不再注册 `get_current_time` 和旧 `memory` / `memory_add` / `memory_delete` / `memory_del`，也会移除上游保存的同名定义。所有设备的每轮回复、工具续答和提醒都会在系统提示词末尾追加当时的北京时间，如 `当前时间：2026-12-10T16:30:00+0800`。人设及记忆、米家、提醒、人脸、声纹、动作与表情、音量和媒体工具开关保存在设备的 `devices.conversation_param` JSON 的 `agent` 对象中。
 
 `speak` 默认 true；只有用户明确要求安静执行时才设 false，同批本项目工具统一保持安静。它只控制口播，不改变工具成功／失败结果。成功的只读查询可通过 `output_modalities=[text]` 继续必要工具步骤，并将安静标记传到后续动作；例如先安静查找歌曲，再安静播放，不能在查完列表时提前结束。终结动作完成后不再续答。自动识别始终复用原有感知服务：查询工具读取最新观察，最多等待 1.2 秒；人脸最多采用 3 秒内画面，声纹仅采用当前对话轮次。注册结果只返回姓名与档案 ID，不向模型返回特征向量或原始音视频。感知引擎未启用、样本不足和多张脸未选定都返回错误。
 
-提醒修改中的相对延迟从修改时重新计时，并转为一次性提醒；cron、delay_minutes、delay_seconds 只能提供一个。重新指定时间可重新启用已完成提醒；正在播报时拒绝修改时间，防止旧播报结果覆盖新计划。
+一次性提醒（once）使用完整的 `run_at`（如 `2027-01-01 08:30:00`，默认北京时间，也支持带时区的 ISO 时间）、`delay_minutes` 或 `delay_seconds`，三选一。周期提醒（recurring）只接受五段 `cron`（分、时、日、月、周）。修改类型时同时传新类型和时间。只改内容会保留原时间，修改相对延迟从修改时重新计时。已结束或已错过的单次提醒需要重新指定时间才能恢复。播报中禁止编辑、暂停或删除。
+
+在 `/my/reminders` 可新建、编辑、暂停、恢复、删除或立即试播。试播使用独立事件，不修改保存的计划与执行结果。管理接口为 `GET/POST /app/api/scheduled-tasks`、`PATCH/DELETE /app/api/scheduled-tasks/{id}` 和 `POST /app/api/scheduled-tasks/{id}/preview`（JSON 空对象）。
 
 媒体在上传时预处理：图片等比缩放并居中填充至 284×240，保存 PNG 预览和 RGB565 原始像素；音频由 ffmpeg 转为 16kHz 单声道 PCM WAV。播放时音乐经 Opus 编码，通过有界 PB 流发送给设备解码播放；图片通过带二进制像素的 ROM 命令交显示任务绘制。默认等简短回答实际播完再启动媒体，安静模式直接执行。started/displayed 是开始状态，scheduled 只是排期；后台启动失败会记入媒体失败状态。
 
-`robot_perform` 参数：`gesture`、`expression`（当前设备枚举，none 表示不使用）、`duration_ms`（200～3000）、`timing`（before_speech/with_speech/after_speech）、可选 `speak`。一轮最多一个表现计划；说话同时执行的轨迹和音频共用 PB/epoch，必要时补静音尾段维持设备时间轴，回传上游的已播放语音位置不包含补齐静音。纯动作等待 PB 完成回执；scheduled 只是已安排。
+`robot_perform` 参数：`gesture`、`expression`（当前设备枚举，none 表示不使用）、`duration_ms`（200～3000）、`timing`（before_speech/with_speech/after_speech）、可选 `speak`。一轮最多一个表现计划；说话同时执行的轨迹和音频共用 PB/epoch，必要时补静音尾段维持设备时间轴，回传上游的已播放语音位置不包含补齐静音。纯动作受理后在后台等待 PB 回执。
 
-新的外部提醒调度器默认每 5 秒轮询，由 `scheduler.external_poll_interval_sec` 调整（1～60）。只在一个实例启用，`DESKBOT_SCHEDULER_ENABLED=0` 可关闭。提醒通过连接中的 Flecket 发起新回复，真正播完才完成；用户交互、离线、打断时重试，默认超过 5 分钟未能播报的提醒按现有过期规则记为失败。重启会恢复未完成的 running 任务。不会调用旧 ChatService 或本地 TTS。开启「见面主动招呼」后，Flecket 和 MOSS Live 在会话空闲、有近期人脸画面且距最近对话超过 30 分钟时，可按设备提示词发起一句问候；同一次持续入镜只问候一次。
+提醒调度器默认每秒检查一次，可用 `scheduler.external_poll_interval_sec` 调整（1～60 秒）。仅启用一个实例，`DESKBOT_SCHEDULER_ENABLED=0` 可关闭。每批最多领取 10 台设备各一条提醒。离线、忙碌或中断时按 2、4、8、16、30 秒退避，之后每 30 秒重试。原计划与重试时间分开保存。默认超过 5 分钟未送达记为失效，发生过播报错误则保留失败结果。周期提醒跳到下一次。重启或领取超时会释放未完成任务，旧回执不能覆盖新一轮状态。
+
+设备必须在线、启用定时提醒且有可用的外部语音服务。Flecket 优先复用空闲会话。MOSS Live 或关闭自动回复时使用独立的临时播报连接，不上传麦克风和摄像头数据。收到设备播完回执才标记成功。
+
+开启「见面主动招呼」后，Flecket 和 MOSS Live 在会话空闲、有近期人脸画面且距最近对话超过 30 分钟时，可按设备提示词发起一句问候；同一次持续入镜只问候一次。
 
 媒体页面 `/my/media`，API：`GET/POST /api/device-media`、`GET /api/device-media/{id}/file`、`DELETE /api/device-media/{id}`、`POST /api/device-media/control`。均校验当前用户的设备归属。资源按设备隔离，Agent 使用 id 访问，不能传任意本地路径或下载 URL。上传上限 5 MB，音乐保留前 3 分钟，最多 100 个资源；ffmpeg 仅启用受限本地媒体格式。
 
-MOSS Live 继续提供直接语音桥接，以上 Agent 工具和主动提醒目前接在 Flecket。旧本地 TTS、场景口播入口 `/api/device_tts`、`/api/scene_playbook/run` 返回 410；直接舵机、表情、PB 播放接口继续可用。
+Flecket 支持通过 Agent 工具管理提醒。MOSS Live 可播报已设置的提醒，使用网页管理计划。旧本地 TTS、场景口播入口 `/api/device_tts`、`/api/scene_playbook/run` 返回 410；直接舵机、表情、PB 播放接口继续可用。
 
 ---
 

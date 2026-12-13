@@ -24,6 +24,7 @@ class AgentTools:
         self.device_id, self.bridge = device_id, bridge
 
     def schemas(self):
+        wait = {"type": "boolean", "description": "后续工具需要本次真实结果时设为 true，单独登记默认后台处理"}
         tools = [
             function("memory_search", "查找当前已确认说话人的有效记忆。只返回提炼的事实。", {
                 "query": {"type": "string", "maxLength": 100},
@@ -43,13 +44,14 @@ class AgentTools:
                 "expected_version": {"type": "integer"},
             }, ["entry_ids","expected_version"]),
             function("schedule_task", "服务端工具：创建、查询、修改、删除本设备的定时提醒。时间按北京时间。"
-                     "用户要求提醒时必须创建成功后再答应。create 要 task、task_kind 和 cron 或 delay_seconds/delay_minutes。"
-                     "cron 是五段分时日月周；once 一次性，recurring 周期性。"
-                     "update 也支持相对延迟，从现在重新计时；cron、delay_minutes、delay_seconds 只能选一个。"
+                     "用户要求提醒时必须创建成功后再答应。create 要 task、task_kind 和一个时间参数。"
+                     "once 用 run_at 完整年月日时分秒或 delay_seconds/delay_minutes。recurring 只用五段 cron 分时日月周。"
+                     "update 也支持相对延迟，从现在重新计时；run_at、cron、delay_minutes、delay_seconds 只能选一个。"
                      "list 可用 limit/offset 翻页；操作已有提醒前先查询真实 id。", {
                 "action": {"type": "string", "enum": ["create", "list", "get", "update", "delete"]},
                 "task": {"type": "string", "maxLength": 1000},
                 "task_kind": {"type": "string", "enum": ["once", "recurring"]},
+                "run_at": {"type": "string", "description": "北京时间 YYYY-MM-DD HH:mm:ss，或带时区的 ISO 日期时间"},
                 "cron": {"type": "string"}, "delay_minutes": {"type": "number", "minimum": 0.1},
                 "delay_seconds": {"type": "number", "minimum": 1}, "id": {"type": "string"},
                 "enabled": {"type": "boolean"},
@@ -62,12 +64,14 @@ class AgentTools:
                      "只对应本轮声音，不代表镜头中的人；unknown 表示未匹配，不能猜姓名。", {}),
             function("register_face", "用户要求记住自己的脸时，把当前人脸注册或更新到本设备人物档案。"
                      "name 必须来自用户告知。多人时先 recognize_face，从 track_id 选定 face_id，不能猜。不能按同名合并档案。", {
+                "wait_for_result": wait,
                 "name": {"type": "string", "minLength": 1, "maxLength": 64},
                 "face_id": {"type": "integer", "minimum": 0},
                 "person_id": {"type": "string"},
             }, ["name"]),
             function("register_voiceprint", "用户要求记住自己的声音时，用本轮声音注册或更新本设备声纹档案。"
                      "name 必须来自用户告知；不会使用上一轮声音。样本不足时请用户说一句完整的话再试。不能按同名合并档案。", {
+                "wait_for_result": wait,
                 "name": {"type": "string", "minLength": 1, "maxLength": 64},
                 "person_id": {"type": "string"},
             }, ["name"]),
@@ -99,6 +103,7 @@ class AgentTools:
                 "name": {"type": "string"}, "room": {"type": "string"}, "did": {"type": "string"},
                 "key": {"type": "string"}, "value": {"description": "要设置的属性值"},
                 "args": {"type": "array", "items": {}}, "scene_id": {"type": "string"},
+                "background": {"type": "boolean", "description": "仅独立查询 props 的单个 key 并希望稍后告知时设为 true，后续操作依赖结果时禁止使用"},
             }, ["action"]))
         entry = self.bridge.hub._devices.get(self.device_id)
         disabled = self.preferences.disabled_tools
@@ -115,6 +120,8 @@ class AgentTools:
         ) if self.preferences.memory else ""
         rules = [
             "仅使用本轮提供的工具，根据实际执行结果回答。", memory_rules,
+            "accepted 或 scheduled 只表示受理，可以说正在处理，不得声称已完成，不要重复调用。"
+            "控制成功一般不另行通知，后台登记、同步和独立属性查询会稍后报告。",
             "默认保留执行后的简短回答；只有用户明确要求安静、不说话时，才把本轮每个工具的 speak 都设为 false。"
             "speak=false 只影响口播，不改变成功或失败结果，不能把失败当成功。",
         ]
@@ -124,8 +131,8 @@ class AgentTools:
             rules.append("用 recognize_voiceprint 查询本轮说话人。用户要求记住声音时调用 register_voiceprint。")
         if self.preferences.face and self.preferences.voiceprint:
             rules.append("用户说记住我并给出姓名时，先确认是否同时登记声音和人脸。获同意后请本人单独正对镜头连续说两三秒，"
-                         "先调用 register_voiceprint，成功后同轮用返回的 person_id 调用 register_face。"
-                         "有多人时不联合登记。分别说明录入结果。可引导用户再说不同句子或稍微转头补录。")
+                         "先调用 register_voiceprint 并设 wait_for_result=true，成功后同轮用返回的 person_id 调用 register_face。"
+                         "有多人时不联合登记。仅在取得真实结果后说明录入结果。可引导用户再说不同句子或稍微转头补录。")
         if self.preferences.face or self.preferences.voiceprint:
             rules.append("登记姓名只采用用户明确告知的内容。memory_status=pending 表示识别档案已保存、人物资料关联待完成。")
         if self.preferences.reminders:
@@ -142,10 +149,48 @@ class AgentTools:
         if not isinstance(speak, bool):
             return {"ok": False, "error": "speak 必须为布尔值"}
         clean = arguments if name in {"play_music", "show_image"} else {k: v for k, v in arguments.items() if k != "speak"}
-        result = await self._execute(name, clean, **context)
+        jobs = getattr(self.bridge, "background", None)
+        generation = context["generation"]
+        if not self.bridge._current(generation):
+            return {"ok": False, "status": "cancelled", "speak": speak}
+        if name in {"register_face", "register_voiceprint"}:
+            wait = clean.pop("wait_for_result", False)
+            if type(wait) is not bool or not isinstance(clean.get("name"), str) or not 1 <= len(clean["name"].strip()) <= 64:
+                return {"ok": False, "error": "登记参数无效", "speak": speak}
+            if jobs and not wait:
+                return jobs.submit(name, lambda: self._execute(name, clean, **context), speak=speak,
+                                   lane="enrollment", report_success=True)
+        if name == "miot":
+            background = clean.pop("background", False)
+            action = clean.get("action")
+            if type(background) is not bool or (background and action != "props"):
+                return {"ok": False, "error": "仅独立属性查询支持 background", "speak": speak}
+            if jobs and action in ("get", "props") and not background:
+                await jobs.wait_for_writes("miot")
+            if jobs and (action in ("set", "action", "run_scene", "sync") or background):
+                from deskbot_server.service.miot_tools import execute_miot_tool
+
+                target = clean.get("did") or clean.get("name")
+                if ((action in ("set", "action", "props") and not target)
+                        or (background and not clean.get("key"))
+                        or (action in ("set", "action") and not clean.get("key"))
+                        or (action == "set" and "value" not in clean)
+                        or (action == "run_scene" and not (clean.get("scene_id") or clean.get("name")))):
+                    return {"ok": False, "error": "请提供真实米家设备、属性或场景", "speak": speak}
+                key = ("miot", str(target), str(clean.get("room")), str(clean.get("key"))) if action == "set" else None
+                return jobs.submit(name, lambda: asyncio.to_thread(execute_miot_tool, clean, device_id=self.device_id),
+                                   action=action, speak=speak, lane="miot", replace=key,
+                                   report_success=action in ("sync", "props"))
+        if jobs and name in ("play_music", "show_image", "stop_media"):
+            try:
+                result = await self.bridge.media_tool(name, arguments, generation=generation, defer=True)
+            except ValueError as exc:
+                result = {"ok": False, "error": str(exc)}
+            return {**result, "speak": speak}
+        result = await self._execute(name, clean, **context, speak=speak)
         return {**result, "speak": speak}
 
-    async def _execute(self, name, arguments, *, call_id, response_id, generation):
+    async def _execute(self, name, arguments, *, call_id, response_id, generation, speak=True):
         if not self.bridge._current(generation):
             return {"ok": False, "status": "cancelled", "error": "本轮已被打断或设备已重连"}
         try:
@@ -180,7 +225,17 @@ class AgentTools:
                 if (action not in ("get", "set", "adjust") or type(value) is not int or not -100 <= value <= 100
                         or (action != "get" and "value" not in arguments) or (action == "set" and value < 0)):
                     raise ValueError("音量参数无效")
-                return await self.bridge.rom_command("volume", {"action": action, "value": value})
+                jobs = getattr(self.bridge, "background", None)
+                command = {"action": action, "value": value}
+                if jobs and action != "get":
+                    return jobs.submit(name, lambda: self.bridge.rom_command("volume", command),
+                                       action=action, lane="volume", speak=speak,
+                                       replace="volume" if action == "set" else None)
+                if jobs:
+                    await jobs.wait_for_writes("volume")
+                    if not self.bridge._current(generation):
+                        return {"ok": False, "status": "cancelled"}
+                return await self.bridge.rom_command("volume", command)
             if name in {"media_list", "play_music", "show_image", "stop_media"}:
                 return await self.bridge.media_tool(name, arguments, generation=generation)
             return {"ok": False, "error": "当前设备未提供此工具"}

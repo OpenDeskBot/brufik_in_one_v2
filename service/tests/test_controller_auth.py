@@ -422,3 +422,24 @@ def test_server_flash_controls_are_removed(api_client):
     with pytest.raises(WebSocketDisconnect):
         with api_client.websocket_connect("/api/flash/serial/ws"):
             pytest.fail("Server serial WebSocket is still available")
+
+
+def test_reminder_edit_preview_and_device_isolation(api_client):
+    _login(api_client, current_device_id="device-owner")
+    path = "/app/api/scheduled-tasks"
+    preview = AsyncMock(return_value={"ok": True})
+    runtime.get_runtime().scheduler = SimpleNamespace(preview=preview)
+    body = {"description": "休息", "task_kind": "once", "run_at": "2099-12-31 09:00"}
+    response = api_client.post(path, json=body)
+    assert response.status_code == 200, response.text
+    url = path + "/" + response.json()["task"]["id"]
+    assert api_client.patch(url, json={"enabled": "false"}).status_code == 400
+    assert api_client.patch(url, json={"enabled": False}).json()["task"]["enabled"] is False
+    assert api_client.patch(url, json={"description": "喝水"}).json()["task"]["description"] == "喝水"
+    assert api_client.post(url + "/preview", json={}).status_code == 200
+    assert api_client.get(path).json()["tasks"][0]["enabled"] is False
+    _login(api_client, user_id="other", current_device_id="device-other")
+    assert api_client.post(url + "/preview", json={}).status_code == 404
+    assert api_client.patch(url, json={"enabled": True}).status_code == 404
+    assert api_client.delete(url).status_code == 404
+    preview.assert_awaited_once()

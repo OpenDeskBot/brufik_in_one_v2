@@ -121,6 +121,17 @@ class ScheduledTask(Base):
     executed_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
 
 
+class ReminderDelivery(Base):
+    """Retry and lease metadata for one occurrence, separate from its scheduled time."""
+    __tablename__ = "reminder_delivery"
+
+    task_id: Mapped[str] = mapped_column(ForeignKey("scheduled_tasks.id", ondelete="CASCADE"), primary_key=True)
+    token: Mapped[str | None]
+    lease_until: Mapped[datetime | None]
+    next_retry_at: Mapped[datetime | None]
+    attempts: Mapped[int] = mapped_column(default=0)
+
+
 class DeviceProfileFace(Base):
     """设备已注册人脸档案（原 face_profiles.json 迁入）。"""
 

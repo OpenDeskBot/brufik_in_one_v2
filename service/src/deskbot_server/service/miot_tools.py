@@ -106,6 +106,8 @@ def execute_miot_tool(raw: dict[str, Any], *, device_id: str) -> dict[str, Any]:
             else:
                 keys = [str(keys_raw)]
             results = ms._run(lambda s: s.get_properties(dev["did"], keys), device_id=device_id)
+            if keys and len(keys) == len(results) == 1 and isinstance(results[0], dict):
+                results[0] = {**results[0], "key": keys[0]}
             ms.annotate_miot_results(results)
             failed = _first_failure(results)
             out: dict[str, Any] = {

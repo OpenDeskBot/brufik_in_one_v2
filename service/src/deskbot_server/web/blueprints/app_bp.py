@@ -34,8 +34,11 @@ from deskbot_server.service.miot_service import (
 from deskbot_server.service.miot_service import unbind as miot_unbind
 from deskbot_server.service.scheduled_task_service import (
     count_scheduled_tasks_for_device,
+    create_scheduled_task,
     delete_scheduled_task,
+    get_scheduled_task,
     list_scheduled_tasks_for_device,
+    update_scheduled_task,
 )
 from deskbot_server.service.user_service import UserService
 from deskbot_server.service.voice_profile_service import (
@@ -466,6 +469,56 @@ def api_manage_memory_entry(request: Request, user: RequireUser, person_id: str)
         return jsonify({"ok": False, "error": str(exc)}), 400
 
 
+@router.post("/api/scheduled-tasks")
+@router.patch("/api/scheduled-tasks/{task_id}")
+@access("user")
+def api_save_reminder(request: Request, user: RequireUser, task_id: str | None = None):
+    did, error = _require_owned_device_id(request, user)
+    if error:
+        return error
+    data = get_json(request, silent=True)
+    allowed = {"description", "task_kind", "run_at", "cron", "enabled"}
+    if not isinstance(data, dict) or not data or set(data) - allowed:
+        return jsonify({"ok": False, "error": "提醒参数不正确"}), 400
+    if any(type(v) is not (bool if k == "enabled" else str) for k, v in data.items()):
+        return jsonify({"ok": False, "error": "提醒参数类型不正确"}), 400
+    try:
+        if request.method == "POST":
+            if "enabled" in data or not data.get("description") or not data.get("task_kind"):
+                raise ValueError("请填写提醒类型和内容")
+            item = create_scheduled_task(did, **data)
+        else:
+            item = update_scheduled_task(task_id, device_id=did, **data)
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    if not item:
+        return jsonify({"ok": False, "error": "提醒不存在"}), 404
+    return jsonify({"ok": True, "task": item})
+
+
+@router.post("/api/scheduled-tasks/{task_id}/preview")
+@access("user")
+async def api_preview_reminder(request: Request, user: RequireUser, task_id: str):
+    from deskbot_server.controller.runtime import get_runtime
+    from deskbot_server.utils.async_helpers import run_blocking
+
+    if request.headers.get("content-type", "").split(";")[0].strip().lower() != "application/json":
+        return jsonify({"ok": False, "error": "试播请求需要 JSON"}), 415
+    did, error = await run_blocking(_require_owned_device_id, request, user)
+    if error:
+        return error
+    item = await run_blocking(get_scheduled_task, task_id, device_id=did)
+    if not item:
+        return jsonify({"ok": False, "error": "提醒不存在"}), 404
+    scheduler = get_runtime().scheduler
+    if not scheduler:
+        return jsonify({"ok": False, "error": "提醒服务未启用"}), 409
+    result = await scheduler.preview(item)
+    if not result.get("ok"):
+        return jsonify({"ok": False, "error": result.get("error") or "设备未确认播完"}), 409
+    return jsonify({"ok": True})
+
+
 @router.delete("/api/scheduled-tasks/{task_id}")
 @access('user')
 def api_delete_scheduled_task(request: Request, user: RequireUser, task_id: str):
@@ -474,7 +527,11 @@ def api_delete_scheduled_task(request: Request, user: RequireUser, task_id: str)
         return jsonify({"ok": False, "error": "请先选择设备"}), 400
     if not UserService().user_owns_device(user.id, device_id):
         return jsonify({"ok": False, "error": "设备不属于当前账号"}), 403
-    if not delete_scheduled_task(task_id, device_id=device_id):
+    try:
+        removed = delete_scheduled_task(task_id, device_id=device_id)
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 409
+    if not removed:
         return jsonify({"ok": False, "error": "任务不存在"}), 404
     return jsonify({"ok": True})
 

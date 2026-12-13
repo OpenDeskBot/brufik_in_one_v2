@@ -33,16 +33,17 @@ def _batch1_schemas() -> list[dict[str, Any]]:
         _fn(
             "schedule_task",
             "定时/提醒任务增删改查（北京时间东八区）。**用户要求定时/提醒时必须调用，禁止仅口头答应。**"
-            "action=create 时用 task + task_kind(once/recurring) + cron 或 delay_minutes；"
-            "cron 为「分 时 日 月 周」五段，如每天8点 \"0 8 * * *\"、明天9点 \"0 9 <明日日期> <明日月份> *\"；"
-            "其余 action 用 id（update 可带 task/cron/enabled）。创建无需 session_id。",
+            "create 需要 task 和 task_kind。once 使用 run_at 完整日期时间或相对延迟，recurring 使用五段 cron。"
+            "get、update、delete 需要 id。更改类型时同时提供新类型和新时间。",
             ["action"],
             {
                 "action": {"type": "string", "enum": ["create", "list", "get", "update", "delete"], "description": "操作类型"},
                 "task": {"type": "string", "description": "提醒内容（create/update）"},
                 "task_kind": {"type": "string", "enum": ["once", "recurring"], "description": "once 一次性 / recurring 周期性（create 必填）"},
-                "cron": {"type": "string", "description": "五段 cron（分 时 日 月 周），与 delay_minutes 二选一"},
-                "delay_minutes": {"type": "integer", "description": "相对延迟分钟数（如「两分钟」→ 2），与 cron 二选一"},
+                "run_at": {"type": "string", "description": "一次性提醒，北京时间 YYYY-MM-DD HH:mm:ss"},
+                "delay_seconds": {"type": "number", "description": "相对延迟秒数"},
+                "cron": {"type": "string", "description": "周期提醒五段 cron（分 时 日 月 周）"},
+                "delay_minutes": {"type": "integer", "description": "一次性提醒的相对延迟分钟数，不能与其他时间参数并用"},
                 "id": {"type": "string", "description": "任务 id（get/update/delete 用）"},
                 "enabled": {"type": "boolean", "description": "update 时是否启用"},
             },

@@ -3,7 +3,17 @@
 {% block extra_head %}<script src="{{ url_for('static', filename='vendor/vue.global.prod.min.js') }}"></script>
 <style>
 .reminder-scroll{overflow-x:auto;border:var(--bw) solid var(--line);border-radius:var(--r);background:var(--panel)}
-.reminder-table{min-width:620px}
+.reminder-table{min-width:760px}
+.reminder-editor{color:var(--ink);background:var(--panel);border:var(--bw) solid var(--line);border-radius:var(--r);width:min(440px,90vw);padding:22px}
+.reminder-editor::backdrop{background:#10182866}
+.reminder-editor form,.reminder-editor label{display:grid;gap:10px}
+.reminder-editor form{gap:16px}
+.reminder-editor h2,.reminder-editor p{margin:0}
+.reminder-editor small{color:var(--dim)}
+.reminder-editor textarea{resize:vertical}
+.reminder-actions{display:flex;gap:6px;flex-wrap:wrap;min-width:168px}
+.reminder-actions .btn{font-size:13px;padding:5px 9px}
+.reminder-editor .tinput{width:100%;box-sizing:border-box}
 .reminder-table code{white-space:pre;font-family:var(--mono)}
 .reminder-table small{display:block;color:var(--dim);margin-top:4px}
 .reminder-table .reminder-content{min-width:9em;overflow-wrap:anywhere;white-space:pre-wrap}
@@ -12,21 +22,42 @@
 {% endblock %}
 {% block content %}
 <div id="remindersApp">
-  <div class="pagehd"><div><h1>提醒</h1><p v-if="total">共 [[ total ]] 条 · 北京时间</p></div></div>
+  <div class="pagehd"><div><h1>提醒</h1><p v-if="total">共 [[ total ]] 条 · 北京时间</p></div>
+    <button class="btn primary" v-if="!noDevice" :disabled="!!busyAction" @click="edit()">＋ 新增提醒</button>
+  </div>
+  <dialog class="reminder-editor" ref="editor" @close="closeEditor">
+    <form @submit.prevent="save">
+      <h2>[[ draft.id?'编辑提醒':'新增提醒' ]]</h2>
+      <label>提醒内容<textarea v-model.trim="draft.description" maxlength="1000" class="tinput" rows="3" placeholder="例如，起来活动一下" required></textarea></label>
+      <label>类型<select class="tinput" v-model="draft.task_kind">
+        <option value="once">一次性提醒</option><option value="recurring">周期性提醒</option>
+      </select></label>
+      <label v-if="draft.task_kind==='once'">提醒时间（北京时间）
+        <input type="datetime-local" class="tinput" step="1" v-model="draft.run_at" required>
+      </label>
+      <label v-else>Cron 表达式（北京时间）
+        <input class="tinput" v-model.trim="draft.cron" required maxlength="128" placeholder="0 9 * * 1-5">
+        <small>依次填写分、时、日、月、周。工作日早上 9 点可填 0 9 * * 1-5。</small>
+      </label>
+      <p v-if="msg" role="alert">[[ msg ]]</p>
+      <div class="btngroup"><button type="button" class="btn ghost" @click="$refs.editor.close()">取消</button>
+        <button type="submit" class="btn primary" :disabled="!!busyAction || !draft.description">保存</button></div>
+    </form>
+  </dialog>
   <p v-if="noDevice">请先在顶栏选择设备。</p>
   <p v-else-if="loading" role="status">正在读取提醒…</p>
   <button v-else-if="loadError" class="btn" @click="load(page)">重试加载</button>
-  <p v-else-if="!total">还没有提醒。试着对小歪说“十分钟后提醒我起来活动”。</p>
+  <p v-else-if="!total">还没有提醒。点击“新增提醒”设置时间和内容。</p>
   <div v-if="tasks.length" class="reminder-scroll">
     <table class="devtable reminder-table" aria-label="提醒列表">
       <thead><tr>
-        <th scope="col">类型</th><th scope="col">Cron 表达式</th><th scope="col">提醒内容</th>
+        <th scope="col">类型</th><th scope="col">时间 / Cron 表达式</th><th scope="col">提醒内容</th>
         <th scope="col">是否启用</th><th scope="col">执行状态</th><th scope="col">操作</th>
       </tr></thead>
       <tbody><tr v-for="t in tasks" :key="t.id">
         <td>[[ t.task_kind==='once' ? '一次性提醒' : '周期性提醒' ]]</td>
-        <td><code>[[ t.cron_expr || t.cron ]]</code>
-          <small v-if="t.task_kind==='once'">计划时间　[[ t.next_run_at ]]</small>
+        <td><code v-if="t.task_kind==='recurring'">[[ t.cron_expr ]]</code>
+          <span v-if="t.task_kind==='once'">[[ t.next_run_at ]]</span>
           <small v-else-if="t.enabled">下次提醒　[[ t.next_run_at ]]</small>
         </td>
         <td class="reminder-content">[[ t.description ]]</td>
@@ -37,7 +68,12 @@
           <small v-if="t.executed_at && t.last_outcome!=='expired'">执行时间　[[ t.executed_at ]]</small>
           <small v-if="t.result_summary">[[ t.result_summary ]]</small>
         </td>
-        <td><button :disabled="loading || !!busyAction" class="btn ghost" @click="del(t)">删除</button></td>
+        <td><div class="reminder-actions">
+          <button :disabled="locked(t)" class="btn ghost" @click="edit(t)">编辑</button>
+          <button v-if="t.status==='active'" :disabled="locked(t)" class="btn ghost" @click="applyToggle(t)">[[ t.enabled?'暂停':'恢复' ]]</button>
+          <button :disabled="locked(t)" class="btn ghost" @click="applyPreview(t)">[[ previewId===t.id?'试播中…':'立即试播' ]]</button>
+          <button :disabled="locked(t)" class="btn ghost" @click="del(t)">删除</button>
+        </div></td>
       </tr></tbody>
     </table>
   </div>
@@ -53,8 +89,48 @@
 <script>
 Vue.createApp({
   delimiters:['[[',']]'],
-  data(){return {tasks:[], page:1, pages:1, total:0, noDevice:!{{ nav_current_device_id|tojson }}, msg:''};},
+  data(){return {draft:{},editing:false,previewId:'',seq:0,tasks:[], page:1, pages:1, total:0, noDevice:!{{ nav_current_device_id|tojson }}, msg:''};},
   methods:{
+    locked(t){return this.loading || !!this.busyAction || t.status==='running';},
+    edit(t){
+      this.msg='';this.editing=true;
+      this.original=t;
+      this.draft={id:t?.id||'',description:t?.description||'',task_kind:t?.task_kind||'once',
+        run_at:t?.run_at?.replace(' ','T')||'',cron:t?.cron_expr||'0 9 * * *',enabled:t?.enabled,status:t?.status};
+      this.$refs.editor.showModal();
+    },
+    closeEditor(){this.editing=false;window.DeskbotUI?.clean();},
+    async save(){
+      const d=this.draft,once=d.task_kind==='once';
+      const body={description:d.description},original=this.original;
+      const time=d.run_at.length===16?d.run_at+':00':d.run_at;
+      const changed=!original || d.status!=='active' || d.task_kind!==original.task_kind ||
+        (once?time.replace('T',' ')!==original.run_at:d.cron!==original.cron_expr);
+      if(changed){
+        body.task_kind=d.task_kind;
+        if(once)body.run_at=time;else body.cron=d.cron;
+        if(d.status==='active')body.enabled=d.enabled;
+      }
+      const r=await fetch('/app/api/scheduled-tasks'+(d.id?'/'+encodeURIComponent(d.id):''),{
+        method:d.id?'PATCH':'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)});
+      const result=await r.json();
+      this.$refs.editor.close();
+      await this.load();
+      this.msg=result.task.deduped?'相同提醒已经存在。':!result.task.enabled?'已保存，提醒仍处于暂停状态。':'已保存，下次提醒时间为 '+result.task.next_run_at;
+    },
+    async applyToggle(t){
+      await fetch('/app/api/scheduled-tasks/'+encodeURIComponent(t.id),{method:'PATCH',
+        headers:{'Content-Type':'application/json'},body:JSON.stringify({enabled:!t.enabled})});
+      await this.load();
+    },
+    async applyPreview(t){
+      if(!confirm('现在让机器人播报这条提醒？原计划保持不变。'))return;
+      this.previewId=t.id;
+      try{
+        await fetch('/app/api/scheduled-tasks/'+encodeURIComponent(t.id)+'/preview',{method:'POST',headers:{'Content-Type':'application/json'},body:'{}'});
+        this.msg='设备已确认试播完成，原计划保持不变。';
+      }finally{this.previewId='';}
+    },
     outcomeLabel(status){
       return {completed:'已完成', expired:'已失效', failed:'失败'}[status] || '状态未知';
     },
@@ -66,9 +142,12 @@ Vue.createApp({
       }
       return t.status==='running' ? '执行中' : this.outcomeLabel(t.status);
     },
-    async load(page=this.page){
+    async load(page=this.page){return this.refresh(page);},
+    async refresh(page=this.page){
       if(this.noDevice) return;
+      const seq=++this.seq;
       const d = await (await fetch('/app/api/scheduled-tasks?page='+page)).json();
+      if(seq!==this.seq)return;
       this.tasks=d.tasks; this.page=d.page; this.pages=d.total_pages; this.total=d.total;
     },
     async del(t){
@@ -77,7 +156,15 @@ Vue.createApp({
       await this.load();
     }
   },
-  mounted(){this.load();}
+  mounted(){
+    this.load();
+    if(!this.noDevice)this.timer=setInterval(async()=>{
+      if(this.loading||this.editing||this.busyAction||this.refreshing||document.hidden)return;
+      this.refreshing=true;
+      try{await this.refresh();}catch(e){this.msg=e.message;}finally{this.refreshing=false;}
+    },5000);
+  },
+  beforeUnmount(){clearInterval(this.timer);this.seq++;}
 }).mount('#remindersApp');
 </script>
 {% endblock %}

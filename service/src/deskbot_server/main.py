@@ -55,7 +55,7 @@ def build_runtime() -> AppRuntime:
         bus_service=bus_service,
         device_ws=device_ws,
         perception_services=build_perception_services(),
-        scheduler=ExternalReminderScheduler(device_ws, interval=(config.get("scheduler") or {}).get("external_poll_interval_sec", 5))
+        scheduler=ExternalReminderScheduler(device_ws, interval=(config.get("scheduler") or {}).get("external_poll_interval_sec", 1))
         if (config.get("scheduler") or {}).get("enabled", True) else None,
     )
 

@@ -368,3 +368,12 @@ def test_provider_prompts_include_clock_with_memory_disabled(monkeypatch):
         assert value._event_instructions(event).endswith("本轮时间")
         await value.close()
     asyncio.run(run())
+
+
+def test_missing_voice_job_returns_without_polling(perception):
+    async def run():
+        value = agent()
+        value.bridge.voiceprint = SimpleNamespace(submitted_turn=None, task=None)
+        result = await asyncio.wait_for(execute(value, "recognize_voiceprint"), 0.3)
+        assert not result["ok"]
+    asyncio.run(run())

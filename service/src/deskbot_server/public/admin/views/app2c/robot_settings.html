@@ -167,10 +167,10 @@
     </fieldset>
     <fieldset class="agent-unit" :disabled="noDevice || !!busyAction">
       <legend>工具设置</legend>
-      <small v-if="conversation.provider==='moss-live'" class="cap-hint">MOSS Live 支持记忆上下文。其余工具可在选择并保存 Flecket 后启用。</small>
+      <small v-if="conversation.provider==='moss-live'" class="cap-hint">MOSS Live 支持记忆上下文和已设提醒播报。其余工具可在选择并保存 Flecket 后启用。</small>
       <div class="agent-tools-grid">
         <div v-for="tool in toolOptions" :key="tool.key">
-          <label><input type="checkbox" v-model="agentDraft[tool.key]" :disabled="tool.key!=='memory' && conversation.provider!=='flecket'"> [[ tool.label ]]</label>
+          <label><input type="checkbox" v-model="agentDraft[tool.key]" :disabled="!['memory','reminders'].includes(tool.key) && conversation.provider!=='flecket'"> [[ tool.label ]]</label>
           <small class="cap-hint">[[ tool.hint ]]</small>
         </div>
       </div>
@@ -211,7 +211,7 @@ createApp({
       toolOptions:[
         {key:'memory',label:'记忆',hint:'开启后使用公共记忆和已确认说话人的资料。关闭后停止新增和使用，不删除已有记忆。'},
         {key:'miot',label:'米家',hint:'同步、查询和控制已绑定的米家设备，执行场景。'},
-        {key:'reminders',label:'定时提醒',hint:'创建、查询、修改或删除本设备的提醒。'},
+        {key:'reminders',label:'定时提醒',hint:'控制提醒播报，关闭自动回复后仍可播报。Flecket 还支持语音管理提醒。'},
         {key:'face',label:'人脸查询与登记',hint:'单人稳定入镜后自动保存人脸特征，可在“认识的人”中改名或删除。'},
         {key:'voiceprint',label:'声纹查询与登记',hint:'多次说话后自动保存声纹特征，与人脸分开建档，可改名或删除。'},
         {key:'performance',label:'动作与表情',hint:'执行设备已有的动作和表情，可配合语音播放。'},
@@ -361,7 +361,7 @@ createApp({
       const body=system ? {persona:this.agentDraft.persona} : proactive ? {
         face_greeting:this.agentDraft.face_greeting,face_greeting_prompt:this.agentDraft.face_greeting_prompt
       } : Object.fromEntries(
-        this.toolOptions.filter(tool=>tool.key==='memory' || this.conversation.provider==='flecket')
+        this.toolOptions.filter(tool=>['memory','reminders'].includes(tool.key) || this.conversation.provider==='flecket')
           .map(tool=>[tool.key,this.agentDraft[tool.key]]));
       if(!system && !proactive) for(const key of ['memory_auto','memory_care','memory_sensitive']) body[key]=this.agentDraft[key];
       this.err=''; this.msg='';

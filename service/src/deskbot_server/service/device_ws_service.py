@@ -436,7 +436,7 @@ class DeviceWsService(metaclass=SingletonMeta):
                 await asyncio.to_thread(update_volume, device_id, result["volume"])
             return result
         except TimeoutError:
-            return {"ok": False, "error": "设备未在时限内确认指令"}
+            return {"ok": False, "status": "timeout", "error": "设备未在时限内确认指令"}
         finally:
             entry.rom_waiters.pop(command_id, None)
 

@@ -229,7 +229,6 @@ def test_scheduler_uses_external_agent_and_only_completes_after_playback(monkeyp
     monkeypatch.setattr(scheduled_task_service, "cst_now", lambda: now+timedelta(seconds=2))
     announce = AsyncMock(return_value={"ok": played})
     hub = SimpleNamespace(_devices={"robot": SimpleNamespace(conversation_session=SimpleNamespace(announce=announce))})
-    monkeypatch.setattr("deskbot_server.service.application.external_reminder_scheduler.get_auto_reply", lambda did: True)
 
     async def run():
         scheduler = ExternalReminderScheduler(hub)

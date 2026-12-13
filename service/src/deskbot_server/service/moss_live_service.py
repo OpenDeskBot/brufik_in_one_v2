@@ -94,6 +94,7 @@ class MossLiveBridge:
         self._last_face_seen = 0.0
         self._greet_after = 0.0
         self._speech_active = False
+        self._reminder_pending = False
         self.memory = MemorySession(device_id, enabled=self.agent_preferences.memory,
                                     auto=self.agent_preferences.memory_auto, sensitive=self.agent_preferences.memory_sensitive)
         self._memory_unsubscribe = None
@@ -252,7 +253,7 @@ class MossLiveBridge:
                 last_ping = time.monotonic()
 
     def _greeting_idle(self):
-        if self.closed or not self.ready or self.runs or self._speech_active:
+        if self.closed or not self.ready or self.runs or self._speech_active or self._reminder_pending:
             return False
         return self.provider != "flecket" or (not self._announcements and self.client.idle())
 
@@ -535,6 +536,10 @@ class MossLiveBridge:
         # finishes. This tail is silence, never additional generated speech.
         while run.stream and run.output_ms < self._minimum_audio_ms(run):
             await append(bytes(min(80, self._minimum_audio_ms(run) - run.output_ms) * 32))
+        if run.announcement and not run.stream:
+            self._playback_finished(run, False)
+            self._retire(run)
+            return
         if run.stream:
             outcome = await run.stream.finish()
             if outcome.status != PlaybackStatus.COMPLETED:
@@ -671,6 +676,9 @@ class FlecketBridge(MossLiveBridge):
         self.client.robot_tool = self.performances.schema() if self.agent_preferences.performance else None
         self.client.performance_handler = self._handle_performance if self.client.robot_tool else None
         self.client.robot_instructions = ROBOT_TOOL_INSTRUCTIONS if self.client.robot_tool else ""
+        from deskbot_server.service.application.background_tools import BackgroundTools
+
+        self.background = BackgroundTools(self)
         self.agent_tools = AgentTools(device_id, self, self.agent_preferences)
         self.client.agent_tools = self.agent_tools.schemas()
         self.client.agent_instructions = self.agent_tools.instructions()
@@ -713,6 +721,9 @@ class FlecketBridge(MossLiveBridge):
         """An external Agent reminder succeeds only after the ROM played it."""
         from deskbot_server.service.system_event_service import reminder_event
         event = reminder_event(self.device_id, text, task_id=task_id, scheduled_at=scheduled_at)
+        return await self._announce_event(event, timeout=timeout)
+
+    async def _announce_event(self, event, *, timeout):
         if event.event_id in self._completed_reminders:
             return {"ok": True, "status": "completed", "deduplicated": True}
         if self.closed or not self.ready or not callable(getattr(self.client, "idle", None)) or not self.client.idle():
@@ -730,7 +741,7 @@ class FlecketBridge(MossLiveBridge):
                 return {"ok": False, "error": "设备正在交互"}
             async with asyncio.timeout(timeout):
                 result = await future
-                if result.get("ok"):
+                if result.get("ok") and event.event == "reminder_due":
                     self._completed_reminders.append(event.event_id)
                 return result
         except (TimeoutError, asyncio.CancelledError) as exc:
@@ -753,7 +764,7 @@ class FlecketBridge(MossLiveBridge):
     async def rom_command(self, op, arguments):
         return await self.hub.rom_command(self.device_id, op, arguments, expected_generation=self.generation)
 
-    async def media_tool(self, name, arguments, *, generation=None):
+    async def media_tool(self, name, arguments, *, generation=None, defer=False):
         from deskbot_server.dao import media_asset_store as store
         generation = getattr(self.client, "_input_generation", self._performance_generation) if generation is None else generation
         if name == "media_list":
@@ -764,6 +775,8 @@ class FlecketBridge(MossLiveBridge):
         if name == "stop_media":
             self._media_plans.clear()
             self._response_media.clear()
+            if defer:
+                return self.background.submit(name, self.media.stop, speak=arguments.get("speak", True), lane="media")
             return await self.media.stop()
         speak = arguments.get("speak", True)
         if not isinstance(speak, bool):
@@ -779,10 +792,16 @@ class FlecketBridge(MossLiveBridge):
             if type(duration) is not int or not 1000 <= duration <= 30000:
                 raise ValueError("图片展示时间需要 1000～30000 毫秒")
             if not speak:
+                if defer:
+                    return self.background.submit(name, lambda: self.media.show_image(asset_id, duration, generation=generation),
+                                                  speak=False, lane="media", replace="media")
                 return {**await self.media.show_image(asset_id, duration, generation=generation), "speak": False}
         elif name != "play_music" or item["kind"] != "music":
             raise ValueError("请选择音乐资源")
         elif not speak:
+            if defer:
+                return self.background.submit(name, lambda: self.media.start_music(asset_id, generation=generation),
+                                              speak=False, lane="media", replace="media")
             return {**await self.media.start_music(asset_id, generation=generation), "speak": False}
         if self._media_plans:
             raise ValueError("本轮已经安排了媒体播放")
@@ -822,15 +841,17 @@ class FlecketBridge(MossLiveBridge):
             self._plans[call_id] = (plan, generation, time.monotonic() + 20)
             result = {**plan.result("scheduled"), "performance_id": call_id}
         else:
-            try:
+            async def perform():
+                if not self._current(generation):
+                    return {"ok": False, "status": "cancelled"}
                 outcome = await self._play_motion(plan)
-            except asyncio.CancelledError:
-                if self.closed or self._performance_closed or self._current(generation):
-                    raise
-                return {**plan.result("cancelled"), "error": "本轮已被打断"}
-            result = plan.result("completed" if outcome.completed else outcome.status.value)
-            if not outcome.completed:
-                result["error"] = "设备未完成动作"
+                return plan.result("completed" if outcome.completed else outcome.status.value)
+
+            result = self.background.submit("robot_perform", perform, speak=False, lane="motion")
+            if not result["ok"]:
+                self._accepted_generation = None
+                return result
+            result = {**plan.result("scheduled"), **result}
         logger.info("[robot_perform] device_id=%s call_id=%s response_id=%s gesture=%s expression=%s timing=%s status=%s",
                     self.device_id, call_id, response_id, plan.gesture, plan.expression, plan.timing, result["status"])
         return result
@@ -924,8 +945,11 @@ class FlecketBridge(MossLiveBridge):
                 result = await self.media.start_music(plan["asset_id"], generation=plan["generation"])
             if not result.get("ok"):
                 self.media.status = {"state": "failed", "error": result.get("error") or "设备未确认媒体开始执行"}
-        except ValueError:
+        except (ValueError, TimeoutError):
+            result = {"ok": False}
             self.media.status = {"state": "failed", "error": "媒体资源已不可用"}
+        if not result.get("ok") and self._current(plan["generation"]) and hasattr(self, "background"):
+            self.background.notify("show_image" if plan["kind"] == "image" else "play_music", "", result)
 
     async def _play_motion(self, plan):
         # Standalone, non-stream PB uses wall time. Stream anim/servo tracks
@@ -957,6 +981,7 @@ class FlecketBridge(MossLiveBridge):
 
     async def close(self):
         self._performance_closed = True
+        await self.background.close()
         for future in list(self._announcements.values()):
             if not future.done():
                 future.set_result({"ok": False, "error": "设备连接已关闭"})
@@ -972,6 +997,30 @@ class FlecketBridge(MossLiveBridge):
             task.cancel()
         await asyncio.gather(*tasks, return_exceptions=True)
         await super().close()
+
+
+class MossReminderBridge(MossLiveBridge):
+    """MOSS does not echo client tokens. Isolate each request from conversation audio."""
+
+    async def announce(self, text, *, task_id, scheduled_at):
+        from deskbot_server.model.system_event import SYSTEM_EVENT_INSTRUCTIONS, with_current_time
+        from deskbot_server.service.system_event_service import reminder_event
+
+        event = reminder_event(self.device_id, text, task_id=task_id, scheduled_at=scheduled_at)
+        self.result = asyncio.get_running_loop().create_future()
+        await self.client.send({"action": "response.create", "response": {
+            "instructions": with_current_time(SYSTEM_EVENT_INSTRUCTIONS + "\n" + event.context()),
+            "interrupt": False,
+        }})
+        self._spawn(self._receive())
+        return await self.result
+
+    def _configure_run(self, run):
+        run.announcement = "reminder"
+
+    def _playback_finished(self, run, completed):
+        if not self.result.done():
+            self.result.set_result({"ok": completed, "status": "completed" if completed else "failed"})
 
 
 class DeviceLink:

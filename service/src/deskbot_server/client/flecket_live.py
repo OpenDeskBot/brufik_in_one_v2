@@ -91,6 +91,8 @@ class FlecketLiveClient:
         self._mute_until = 0.0
         self._input_generation = 0
         self._tool_tasks: dict[str, asyncio.Task] = {}
+        self._tool_generations = {}
+        self._awaiting_response = False
         self._active_calls: set[str] = set()
         self._closed = False
         self.external_audio_active = False
@@ -212,6 +214,7 @@ class FlecketLiveClient:
 
     def idle(self):
         return (not self._closed and not self._speech_active and not self._active_responses and not self._tool_tasks
+                and not self._awaiting_response
                 and not (self._turn_response_task and not self._turn_response_task.done())
                 and not self.external_audio_active and not any(r.audio_bytes for r in self.responses.values())
                 and time.monotonic()-self._last_user_activity >= 2)
@@ -280,7 +283,8 @@ class FlecketLiveClient:
                 # speech_stopped precedes ASR enqueue in Flecket. Wait until the
                 # utterance is committed so response.run's ASR join sees it.
                 await committed.wait()
-                while self._active_responses or self._tool_tasks:
+                # An older turn may still be finishing a lookup. It cannot speak over this turn.
+                while self._active_responses or generation in self._tool_generations.values():
                     await asyncio.sleep(.025)
             if self._closed or generation != self._input_generation:
                 return
@@ -290,6 +294,7 @@ class FlecketLiveClient:
             if self.memory_invalidated or generation != self._input_generation:
                 return
             self._remember_event(event, generation)
+            self._awaiting_response = True
             await self._send({"type": "response.create", "response": {
                 "instructions": self._event_instructions(event),
                 "metadata": {"deskbot_turn": turn_id, "system_event_id": event.event_id,
@@ -436,9 +441,11 @@ class FlecketLiveClient:
         generation = metadata.get("input_generation", metadata.get("announcement_generation", self._input_generation))
         task = asyncio.create_task(self._complete_tools(response, generation=generation))
         self._tool_tasks[rid] = task
+        self._tool_generations[rid] = generation
 
         def done(value):
             self._tool_tasks.pop(rid, None)
+            self._tool_generations.pop(rid, None)
             if not value.cancelled() and value.exception() is not None and self.ws is not None:
                 # A transport/protocol failure must wake receive(), without
                 # logging arbitrary tool or upstream exception text.
@@ -517,9 +524,9 @@ class FlecketLiveClient:
                 output = {"ok": False, "error": "工具执行超时"}
             except Exception:
                 output = {"ok": False, "error": "工具执行失败"}
-            logger.info("[flecket tool] response=%s tool=%s elapsed_ms=%.1f ok=%s status=%s",
+            logger.info("[flecket tool] response=%s tool=%s elapsed_ms=%.1f ok=%s status=%s job=%s",
                         response.get("id", ""), call.get("name"), (time.monotonic()-tool_started)*1000,
-                        output.get("ok") is True, output.get("status", ""))
+                        output.get("ok") is True, output.get("status", ""), output.get("job_id", "-"))
             read_only_batch = read_only_batch and read_only and output.get("ok") is True
             try:
                 await self._send({"type": "conversation.item.create", "item": {
@@ -570,6 +577,7 @@ class FlecketLiveClient:
             if metadata.get("deskbot_announcement"):
                 continuation.setdefault("response", {}).update(tools=[], tool_choice="none")
             if generation == self._input_generation and not self.memory_invalidated:
+                self._awaiting_response = True
                 await self._send(continuation)
 
     async def receive(self):
@@ -579,6 +587,7 @@ class FlecketLiveClient:
             event = await self._receive()
             kind, response_id = event.get("type"), event.get("response_id")
             if kind == "input_audio_buffer.speech_started":
+                self._awaiting_response = False
                 self._input_generation += 1
                 self._turn_id = "turn_"+uuid.uuid4().hex
                 self._turn_item_id = event.get("item_id")
@@ -621,6 +630,8 @@ class FlecketLiveClient:
                     )
             elif kind == "response.created":
                 value = event["response"]
+                if (value.get("metadata") or {}).get("input_generation", self._input_generation) == self._input_generation:
+                    self._awaiting_response = False
                 self._active_responses.add(value["id"])
                 state = self._response(value["id"])
                 metadata = value.get("metadata") or {}
@@ -749,6 +760,7 @@ class FlecketLiveClient:
             task.cancel()
         await asyncio.gather(*list(self._tool_tasks.values()), return_exceptions=True)
         self._tool_tasks.clear()
+        self._tool_generations.clear()
         self._active_calls.clear()
         if self.ws is not None:
             ws, self.ws = self.ws, None

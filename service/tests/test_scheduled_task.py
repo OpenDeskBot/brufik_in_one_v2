@@ -30,12 +30,12 @@ def test_normalize_cron_and_next_run():
     assert nxt.minute == 0
 
 
-def test_normalize_cron_repairs_llm_once_datetime():
+@pytest.mark.parametrize("expr", ["0 49 15 6 12", "0 44 15 12 6 2026", "01 9 13 12 2028"])
+def test_invalid_schedule_is_not_silently_reinterpreted(expr):
     from deskbot_server.service.scheduled_task_service import normalize_cron_expr
 
-    assert normalize_cron_expr("0 49 15 6 12") == "49 15 12 6 *"
-    assert normalize_cron_expr("44 15 12 6 *") == "44 15 12 6 *"
-    assert normalize_cron_expr("0 44 15 12 6 2026") == "44 15 12 6 *"
+    with pytest.raises(ValueError):
+        normalize_cron_expr(expr)
 
 
 def test_create_list_delete_cron_task(temp_db):
@@ -220,7 +220,7 @@ def test_missed_window_distinguishes_delivery_failure_from_expiry(temp_db, monke
 
     now = tasks.cst_now().replace(second=0, microsecond=0)
     monkeypatch.setattr(tasks, "cst_now", lambda: now)
-    task = tasks.create_scheduled_task("robot", "喝水", cron="* * * * *", task_kind=kind)
+    task = tasks.create_scheduled_task("robot", "喝水", task_kind=kind, **({"delay_seconds": 60} if kind == "once" else {"cron": "* * * * *"}))
     now += timedelta(minutes=1)
     if delivery_failed:
         assert tasks.claim_due_tasks()[0]["id"] == task["id"]

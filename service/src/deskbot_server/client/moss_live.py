@@ -17,6 +17,7 @@ class MossLiveClient:
     def __init__(self, config: MossLiveConfig):
         self.config = config
         self.ws = None
+        self.output_only = False
         self._send_lock = asyncio.Lock()
         self._audio_context = None
 
@@ -69,8 +70,9 @@ class MossLiveClient:
                         if event.data.get("error"):
                             raise ValueError("session rejected")
                         await self.send({"action": "media.mode", "binary_protocol": "tagged-v1"})
-                        await self.send({"action": "mic_state", "enabled": True})
-                        await self.send({"action": "video.state", "source": "camera", "enabled": self.config.camera})
+                        await self.send({"action": "mic_state", "enabled": not self.output_only})
+                        await self.send({"action": "video.state", "source": "camera",
+                                         "enabled": self.config.camera and not self.output_only})
                         return
         except BaseException as exc:
             await self.close()

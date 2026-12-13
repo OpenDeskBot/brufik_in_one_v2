@@ -258,7 +258,8 @@ def test_resampler_chunk_invariance_and_alias_rejection():
     )
 
 
-def test_client_handshake_context_and_secret_boundary(monkeypatch):
+@pytest.mark.parametrize("output_only", [True, False])
+def test_client_handshake_context_and_secret_boundary(monkeypatch, output_only):
     async def run():
         class Socket:
             def __init__(self):
@@ -285,9 +286,11 @@ def test_client_handshake_context_and_secret_boundary(monkeypatch):
             return ws
 
         monkeypatch.setattr("deskbot_server.client.moss_live.connect", connect)
-        client = MossLiveClient(MossLiveConfig("secret-not-in-payload"))
+        client = MossLiveClient(MossLiveConfig("secret-not-in-payload", camera=True))
+        client.output_only = output_only
         await client.start()
         try:
+            assert all(json.loads(msg)["enabled"] is not output_only for msg in ws.sent[-2:])
             assert connection["additional_headers"]["Authorization"] == "Bearer secret-not-in-payload"
             assert "secret-not-in-payload" not in "".join(ws.sent)
             assert [json.loads(x)["action"] for x in ws.sent] == [

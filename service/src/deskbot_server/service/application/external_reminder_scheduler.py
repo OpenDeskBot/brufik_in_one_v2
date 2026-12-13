@@ -7,7 +7,6 @@ import contextlib
 import logging
 
 from deskbot_server.dao import scheduled_task_mapper as mapper
-from deskbot_server.dao.device_mapper import get_auto_reply
 from deskbot_server.db.engine import default_db_path
 from deskbot_server.schedule.lease import SchedulerLease
 from deskbot_server.service.scheduled_task_service import (
@@ -21,8 +20,76 @@ from deskbot_server.service.scheduled_task_service import (
 logger = logging.getLogger("deskbot-server")
 
 
+async def _isolated_announcement(hub, entry, item, current):
+    """Never forward the mic or camera for a reminder-only connection."""
+    from deskbot_server.service.moss_live_service import FlecketBridge, MossReminderBridge
+
+    link = entry.link
+    did = item["device_id"]
+    provider = entry.conversation_provider
+    if provider not in {"flecket", "moss-live"} or link.reload or link.claim_code:
+        return {"ok": False, "error": "等待设备连接和绑定"}
+    if current and not current._greeting_idle():
+        return {"ok": False, "error": "设备正在交互"}
+    if not current and link.enabled:
+        return {"ok": False, "error": "等待会话就绪"}
+    cls = FlecketBridge if provider == "flecket" else MossReminderBridge
+    bridge = cls(hub, did, entry.ws)
+    if current:
+        current._reminder_pending = True
+
+    async def play():
+        if not bridge.agent_preferences.reminders:
+            return {"ok": False, "error": "定时提醒已关闭"}
+        if provider == "moss-live":
+            bridge.client.output_only = True
+        await bridge.client.start()
+        bridge.ready = True
+        if provider == "flecket":
+            bridge._spawn(bridge._receive())
+        return await bridge.announce(item["description"], task_id=item["id"], scheduled_at=item["next_run_at"])
+
+    job = asyncio.create_task(play())
+    try:
+        while not job.done():
+            if (not link.connected() or link.stop.is_set() or link.reload or link.claim_code
+                    or entry.conversation_session is not current or bridge.failed
+                    or (current and (current.closed or current._speech_active or current.runs))
+                    or (link.media.task and not link.media.task.done())):
+                return {"ok": False, "error": "设备状态已变化，稍后重试"}
+            await asyncio.wait([job], timeout=.1)
+        return job.result()
+    finally:
+        if current:
+            current._reminder_pending = False
+        job.cancel()
+        await asyncio.gather(job, return_exceptions=True)
+        await bridge.close()
+
+
+async def deliver_reminder(hub, item):
+    did = item["device_id"]
+    entry = hub._devices.get(did)
+    if entry is None or not getattr(entry, "online", True):
+        return {"ok": False, "error": "设备离线"}
+    session = entry.conversation_session
+    link = getattr(entry, "link", None)
+    if link and (link.claim_code or not link.connected() or link.reload or link.stop.is_set()):
+        return {"ok": False, "error": "等待设备连接和绑定"}
+    if link and link.media.task and not link.media.task.done():
+        return {"ok": False, "error": "正在播放媒体"}
+    if session and not getattr(getattr(session, "agent_preferences", None), "reminders", True):
+        return {"ok": False, "error": "定时提醒已关闭"}
+    announce = getattr(session, "announce", None)
+    if callable(announce):
+        return await announce(item["description"], task_id=item["id"], scheduled_at=item["next_run_at"])
+    if not link:
+        return {"ok": False, "error": "设备未连接"}
+    return await _isolated_announcement(hub, entry, item, session)
+
+
 class ExternalReminderScheduler:
-    def __init__(self, hub, *, interval=5, lookback_minutes=5):
+    def __init__(self, hub, *, interval=1, lookback_minutes=5):
         self.hub = hub
         self.interval = max(1, min(float(interval), 60))
         self.lookback_minutes = lookback_minutes
@@ -55,38 +122,58 @@ class ExternalReminderScheduler:
         tasks = await asyncio.to_thread(claim_due_tasks, limit=10, lookback_minutes=self.lookback_minutes)
         for item in tasks:
             if item["device_id"] in self._devices:
-                await asyncio.to_thread(mapper.release_claim, item["id"], "等待前一条提醒播放结束")
+                await asyncio.to_thread(retry_failed_delivery, item["id"], "等待前一条提醒播放结束",
+                                        token=item["lease_token"], failed=False)
                 continue
             self._devices.add(item["device_id"])
             task = asyncio.create_task(self._deliver(item))
             self._workers.add(task)
             task.add_done_callback(self._workers.discard)
 
+    async def preview(self, item):
+        """A separate occurrence. Never claim, finish or re-arm the saved task."""
+        import uuid
+
+        did = item["device_id"]
+        if did in self._devices or item["status"] == "running":
+            return {"ok": False, "error": "已有提醒正在播报"}
+        self._devices.add(did)
+        try:
+            preview = dict(item, id="preview-" + uuid.uuid4().hex, next_run_at=None)
+            async with asyncio.timeout(65):
+                return await deliver_reminder(self.hub, preview)
+        except Exception:
+            return {"ok": False, "error": "试播未完成，请检查设备连接和语音服务"}
+        finally:
+            self._devices.discard(did)
+
     async def _deliver(self, item):
         did, task_id = item["device_id"], item["id"]
+        token = item["lease_token"]
+
+        async def retry(reason, *, failed=False):
+            await asyncio.to_thread(retry_failed_delivery, task_id, reason, token=token, failed=failed)
+
         try:
             current = await asyncio.to_thread(get_scheduled_task, task_id, device_id=did)
-            if current is None or not current.get("enabled") or current.get("status") != "running":
+            if current is None or not current["enabled"] or current["status"] != "running":
                 return
-            entry = self.hub._devices.get(did)
-            session = entry.conversation_session if entry else None
-            announce = getattr(session, "announce", None)
-            if not callable(announce) or not await asyncio.to_thread(get_auto_reply, did):
-                await asyncio.to_thread(mapper.release_claim, task_id, "设备离线、未启用自动回复或不支持外部提醒")
-                return
-            result = await announce(current["description"], task_id=task_id, scheduled_at=current["next_run_at"])
+            async with asyncio.timeout(65):
+                result = await deliver_reminder(self.hub, current)
             if result.get("ok"):
-                await asyncio.to_thread(finish_scheduled_task, task_id, ok=True, summary="设备已确认播完提醒")
-            elif result.get("status") == "failed":
-                await asyncio.to_thread(retry_failed_delivery, task_id, str(result.get("error") or "提醒播报失败"))
+                await asyncio.to_thread(finish_scheduled_task, task_id, ok=True, token=token,
+                                        summary="设备已确认播完提醒")
             else:
-                await asyncio.to_thread(mapper.release_claim, task_id, "提醒延后："+str(result.get("error") or result.get("status") or "未播完")[:300])
+                reason = str(result.get("error") or result.get("status") or "未播完")
+                await retry("提醒延后：" + reason, failed=result.get("status") == "failed")
         except asyncio.CancelledError:
-            await asyncio.to_thread(mapper.release_claim, task_id, "服务停止，等待重新播报")
+            await retry("服务停止，等待重新播报")
             raise
-        except Exception:
-            logger.exception("[external-reminders] delivery failed task_id=%s", task_id)
-            await asyncio.to_thread(mapper.release_claim, task_id, "外部会话暂不可用，等待重试")
+        except TimeoutError:
+            await retry("播报超时，等待重试", failed=True)
+        except Exception as exc:
+            logger.warning("[external-reminders] delivery failed task_id=%s kind=%s", task_id, type(exc).__name__)
+            await retry("外部会话暂不可用，等待重试", failed=True)
         finally:
             self._devices.discard(did)
 

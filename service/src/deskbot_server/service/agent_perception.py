@@ -37,7 +37,13 @@ class AgentPerception:
         if name in {"recognize_voiceprint", "register_voiceprint"}:
             if not turn_id:
                 raise ValueError("没有本轮声音，请先对机器人说一句完整的话")
-            event = await self.events.for_turn(turn_id, wait_seconds=1.2)
+            sampler = getattr(self.bridge, "voiceprint", None)
+            # Never poll for a sample the current turn did not produce.
+            wait = 1.2
+            if sampler is not None and (sampler.submitted_turn != turn_id or
+                                        sampler.task is None or sampler.task.done()):
+                wait = 0
+            event = await self.events.for_turn(turn_id, wait_seconds=wait)
             observation = event.as_dict()["data"]["speaker"]
         else:
             deadline = time.monotonic() + 1.2

@@ -187,7 +187,8 @@ def test_silent_performance_is_deduplicated_and_never_generates_speech(catalog, 
             ws.emit("response.done", response=response)
             ws.emit("response.done", response=response)
             await until(lambda: any(b.type == PbType.SINGLE for b, _ in sent))
-            assert not outputs(ws)
+            await until(lambda: bool(outputs(ws)))
+            assert outputs(ws)[0]["status"] == "accepted"
             assert len([b for b, _ in sent if b.type == PbType.SINGLE]) == 1
             if interrupt:
                 ws.emit("input_audio_buffer.speech_started")
@@ -195,7 +196,8 @@ def test_silent_performance_is_deduplicated_and_never_generates_speech(catalog, 
             else:
                 acknowledge(entry, next(b for b, _ in sent if b.type == PbType.SINGLE))
             await until(lambda: bool(outputs(ws)))
-            assert outputs(ws)[0]["status"] == ("cancelled" if interrupt else "completed")
+            await until(lambda: not bridge.background.workers)
+            assert len(outputs(ws)) == 1
             assert not any(e["type"] == "response.create" for e in ws.sent)
             assert not any(b.audio for b, _ in sent)
         finally:
@@ -292,15 +294,18 @@ def test_concurrent_tool_responses_cannot_schedule_two_performances(catalog, mon
     asyncio.run(run())
 
 
-def test_device_failure_is_not_reported_as_completed(catalog, monkeypatch):
+def test_device_failure_is_not_reported_as_completed(catalog, monkeypatch, caplog):
+    caplog.set_level("INFO", logger="deskbot-server")
     async def run():
         value, hub, _, bridge, _, worker = await live_bridge(monkeypatch)
         monkeypatch.setattr(hub, "send_and_wait", AsyncMock(return_value=PlaybackOutcome(PlaybackStatus.DROPPED)))
         try:
             value.ws.emit("response.done", response=tool_response(arguments(speak=False)))
             await until(lambda: bool(outputs(value.ws)))
-            assert outputs(value.ws)[0]["status"] == "dropped"
-            assert outputs(value.ws)[0]["ok"] is False
+            output, = outputs(value.ws)
+            assert output["status"] == "accepted"
+            await until(lambda: not bridge.background.workers)
+            assert f'job={output["job_id"]} tool=robot_perform action= status=failed' in caplog.text
             assert not any(e["type"] == "response.create" for e in value.ws.sent)
         finally:
             await cleanup(bridge, worker)

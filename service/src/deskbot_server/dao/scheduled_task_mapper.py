@@ -17,11 +17,12 @@ def get_for_device(task_id: str, device_id: str): ...
 
 @select_one(
     """SELECT * FROM scheduled_tasks WHERE device_id=:device_id AND description=:description
-AND cron_expr=:cron AND task_kind=:kind AND enabled=1 AND status IN ('active','running')
+AND cron_expr=:cron AND task_kind=:kind
+AND (:kind='recurring' OR next_run_at BETWEEN :earliest AND :latest) AND enabled=1 AND status IN ('active','running')
 ORDER BY created_at, id LIMIT 1""",
     model=ScheduledTask,
 )
-def find_active(device_id: str, description: str, cron: str, kind: str): ...
+def find_active(device_id: str, description: str, cron: str, kind: str, earliest: str, latest: str): ...
 
 
 @select(
@@ -94,15 +95,28 @@ def pending(before: str, after: str | None, limit: int): ...
 def claim(task_id: str) -> int: ...
 
 
-@db_update("""UPDATE scheduled_tasks SET status='active',last_outcome='failed',
-result_summary=:summary,executed_at=:attempted_at WHERE id=:task_id AND status='running' AND enabled=1""")
-def retry_failed_delivery(task_id: str, summary: str, attempted_at: str) -> int: ...
+# Only the earliest eligible occurrence per device competes for each batch.
+@select("""
+WITH eligible AS (
+  SELECT s.*, COALESCE(d.next_retry_at,s.next_run_at) AS ready_at,
+    ROW_NUMBER() OVER (PARTITION BY s.device_id
+      ORDER BY COALESCE(d.next_retry_at,s.next_run_at), s.id) AS pos
+  FROM scheduled_tasks s LEFT JOIN reminder_delivery d ON s.id=d.task_id
+  WHERE s.enabled=1 AND s.status='active' AND s.next_run_at BETWEEN :cutoff AND :now
+    AND (d.next_retry_at IS NULL OR d.next_retry_at<=:now)
+    AND NOT EXISTS (SELECT 1 FROM scheduled_tasks r
+                    WHERE r.device_id=s.device_id AND r.status='running' AND r.enabled=1)
+)
+SELECT * FROM eligible WHERE pos=1 ORDER BY ready_at,id LIMIT :limit
+""", model=ScheduledTask)
+def eligible(now: str, cutoff: str, limit: int): ...
 
 
-@db_update("""UPDATE scheduled_tasks SET status='active',
-result_summary=CASE WHEN last_outcome='failed' AND executed_at>=next_run_at THEN result_summary ELSE :summary END
-WHERE id=:task_id AND status='running' AND enabled=1""")
-def release_claim(task_id: str, summary: str) -> int: ...
+@db_update("""UPDATE scheduled_tasks SET status='active',result_summary='播报超时，等待重试'
+WHERE status='running' AND NOT EXISTS (
+  SELECT 1 FROM reminder_delivery d WHERE d.task_id=scheduled_tasks.id AND d.lease_until>:now
+)""")
+def recover_stale(now: str) -> int: ...
 
 
 @db_update("""UPDATE scheduled_tasks SET status='active',

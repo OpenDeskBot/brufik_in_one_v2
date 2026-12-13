@@ -3,7 +3,6 @@
 from __future__ import annotations
 
 import math
-import re
 from datetime import datetime, timedelta
 from typing import Any
 from zoneinfo import ZoneInfo
@@ -11,7 +10,7 @@ from zoneinfo import ZoneInfo
 from croniter import croniter
 
 from deskbot_server.dao import scheduled_task_mapper as mapper
-from deskbot_server.db.models import ScheduledTask, _new_id
+from deskbot_server.db.models import ReminderDelivery, ScheduledTask, _new_id
 from deskbot_server.db.transaction import transaction as db_transaction
 from deskbot_server.service.device_identity_service import ensure_device_identity, require_device_id
 
@@ -23,61 +22,6 @@ _STATUS_EXPIRED = "expired"
 
 _TASK_ONCE = "once"
 _TASK_RECURRING = "recurring"
-
-_CRON_RE = re.compile(r"^(\S+)\s+(\S+)\s+(\S+)\s+(\S+)\s+(\S+)$")
-
-
-def _parse_cron_int(token: str) -> int | None:
-    tok = str(token or "").strip()
-    if not tok.isdigit():
-        return None
-    return int(tok)
-
-
-def _repair_llm_cron_parts(parts: list[str]) -> list[str]:
-    """纠正 LLM 常见误写（如 ``0 49 15 6 12`` → ``49 15 12 6 *``）。"""
-    if len(parts) != 5:
-        return parts
-    mn, hr, dom, mon, dow = parts
-    hr_i = _parse_cron_int(hr)
-    mn_i = _parse_cron_int(mn)
-    mon_i = _parse_cron_int(mon)
-    dom_i = _parse_cron_int(dom)
-    dow_i = _parse_cron_int(dow)
-
-    # 0 49 15 6 12：前导 0 + 分/时/月/日顺序颠倒
-    if (
-        hr_i is not None
-        and hr_i > 23
-        and hr_i <= 59
-        and mn_i is not None
-        and mn_i <= 23
-        and mon_i is not None
-        and 1 <= mon_i <= 12
-        and dow_i is not None
-        and 1 <= dow_i <= 31
-        and (dom_i is None or 0 <= dom_i <= 23)
-    ):
-        hour = dom_i if dom_i is not None else 0
-        return [str(hr_i), str(hour), str(dow_i), str(mon_i), "*"]
-
-    # 49 15 12 6 2026：末尾误加年份
-    if (
-        dow_i is not None
-        and dow_i >= 1970
-        and dom_i is not None
-        and 1 <= dom_i <= 31
-        and mon_i is not None
-        and 1 <= mon_i <= 12
-        and hr_i is not None
-        and 0 <= hr_i <= 23
-        and mn_i is not None
-        and 0 <= mn_i <= 59
-    ):
-        return [mn, hr, dom, mon, "*"]
-
-    return parts
-
 
 CST = ZoneInfo("Asia/Shanghai")
 
@@ -96,26 +40,8 @@ def format_cst(dt: datetime | None) -> str | None:
 
 def normalize_cron_expr(expr: str) -> str:
     raw = " ".join(str(expr or "").strip().split())
-    parts = raw.split()
-    if len(parts) == 6 and parts[0] in ("0", "00"):
-        parts = parts[1:]
-    if len(parts) == 6:
-        raise ValueError(f"cron 表达式无效（须 5 段：分 时 日 月 周；勿含秒/年）: {expr!r}")
-    if len(parts) != 5:
-        raise ValueError(f"cron 表达式无效（须 5 段：分 时 日 月 周）: {expr!r}")
-    parts = _repair_llm_cron_parts(parts)
-    raw = " ".join(parts)
-    if not _CRON_RE.match(raw):
-        raise ValueError(f"cron 表达式无效（须 5 段：分 时 日 月 周）: {expr!r}")
-    mn_i = _parse_cron_int(parts[0])
-    hr_i = _parse_cron_int(parts[1])
-    if mn_i is not None and not (0 <= mn_i <= 59):
-        raise ValueError(f"cron 分钟无效: {parts[0]!r}")
-    if hr_i is not None and not (0 <= hr_i <= 23):
-        raise ValueError(
-            f"cron 小时无效: {parts[1]!r}（须 0–23；一次性任务格式为「分 时 日 月 *」，"
-            f"例如 15:49 在 6 月 12 日应写 49 15 12 6 *）"
-        )
+    if len(raw) > 128 or len(raw.split()) != 5 or not croniter.is_valid(raw):
+        raise ValueError("周期提醒请提供五段 Cron（分 时 日 月 周），不能含秒或年")
     return raw
 
 
@@ -126,24 +52,6 @@ def validate_task_kind(kind: str) -> str:
     if k in ("recurring", "repeat", "cron", "周期", "周期性", "循环"):
         return _TASK_RECURRING
     raise ValueError("task_kind 须为 once（一次性）或 recurring（周期性）")
-
-
-def datetime_to_once_cron(dt: datetime) -> str:
-    if dt.tzinfo is None:
-        dt = dt.replace(tzinfo=CST)
-    local = dt.astimezone(CST)
-    return f"{local.minute} {local.hour} {local.day} {local.month} *"
-
-
-def delay_to_once_cron(*, delay_minutes: float | None = None, delay_seconds: float | None = None) -> str:
-    base = cst_now()
-    if delay_minutes is not None:
-        base += timedelta(minutes=float(delay_minutes))
-    elif delay_seconds is not None:
-        base += timedelta(seconds=float(delay_seconds))
-    else:
-        raise ValueError("需要 delay_minutes 或 delay_seconds")
-    return datetime_to_once_cron(base)
 
 
 def _as_cst(dt: datetime) -> datetime:
@@ -160,13 +68,27 @@ def compute_next_run(cron_expr: str, *, base: datetime | None = None) -> datetim
     return _as_cst(nxt)
 
 
-def _resolve_schedule_time(expr, delay_minutes, delay_seconds):
-    supplied = bool(expr) + (delay_minutes is not None) + (delay_seconds is not None)
+def _resolve_schedule_time(kind, expr, delay_minutes, delay_seconds, run_at):
+    supplied = bool(expr) + (run_at is not None) + (delay_minutes is not None) + (delay_seconds is not None)
     if supplied != 1:
-        raise ValueError("cron、delay_minutes、delay_seconds 必须且只能提供一个")
-    if expr:
+        raise ValueError("run_at、cron、delay_minutes、delay_seconds 必须且只能提供一个")
+    if kind == _TASK_RECURRING:
+        if not expr:
+            raise ValueError("周期提醒必须提供五段 Cron，不支持相对延迟")
         normalized = normalize_cron_expr(expr)
-        return normalized, compute_next_run(normalized), False
+        return normalized, compute_next_run(normalized)
+    if expr:
+        raise ValueError("一次性提醒请提供完整的 run_at 日期时间或相对延迟")
+    if run_at is not None:
+        try:
+            if not isinstance(run_at, str) or len(run_at) < 16 or run_at[10] not in "T ":
+                raise ValueError
+            target = _as_cst(datetime.fromisoformat(run_at))
+        except (ValueError, OverflowError):
+            raise ValueError("一次性提醒需要完整日期和时间，如 2027-01-01 08:30:00") from None
+        if target <= cst_now():
+            raise ValueError("提醒时间已过，请指定未来的日期和时间")
+        return "", target
     value = delay_minutes if delay_minutes is not None else delay_seconds
     if isinstance(value, bool):
         raise ValueError("提醒延迟必须是有效数字")
@@ -177,7 +99,7 @@ def _resolve_schedule_time(expr, delay_minutes, delay_seconds):
     if not math.isfinite(seconds) or not 0 < seconds <= 366 * 86400:
         raise ValueError("提醒延迟必须大于 0，且不超过一年")
     target = cst_now() + timedelta(seconds=seconds)
-    return datetime_to_once_cron(target), target, True
+    return "", target
 
 
 def _tool_delay(raw, keys):
@@ -200,6 +122,7 @@ def create_scheduled_task(
     *,
     cron: str | None = None,
     cron_expr: str | None = None,
+    run_at: str | None = None,
     task_kind: str = _TASK_ONCE,
     delay_minutes: float | None = None,
     delay_seconds: float | None = None,
@@ -214,16 +137,18 @@ def create_scheduled_task(
 
     kind = validate_task_kind(task_kind)
     expr_raw = str(cron or cron_expr or "").strip()
-    expr, nxt, relative = _resolve_schedule_time(expr_raw, delay_minutes, delay_seconds)
-    if relative:
-        kind = _TASK_ONCE
+    if len(desc) > 1000:
+        raise ValueError("提醒内容不能超过 1000 字")
+    expr, nxt = _resolve_schedule_time(kind, expr_raw, delay_minutes, delay_seconds, run_at)
+    tolerance = timedelta(seconds=2 if delay_minutes is not None or delay_seconds is not None else 0)
 
     sid = str(session_id or "").strip() or None
     with db_transaction() as tx:
         ensure_device_identity(dev, transaction=tx)
         _validate_session(dev, sid, transaction=tx)
-        existing = mapper.find_active(dev, desc, expr, kind, transaction=tx)
-        if existing is not None and (not relative or abs((_as_cst(existing.next_run_at)-nxt).total_seconds()) <= 2):
+        existing = mapper.find_active(dev, desc, expr, kind, _sql_time(nxt-tolerance),
+                                      _sql_time(nxt+tolerance), transaction=tx)
+        if existing is not None:
             return {**_task_to_dict(existing), "deduped": True}
         uid = _new_id()
         mapper.create(uid, dev, desc, expr, kind, _sql_time(nxt), sid, _sql_time(cst_now()), transaction=tx)
@@ -256,46 +181,49 @@ def count_scheduled_tasks_for_device(device_id: str) -> int:
 def update_scheduled_task(task_id: str, *, device_id: str | None = None, description: str | None = None,
                           cron: str | None = None, cron_expr: str | None = None, task_kind: str | None = None,
                           enabled: bool | None = None, session_id: str | None = None,
-                          delay_minutes: float | None = None, delay_seconds: float | None = None, transaction=None):
+                          delay_minutes: float | None = None, delay_seconds: float | None = None, run_at: str | None = None, transaction=None):
     device_id = require_device_id(device_id)
     tid = str(task_id or "").strip()
     if not tid:
         raise ValueError("id 不能为空")
     with db_transaction(transaction) as tx:
+        if transaction is None:
+            tx.connection().exec_driver_sql("BEGIN IMMEDIATE")
         row = mapper.get_for_device(tid, device_id, transaction=tx)
         if row is None or row.device_id != device_id:
             return None
+        if row.status == _STATUS_RUNNING:
+            raise ValueError("提醒正在播报，请稍后再修改时间或暂停")
         if description is not None:
-            if not description.strip():
-                raise ValueError("任务描述不能为空")
+            if not isinstance(description, str) or not 1 <= len(description.strip()) <= 1000:
+                raise ValueError("提醒内容需要 1～1000 字")
             row.description = description.strip()
+        if enabled is not None and type(enabled) is not bool:
+            raise ValueError("enabled 必须为布尔值")
         expr = str(cron or cron_expr or "").strip()
-        if expr or delay_minutes is not None or delay_seconds is not None:
-            if row.status == _STATUS_RUNNING:
-                raise ValueError("提醒正在播报，请稍后再修改时间")
-            row.cron_expr, row.next_run_at, relative = _resolve_schedule_time(expr, delay_minutes, delay_seconds)
-            if relative:
-                if task_kind is not None and validate_task_kind(task_kind) != _TASK_ONCE:
-                    raise ValueError("相对延迟只用于一次性提醒，周期提醒请使用 cron")
-                task_kind = _TASK_ONCE
+        changed = any(x is not None for x in (cron, cron_expr, delay_minutes, delay_seconds, run_at))
+        if changed:
+            kind = validate_task_kind(task_kind) if task_kind is not None else row.task_kind
+            row.cron_expr, row.next_run_at = _resolve_schedule_time(kind, expr, delay_minutes, delay_seconds, run_at)
+            row.task_kind = kind
             row.status = _STATUS_ACTIVE
             row.executed_at = row.result_summary = row.last_outcome = None
-            if enabled is None:
-                row.enabled = True
-        if task_kind is not None:
-            row.task_kind = validate_task_kind(task_kind)
+            row.enabled = True if enabled is None else enabled
+        elif task_kind is not None and validate_task_kind(task_kind) != row.task_kind:
+            raise ValueError("更改提醒类型时需要同时指定新的时间")
         if enabled is not None:
-            if not isinstance(enabled, bool):
-                raise ValueError("enabled 必须为布尔值")
-            row.enabled = enabled
-            if row.enabled and row.status in (_STATUS_COMPLETED, _STATUS_FAILED, _STATUS_EXPIRED):
+            if enabled and not row.enabled:
+                if row.task_kind == _TASK_ONCE and (row.status != _STATUS_ACTIVE or _as_cst(row.next_run_at) <= cst_now()):
+                    raise ValueError("原提醒时间已过或已结束，请重新指定时间")
+                if row.task_kind == _TASK_RECURRING:
+                    row.next_run_at = compute_next_run(row.cron_expr)
                 row.status = _STATUS_ACTIVE
-                row.executed_at = row.result_summary = row.last_outcome = None
+            row.enabled = enabled
+        if changed or enabled is not None:
+            _clear_delivery(tx, tid)
         if session_id is not None:
             row.session_id = session_id.strip() or None
             _validate_session(device_id, row.session_id, transaction=tx)
-        if row.enabled and row.status == _STATUS_ACTIVE and _as_cst(row.next_run_at) <= cst_now():
-            row.next_run_at = compute_next_run(row.cron_expr, base=cst_now() + timedelta(seconds=1))
         _save_task(row, tx)
         return _task_to_dict(row)
 
@@ -311,9 +239,13 @@ def delete_scheduled_task(task_id: str, *, device_id: str | None = None, transac
     if not tid:
         return False
     with db_transaction(transaction) as tx:
+        if transaction is None:
+            tx.connection().exec_driver_sql("BEGIN IMMEDIATE")
         row = mapper.get_for_device(tid, device_id, transaction=tx)
         if row is None or row.device_id != device_id:
             return False
+        if row.status == _STATUS_RUNNING:
+            raise ValueError("正在播报，请稍后再删除")
         return mapper.delete_one(tid, device_id, transaction=tx) > 0
 
 
@@ -332,6 +264,7 @@ def execute_schedule_task_tool(
             str(raw.get("task") or raw.get("description") or raw.get("text") or "").strip(),
             cron=str(raw.get("cron") or raw.get("cron_expr") or "").strip() or None,
             task_kind=str(raw.get("task_kind") or raw.get("kind") or _TASK_ONCE),
+            run_at=raw.get("run_at"),
             delay_minutes=_tool_delay(raw, ("delay_minutes", "minutes", "delay_minute", "minute")),
             delay_seconds=_tool_delay(raw, ("delay_seconds", "seconds", "second")),
             session_id=sid,
@@ -365,6 +298,7 @@ def execute_schedule_task_tool(
             task_kind=raw.get("task_kind") or raw.get("kind"),
             enabled=raw.get("enabled") if "enabled" in raw else None,
             session_id=str(raw.get("session_id") or "").strip() or None if "session_id" in raw else None,
+            run_at=raw.get("run_at"),
             delay_minutes=_tool_delay(raw, ("delay_minutes", "minutes", "delay_minute", "minute")),
             delay_seconds=_tool_delay(raw, ("delay_seconds", "seconds", "second")),
         )
@@ -385,6 +319,7 @@ def expire_overdue_active_tasks(*, lookback_minutes: float = 5.0) -> int:
     now = cst_now()
     cutoff = now - timedelta(minutes=max(1.0, float(lookback_minutes)))
     with db_transaction() as tx:
+        tx.connection().exec_driver_sql("BEGIN IMMEDIATE")
         rows = mapper.pending(_sql_time(cutoff), None, 10000, transaction=tx)
         for row in rows:
             failed_this_run = (row.last_outcome == _STATUS_FAILED and row.executed_at is not None
@@ -397,6 +332,7 @@ def expire_overdue_active_tasks(*, lookback_minutes: float = 5.0) -> int:
                 row.next_run_at = compute_next_run(row.cron_expr, base=now)
             else:
                 row.status, row.enabled = row.last_outcome, False
+            _clear_delivery(tx, row.id)
             _save_task(row, tx)
         return len(rows)
 
@@ -405,25 +341,63 @@ def claim_due_tasks(*, limit: int = 10, lookback_minutes: float = 5.0) -> list[d
     now = cst_now()
     cutoff = now - timedelta(minutes=max(1.0, float(lookback_minutes)))
     with db_transaction() as tx:
-        rows = mapper.pending(_sql_time(now), _sql_time(cutoff), max(1, min(int(limit), 50)), transaction=tx)
+        tx.connection().exec_driver_sql("BEGIN IMMEDIATE")
+        mapper.recover_stale(_sql_time(now), transaction=tx)
+        rows = mapper.eligible(_sql_time(now), _sql_time(cutoff), max(1, min(int(limit), 50)), transaction=tx)
         claimed = []
         for row in rows:
             if mapper.claim(row.id, transaction=tx):
+                delivery = tx.get(ReminderDelivery, row.id)
+                if delivery is None:
+                    delivery = ReminderDelivery(task_id=row.id, attempts=0)
+                    tx.add(delivery)
+                delivery.token = _new_id()
+                delivery.lease_until = (now + timedelta(seconds=90)).replace(tzinfo=None)
+                delivery.next_retry_at = None
                 row.status = _STATUS_RUNNING
-                claimed.append(_task_to_dict(row))
+                claimed.append({**_task_to_dict(row), "lease_token": delivery.token})
         return claimed
 
 
-def retry_failed_delivery(task_id: str, reason: str) -> None:
-    mapper.retry_failed_delivery(task_id, reason[:4000], _sql_time(cst_now()))
+def _clear_delivery(tx, task_id):
+    delivery = tx.get(ReminderDelivery, task_id)
+    if delivery:
+        tx.delete(delivery)
 
 
-def finish_scheduled_task(task_id: str, *, ok: bool, summary: str | None = None) -> None:
+def retry_failed_delivery(task_id: str, reason: str, *, token=None, failed=True) -> None:
+    with db_transaction() as tx:
+        tx.connection().exec_driver_sql("BEGIN IMMEDIATE")
+        delivery = tx.get(ReminderDelivery, task_id)
+        row = mapper.get(task_id, transaction=tx)
+        if not delivery or (token and delivery.token != token) or not row or row.status != _STATUS_RUNNING:
+            return
+        now = cst_now()
+        delivery.attempts += 1
+        delay = min(30, 2 ** min(delivery.attempts, 5))
+        delivery.next_retry_at = (now + timedelta(seconds=delay)).replace(tzinfo=None)
+        delivery.token = delivery.lease_until = None
+        row.status = _STATUS_ACTIVE
+        if failed:
+            row.last_outcome, row.executed_at = _STATUS_FAILED, now
+        if failed or not (row.last_outcome == _STATUS_FAILED and row.executed_at
+                          and _as_cst(row.executed_at) >= _as_cst(row.next_run_at)):
+            row.result_summary = reason[:500]
+        _save_task(row, tx)
+
+
+def finish_scheduled_task(task_id: str, *, ok: bool, summary: str | None = None, token=None) -> None:
     tid = str(task_id or "").strip()
     if not tid:
         return
     with db_transaction() as tx:
+        tx.connection().exec_driver_sql("BEGIN IMMEDIATE")
         row = mapper.get(tid, transaction=tx)
+        if token is not None:
+            delivery = tx.get(ReminderDelivery, tid)
+            if not delivery or delivery.token != token or not row or row.status != _STATUS_RUNNING:
+                return
+        _clear_delivery(tx, tid)
         if row is None:
             return
         now = cst_now()
@@ -432,7 +406,7 @@ def finish_scheduled_task(task_id: str, *, ok: bool, summary: str | None = None)
         row.result_summary = (summary or "")[:4000] or None
         if row.task_kind == _TASK_RECURRING and row.enabled:
             row.status = _STATUS_ACTIVE
-            row.next_run_at = compute_next_run(row.cron_expr, base=now + timedelta(seconds=1))
+            row.next_run_at = compute_next_run(row.cron_expr, base=now)
         else:
             row.status = row.last_outcome
             row.enabled = False
@@ -457,6 +431,7 @@ def _task_to_dict(row: ScheduledTask) -> dict[str, Any]:
         "cron_expr": row.cron_expr,
         "task_kind": row.task_kind,
         "enabled": bool(row.enabled),
+        "run_at": format_cst(row.next_run_at) if row.task_kind == _TASK_ONCE else None,
         "next_run_at": format_cst(row.next_run_at),
         "session_id": row.session_id,
         "status": row.status,
