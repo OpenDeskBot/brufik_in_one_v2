@@ -52,7 +52,6 @@ class ChatService:
         self,
         text: str,
         *,
-        device_context: str | None = None,
         device_id: str | None = None,
         history_messages: list[dict[str, str]] | None = None,
         extra_messages: list[dict[str, str]] | None = None,
@@ -63,7 +62,6 @@ class ChatService:
     ) -> str:
         return await self._llm.complete(
             text,
-            device_context=device_context,
             device_id=device_id,
             history_messages=history_messages,
             extra_messages=extra_messages,
@@ -77,7 +75,6 @@ class ChatService:
         self,
         text: str,
         *,
-        device_context: str | None = None,
         device_id: str | None = None,
         history_messages: list[dict[str, Any]] | None = None,
         extra_messages: list[dict[str, Any]] | None = None,
@@ -91,7 +88,6 @@ class ChatService:
         stream_kwargs = {"on_delta": on_delta} if on_delta is not None else {}
         return await self._llm.llm_tool_round(
             text,
-            device_context=device_context,
             device_id=device_id,
             history_messages=history_messages,
             extra_messages=extra_messages,

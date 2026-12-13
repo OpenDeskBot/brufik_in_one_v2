@@ -8,10 +8,10 @@ from deskbot_server.dao.scene_playbooks_store import (
     normalize_playbook,
     normalize_scene_playbooks,
 )
-from deskbot_server.service.scene_playbook_runner import playbook_collect_text, playbook_to_llm_plan, playbook_to_phases
+from deskbot_server.service.scene_playbook_runner import playbook_collect_text, playbook_debug_snapshot, playbook_to_phases
 
 
-def test_playbook_to_llm_plan_demo_greet():
+def test_playbook_debug_snapshot_demo_greet():
     pb = normalize_playbook(
         {
             "name": "demo_greet",
@@ -23,11 +23,12 @@ def test_playbook_to_llm_plan_demo_greet():
             ],
         }
     )
-    text, moves, anims, leading = playbook_to_llm_plan(pb)
-    assert text == "你好世界"
-    assert moves == [{"move": "center", "ms": 500}]
-    assert anims == [{"anim": "happy", "ms": 800}, {"anim": "idle", "ms": 500}]
-    assert leading == 0
+    snapshot = playbook_debug_snapshot(pb)
+    assert snapshot["text"] == "你好世界"
+    assert snapshot["moves"] == [{"move": "center", "ms": 500}]
+    assert snapshot["anims"] == [{"anim": "happy", "ms": 800}, {"anim": "idle", "ms": 500}]
+    assert snapshot["leading_move_steps"] == 0
+    assert [phase["text"] for phase in snapshot["phases"]] == ["", "你好", "世界"]
 
 
 def test_playbook_chunks_to_phases():

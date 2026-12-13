@@ -8,6 +8,7 @@ import pytest
 
 from deskbot_server.client.tts.doubao import _mask_secret
 from deskbot_server.dao.device_mapper import update_tts_param
+from deskbot_server.service.user_service import UserService
 
 
 @pytest.fixture()
@@ -26,10 +27,9 @@ def temp_db(monkeypatch):
 
 def _insert_device(device_id: str = "dev-1"):
     """建用户并绑定设备（temp_db fixture 下，先置为在线）。"""
-    from tests._auth_compat import create_user
     from tests.device_bind_helpers import bind_device_online
 
-    user = create_user(f"{device_id}@example.com", "password1234")
+    user = UserService().register(f"{device_id}@example.com", "password1234")
     bind_device_online(user.id, device_id)
     return user
 
@@ -92,8 +92,8 @@ def test_resolve_tts_adapter_doubao_device_param_only(temp_db, monkeypatch):
 
 def test_resolve_tts_adapter_masked_param_skipped(temp_db, monkeypatch):
     """防呆：tts_param 中存了掩码占位 → resolve 跳过；无 env 兜底 → key 空。"""
-    from deskbot_server.dao.device_mapper import update_tts_param
     from deskbot_server.client.tts.doubao import load_doubao_tts_config
+    from deskbot_server.dao.device_mapper import update_tts_param
     from deskbot_server.service.tts_routing import resolve_tts_adapter
 
     _insert_device("dev-1")

@@ -110,11 +110,3 @@ def update(sql: str, model=None):
 
 def delete(sql: str):
     return _operation(sql, "delete")
-
-
-def execute(sql: str, model=None):
-    """旧操作类别兼容入口。"""
-    return _operation(sql, "update", model)
-
-
-sql_query, sql_scalar, sql_insert, sql_update = select, select_one, insert, update

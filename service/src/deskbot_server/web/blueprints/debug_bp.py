@@ -33,7 +33,7 @@ from deskbot_server.service.face_profile_service import load_face_profiles
 from deskbot_server.service.memory_service import add_memory, delete_memory, list_memory_for_device
 from deskbot_server.service.user_service import UserService
 from deskbot_server.service.voice_profile_service import load_voice_profiles
-from deskbot_server.utils.util import pcm_to_wav_bytes
+from deskbot_server.utils.audio import pcm_to_wav_bytes
 from deskbot_server.vision.camera_face_tune import apply_camera_face_tune
 from deskbot_server.web.deps import RequireUser
 from deskbot_server.web.helpers import (
@@ -337,7 +337,7 @@ def debug_llm(request: Request, user: RequireUser):
     owned_ids = {d.device_id for d in owned}
     if current and current not in owned_ids:
         current = owned[0].device_id if owned else None
-    initial_prompt = load_llm_system_prompt(current) if current else load_llm_system_prompt()
+    initial_prompt = load_llm_system_prompt()
     try:
         decision_appendix = build_action_decision_prompt(device_id=current or None)
     except Exception as exc:  # 页面预览失败不影响调试页
@@ -416,7 +416,7 @@ def api_llm_system_prompt_get(request: Request, user: RequireUser):
         {
             "ok": True,
             "device_id": device_id,
-            "system_prompt": load_llm_system_prompt(device_id),
+            "system_prompt": load_llm_system_prompt(),
             "file": "llm_system.txt",
             "t": time.time(),
         }
@@ -434,7 +434,7 @@ def api_llm_system_prompt_post(request: Request, user: RequireUser):
         return err
     content = str(payload.get("system_prompt") or payload.get("content") or "")
     try:
-        path = save_llm_system_prompt(content, device_id=device_id)
+        path = save_llm_system_prompt(content)
     except ValueError as exc:
         return jsonify({"ok": False, "error": str(exc), "t": time.time()}), 400
     except OSError as exc:
@@ -443,7 +443,7 @@ def api_llm_system_prompt_post(request: Request, user: RequireUser):
         {
             "ok": True,
             "device_id": device_id,
-            "system_prompt": load_llm_system_prompt(device_id),
+            "system_prompt": load_llm_system_prompt(),
             "file": os.path.basename(path),
             "t": time.time(),
         }
@@ -468,7 +468,7 @@ def llm_chat(request: Request, user: RequireUser):
         if denied:
             return denied
 
-    default_system_prompt = load_llm_system_prompt(debug_device_id or None) or llm_cfg.get(
+    default_system_prompt = load_llm_system_prompt() or llm_cfg.get(
         "system_prompt", "你是中文助手，请简洁回答。每次回答不超过50字"
     )
     raw_sys = payload.get("system_prompt")
@@ -489,13 +489,6 @@ def llm_chat(request: Request, user: RequireUser):
 
     sys_content = build_llm_system_prompt(system_prompt, device_id=debug_device_id or None)
 
-    raw_ctx = payload.get("device_context")
-    device_context: str | None = None
-    if isinstance(raw_ctx, dict):
-        device_context = json.dumps(raw_ctx, ensure_ascii=False)
-    elif isinstance(raw_ctx, str) and raw_ctx.strip():
-        device_context = raw_ctx.strip()
-
     messages = [{"role": "system", "content": sys_content}]
     for item in raw_history:
         if not isinstance(item, dict):
@@ -510,9 +503,7 @@ def llm_chat(request: Request, user: RequireUser):
     messages.append(
         {
             "role": "user",
-            "content": build_llm_user_message(
-                user_text, device_id=debug_device_id or None, device_context=device_context
-            ),
+            "content": build_llm_user_message(user_text, device_id=debug_device_id or None),
         }
     )
 

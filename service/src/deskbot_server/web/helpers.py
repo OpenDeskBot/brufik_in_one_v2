@@ -4,17 +4,13 @@ import datetime as _dt
 import json
 import os
 import socket
+from zoneinfo import ZoneInfo
 
 from fastapi import Request
 
 from deskbot_server.config import get_config as _load_config_yaml
 from deskbot_server.config import save_config as _save_config_yaml
 from deskbot_server.utils.paths import DEFAULT_CONFIG_PATH
-
-try:
-    from zoneinfo import ZoneInfo
-except ImportError:  # pragma: no cover
-    ZoneInfo = None  # type: ignore[assignment]
 
 CONFIG_PATH = DEFAULT_CONFIG_PATH
 
@@ -123,10 +119,7 @@ def _fmt_ts(ts) -> str:
         return "—"
     if not ts:
         return "—"
-    if ZoneInfo is not None:
-        dt = _dt.datetime.fromtimestamp(ts, ZoneInfo("Asia/Shanghai"))
-    else:
-        dt = _dt.datetime.fromtimestamp(ts, _dt.timezone(_dt.timedelta(hours=8)))
+    dt = _dt.datetime.fromtimestamp(ts, ZoneInfo("Asia/Shanghai"))
     return dt.strftime("%Y-%m-%d %H:%M:%S")
 
 
@@ -163,15 +156,6 @@ def deskbot_upstream_base() -> str:
         host = "127.0.0.1"
     port = int(os.environ.get("DESKBOT_SERVER_PORT") or srv.get("port", 9000))
     return f"http://{host}:{port}"
-
-
-def beijing_time_str() -> str:
-    if ZoneInfo is not None:
-        now = _dt.datetime.now(ZoneInfo("Asia/Shanghai"))
-    else:
-        now = _dt.datetime.now(_dt.timezone(_dt.timedelta(hours=8)))
-    weekdays = ["星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日"]
-    return now.strftime("%Y-%m-%d %H:%M:%S") + " " + weekdays[now.weekday()]
 
 
 ALLOWED_LLM_ROLES = {"system", "user", "assistant"}

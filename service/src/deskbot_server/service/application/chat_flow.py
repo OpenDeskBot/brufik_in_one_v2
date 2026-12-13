@@ -576,7 +576,6 @@ async def complete_llm_with_tool_loop(
     *,
     device_id: str | None = None,
     session_id: str | None = None,
-    device_context: str | None = None,
     history_messages: list[dict[str, str]] | None = None,
     request_id: str | None = None,
     pipeline_source: str | None = None,
@@ -631,7 +630,6 @@ async def complete_llm_with_tool_loop(
 
     def _base_kwargs(round_idx: int) -> dict[str, Any]:
         kw: dict[str, Any] = {
-            "device_context": device_context if round_idx == 0 else None,
             "device_id": device_id,
             "history_messages": history_messages if round_idx == 0 else None,
             "extra_messages": extra_messages or None,
@@ -640,13 +638,6 @@ async def complete_llm_with_tool_loop(
         if user_message_override:
             kw["user_message_override"] = user_message_override
         return kw
-
-    async def _legacy_final_round() -> str:
-        """模型收尾失败时用文本路径收口（完整 JSON envelope + 内置重试/包装）。"""
-        kw = _base_kwargs(0)
-        kw.pop("extra_messages", None)
-        kw["extra_messages"] = extra_messages or None
-        return str(await chat.llm(user_text, **kw) or "")
 
     for round_idx in range(MAX_LLM_TOOL_ROUNDS):
         round_t0 = time.monotonic()
@@ -811,7 +802,7 @@ async def complete_llm_with_tool_loop(
                 "[LLM] native 收尾轮疑似坏 JSON，走文本收口 device_id=%s req=%s preview=%r",
                 device_id, request_id, content[:120],
             )
-            fallback = str(await _legacy_final_round() or "")
+            fallback = str(await chat.llm(user_text, **_base_kwargs(0)) or "")
             if _looks_like_plain_reply(fallback) and _only_meta_reasoning(fallback):
                 logger.warning(
                     "[LLM] 文本收口仍只有内部思考/规则说明，按静默处理 device_id=%s req=%s preview=%r",
@@ -974,14 +965,9 @@ async def _run_chat_turn_unarbitrated(
     # 同一份文本既作为整轮 LLM 输入（user_message_override），又提取出
     # face_sight 展示到实验台用户气泡——气泡与 prompt 始终同源、同刻。
     voice_user_message: str | None = None
-    ack_ctx: str | None = None
-    if device_ws is not None and device_id:
-        ack_ctx = await device_ws.pb_ack_llm_context(device_id)
     if t_asr_start is not None and device_id:
         try:
-            voice_user_message = build_llm_user_message(
-                user_text, device_id=device_id, device_context=ack_ctx, from_asr=True
-            )
+            voice_user_message = build_llm_user_message(user_text, device_id=device_id, from_asr=True)
             result.face_sight = _extract_face_sight_lines(voice_user_message)
             # 声纹身份已并入正文行括号注记：展示直接取注记本身（与 prompt 同刻同快照）
             result.voice_sight = format_voice_speaker_note(str(device_id))
@@ -1263,7 +1249,6 @@ async def _run_chat_turn_unarbitrated(
             user_text,
             device_id=device_id,
             session_id=session_id,
-            device_context=ack_ctx,
             history_messages=history_messages,
             request_id=request_id,
             pipeline_source="asr" if t_asr_start is not None else "text",
@@ -1765,9 +1750,8 @@ async def _send_pb_pairs(
     *,
     pairs: list[tuple[dict, list[bytes]]],
     pb_req: str,
-    device_ws: Any,
+    device_ws: DeviceWsService,
     device_id: str,
-    n_pb: int,
     task_level: int = PB_LEVEL_TASK,
 ) -> tuple[bool, str | None, str | None]:
     """下发一组 PB 帧，返回 ``(是否中止, 状态, 原因)``。"""
@@ -1778,19 +1762,13 @@ async def _send_pb_pairs(
         "[pb TX] enqueue device_id=%s req=%s level=%d blocks=%d",
         device_id, pb_seq.req, pb_seq.level, pb_seq.block_count,
     )
-    if hasattr(device_ws, "send_and_wait"):
-        outcome = await device_ws.send_and_wait(device_id, pb_seq)
-        if not outcome.completed:
-            logger.warning(
-                "[pb TX] 播放未完成 device_id=%s req=%s status=%s reason=%s",
-                device_id, pb_req, outcome.status.value, outcome.reason,
-            )
-        return not outcome.completed, outcome.status.value, outcome.reason or None
-    # 兼容测试桩和第三方 hub：旧接口只能判断是否成功入队。
-    success = await device_ws.send(device_id, pb_seq, wait=True)
-    if not success:
-        logger.error("[pb TX] enqueue 失败 device_id=%s req=%s", device_id, pb_req)
-    return not success, "completed" if success else "dropped", None if success else "not_accepted"
+    outcome = await device_ws.send_and_wait(device_id, pb_seq)
+    if not outcome.completed:
+        logger.warning(
+            "[pb TX] 播放未完成 device_id=%s req=%s status=%s reason=%s",
+            device_id, pb_req, outcome.status.value, outcome.reason,
+        )
+    return not outcome.completed, outcome.status.value, outcome.reason or None
 
 
 def _build_decision_context(
@@ -2088,7 +2066,7 @@ async def _run_pb_playback(
                 pb_aborted, playback_status, playback_reason = False, "streaming", None
             else:
                 pb_aborted, playback_status, playback_reason = await _send_pb_pairs(
-                    pairs=pairs, pb_req=pb_req, device_ws=device_ws, device_id=device_id, n_pb=n_pb, task_level=task_level,
+                    pairs=pairs, pb_req=pb_req, device_ws=device_ws, device_id=device_id, task_level=task_level,
                 )
             result.playback_completed = None if pb_stream is not None else not pb_aborted
             result.playback_status = playback_status

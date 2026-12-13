@@ -44,7 +44,7 @@ void handle_cmd(String cmd) {
       return;
     }
 
-    StaticJsonDocument<1024> doc;
+    JsonDocument doc;
     DeserializationError error = deserializeJson(doc, cmd);
 
     if (error) {

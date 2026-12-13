@@ -7,6 +7,9 @@ from pathlib import Path
 
 import pytest
 
+from deskbot_server.service.user_service import UserService
+from tests.web_test_client import WebTestClient
+
 
 @pytest.fixture()
 def temp_db(monkeypatch):
@@ -69,13 +72,12 @@ def test_api_list_devices_returns_live_fields(temp_db, monkeypatch):
     """/app/api/devices 每台设备返回 online / last_seen / last_sync。"""
     from deskbot_server.web.app import create_app
     from deskbot_server.web.blueprints import app_bp
-    from tests._auth_compat import create_user
     from tests.device_bind_helpers import bind_device_online
 
-    user = create_user("topbar@example.com", "password1234")
+    user = UserService().register("topbar@example.com", "password1234")
     bind_device_online(user.id, "brfk_topbar")
     app = create_app()
-    client = app.test_client()
+    client = WebTestClient(app)
     client.post("/login", data={"email": "topbar@example.com", "password": "password1234"})
 
     # 测试进程无 runtime，实时状态走不到注册表，直接 mock 实时查询
@@ -92,7 +94,7 @@ def test_api_list_devices_returns_live_fields(temp_db, monkeypatch):
     )
     resp = client.get("/app/api/devices")
     assert resp.status_code == 200
-    data = resp.get_json()
+    data = resp.json()
     assert data["ok"] is True
     dev = next(d for d in data["devices"] if d["device_id"] == "brfk_topbar")
     assert dev["online"] is True
@@ -106,18 +108,17 @@ def test_api_list_devices_without_live_map(temp_db, monkeypatch):
     """实时注册表无该设备时，online 为 False、时间为占位符。"""
     from deskbot_server.web.app import create_app
     from deskbot_server.web.blueprints import app_bp
-    from tests._auth_compat import create_user
     from tests.device_bind_helpers import bind_device_online
 
-    user = create_user("topbar2@example.com", "password1234")
+    user = UserService().register("topbar2@example.com", "password1234")
     bind_device_online(user.id, "brfk_quiet")
     app = create_app()
-    client = app.test_client()
+    client = WebTestClient(app)
     client.post("/login", data={"email": "topbar2@example.com", "password": "password1234"})
     monkeypatch.setattr(app_bp, "fetch_live_device_details", lambda **kw: {})
 
     resp = client.get("/app/api/devices")
-    data = resp.get_json()
+    data = resp.json()
     dev = next(d for d in data["devices"] if d["device_id"] == "brfk_quiet")
     assert dev["online"] is False
     assert dev["last_seen"] == "—"

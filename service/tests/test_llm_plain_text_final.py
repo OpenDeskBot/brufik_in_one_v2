@@ -1,10 +1,4 @@
-"""收尾轮纯文本处理 + ``strip_llm_preamble`` 清洗测试。
-
-背景：收尾轮 content 不是 JSON envelope 时，原实现无条件丢弃 content、重发
-``_legacy_final_round()``。实测该路径下重发有相当比例返回
-``{"need_reply": false, "tts": ""}``——一句本该说出口的回复既没播报也没进历史，
-下一轮模型自然把同一个问题再问一遍。这里钉住修复后的行为。
-"""
+"""纯文本回复直接采用，只有疑似损坏的 JSON 才重新请求文本回复。"""
 
 from __future__ import annotations
 

@@ -131,7 +131,7 @@ def test_realtime_prompt_keeps_clock_out_of_reusable_system_prefix(monkeypatch):
         return '在呢。', [], {}
 
     monkeypatch.setattr(llm_service, 'tool_acompletion', completion)
-    service = llm_service.OpenAiLlmAdapter(AppSettings.from_config(load_config()))
+    service = llm_service.OpenAiLlmClient(AppSettings.from_config(load_config()))
     # Keep this test focused on placement, leaving the real system builder
     # contract covered by the llm_context tests.
     monkeypatch.setattr(service, '_build_system_prompt', lambda **kw: '固定规则' if kw['cacheable'] else 'volatile')
@@ -155,7 +155,7 @@ def test_model_warmup_only_populates_prefix_without_tools_or_speech(monkeypatch)
                             protocol='openai', source='device', display_name='local')
     monkeypatch.setattr(llm_service, 'resolve_llm_config', lambda _: cfg)
     monkeypatch.setattr(llm_tools_schema, 'build_native_tool_schemas', lambda **kw: [])
-    service = llm_service.OpenAiLlmAdapter(AppSettings.from_config(load_config()))
+    service = llm_service.OpenAiLlmClient(AppSettings.from_config(load_config()))
     monkeypatch.setattr(service, '_build_system_prompt', lambda **kw: 'fixed-prefix')
     calls = []
 

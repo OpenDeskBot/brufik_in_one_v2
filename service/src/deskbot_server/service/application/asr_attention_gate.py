@@ -12,8 +12,7 @@
 - 引擎无结论（关闭 / identifying 竞态 / degraded / 无快照）→ **放行**：
   避免引擎故障或未配置期间机器人对画面外的真实说话人「变哑」。
 
-本门控只挂在语音轮（``device_ws_service._run_asr_turn``）；主动问答
-（social/scheduled）与 Web 文本轮不经此路径、不受影响。
+此判定仅供本地语音流程独立使用。Flecket 和 MOSS Live 接管的设备不经过这里。
 """
 
 from __future__ import annotations

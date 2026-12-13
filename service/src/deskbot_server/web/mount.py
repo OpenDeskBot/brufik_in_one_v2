@@ -55,20 +55,19 @@ class PageAssets(StaticFiles):
         if path == "rom/index.json":
             return JSONResponse(releases, headers={"Cache-Control": "no-store"})
         for release in releases:
-            for directory in {release["directory"], release["legacy_directory"]}:
-                prefix = f"rom/{directory}/"
-                if not path.startswith(prefix):
-                    continue
-                name = path[len(prefix):]
-                root = release_directory(release)
-                manifest = json.loads((root / "manifest.json").read_bytes())
-                parts = manifest["builds"][0]["parts"]
-                if name in {"catalog.json", "manifest.json"}:
-                    if name == "catalog.json":
-                        parts[-1]["path"] = f"/api/flash/roms/release:{release['filename']}/download"
-                    return JSONResponse(manifest)
-                if any(p["path"] == name for p in parts):
-                    return FileResponse(root / name, media_type="application/octet-stream")
+            prefix = f"rom/{release['directory']}/"
+            if not path.startswith(prefix):
+                continue
+            name = path[len(prefix):]
+            root = release_directory(release)
+            manifest = json.loads((root / "manifest.json").read_bytes())
+            parts = manifest["builds"][0]["parts"]
+            if name in {"catalog.json", "manifest.json"}:
+                if name == "catalog.json":
+                    parts[-1]["path"] = f"/api/flash/roms/release:{release['filename']}/download"
+                return JSONResponse(manifest)
+            if any(p["path"] == name for p in parts):
+                return FileResponse(root / name, media_type="application/octet-stream")
         return JSONResponse({"error": "固件未发布"}, status_code=404)
 
 

@@ -6,6 +6,8 @@ import pytest
 import yaml
 
 from deskbot_server.service.robot_capability import RobotCapabilityService
+from deskbot_server.service.user_service import UserService
+from tests.web_test_client import WebTestClient
 
 
 def test_is_local_llm_url():
@@ -97,12 +99,11 @@ def temp_db(monkeypatch):
 
 
 def test_api_robot_settings_endpoints(temp_db):
-    from tests._auth_compat import create_user
     from deskbot_server.web.app import create_app
 
-    create_user("robot-settings@example.com", "password1234")
+    UserService().register("robot-settings@example.com", "password1234")
     app = create_app()
-    client = app.test_client()
+    client = WebTestClient(app)
 
     # 未登录 → 401
     assert client.get("/api/robot-settings").status_code == 401
@@ -111,7 +112,7 @@ def test_api_robot_settings_endpoints(temp_db):
 
     resp = client.get("/api/robot-settings")
     assert resp.status_code == 200
-    payload = resp.get_json()
+    payload = resp.json()
     assert payload["ok"] is True
     assert set(payload["capabilities"]) == {"face", "voiceprint"}
     assert payload["conversation"]["provider"] == "flecket"
@@ -132,25 +133,24 @@ def test_api_robot_settings_endpoints(temp_db):
 
 
 def test_robot_settings_page_renders(temp_db):
-    from tests._auth_compat import create_user
     from deskbot_server.web.app import create_app
 
-    create_user("robot-settings-page@example.com", "password1234")
+    UserService().register("robot-settings-page@example.com", "password1234")
     app = create_app()
-    client = app.test_client()
+    client = WebTestClient(app)
 
     assert client.get("/robot-settings").status_code == 302  # 匿名跳登录
 
     client.post("/login", data={"email": "robot-settings-page@example.com", "password": "password1234"})
     resp = client.get("/robot-settings")
     assert resp.status_code == 200
-    html = resp.get_data(as_text=True)
+    html = resp.text
     assert "机器人设置" in html
     assert 'value="flecket"' in html
     assert 'value="moss-live"' in html
     assert 'id="realtime-prompt"' not in html
     assert 'id="speaker-volume"' in html
-    media = client.get("/my/media").get_data(as_text=True)
+    media = client.get("/my/media").text
     assert "应用音量" not in media and "读取设备音量" not in media
     assert "停止播放" in media
     assert "/api/robot-settings/conversation" in html
@@ -163,7 +163,6 @@ def test_robot_settings_page_renders(temp_db):
 def test_robot_speaker_status_tracks_selected_device(temp_db, monkeypatch):
     from deskbot_server.dao.device_mapper import update_volume
     from deskbot_server.service.device_ws_service import DeviceWsService
-    from deskbot_server.service.user_service import UserService
     from deskbot_server.web.app import create_app
     from tests.device_bind_helpers import bind_device_online
 
@@ -171,31 +170,30 @@ def test_robot_speaker_status_tracks_selected_device(temp_db, monkeypatch):
     did = "deskbot_speaker"
     bind_device_online(user.id, did)
     update_volume(did, 0)
-    client = create_app().test_client()
+    client = WebTestClient(create_app())
     client.post("/login", data={"email": "speaker@example.com", "password": "password1234"})
     path = "/api/robot-settings/speaker"
-    assert client.get(path, headers={"X-Deskbot-Device": "__none__"}).get_json()["volume"] is None
+    assert client.get(path, headers={"X-Deskbot-Device": "__none__"}).json()["volume"] is None
     assert client.get(path, headers={"X-Deskbot-Device": "another-device"}).status_code == 403
     headers = {"X-Deskbot-Device": did}
-    assert client.get(path, headers=headers).get_json() == {"online": False, "ready": False, "volume": 0}
+    assert client.get(path, headers=headers).json() == {"online": False, "ready": False, "volume": 0}
     entry = DeviceWsService.instance()._devices[did]
     monkeypatch.setattr(entry, "ws", object())
-    assert client.get(path, headers=headers).get_json() == {"online": True, "ready": False, "volume": 0}
+    assert client.get(path, headers=headers).json() == {"online": True, "ready": False, "volume": 0}
     monkeypatch.setattr(entry, "link", object())
-    assert client.get(path, headers=headers).get_json() == {"online": True, "ready": True, "volume": 0}
+    assert client.get(path, headers=headers).json() == {"online": True, "ready": True, "volume": 0}
 
 
 def test_robot_settings_behavior_writes_device(temp_db):
     """控制面板 behavior API：写 devices.auto_reply / servo_mode，关自动回复连带清跟随。"""
-    from tests.device_bind_helpers import bind_device_online
     from deskbot_server.dao.device_mapper import get_auto_reply, get_camera_servo_auto_mode
-    from deskbot_server.service.user_service import UserService
     from deskbot_server.web.app import create_app
+    from tests.device_bind_helpers import bind_device_online
 
     user = UserService().register("behavior-device@example.com", "password1234")
     bind_device_online(user.id, "deskbot_behavior")
     app = create_app()
-    client = app.test_client()
+    client = WebTestClient(app)
 
     client.post("/login", data={"email": "behavior-device@example.com", "password": "password1234"})
     select = client.post("/app/api/devices/select", json={"device_id": "deskbot_behavior"})
@@ -204,12 +202,12 @@ def test_robot_settings_behavior_writes_device(temp_db):
     # 已选设备：非法 follow_mode → 400（参数校验分支）
     bad = client.post("/api/robot-settings/behavior", json={"auto_reply": True, "follow_mode": "bogus"})
     assert bad.status_code == 400
-    assert bad.get_json()["ok"] is False
+    assert bad.json()["ok"] is False
 
     # 只开跟随三档之一 → 落库 servo_mode
     ok = client.post("/api/robot-settings/behavior", json={"follow_mode": "gaze"})
     assert ok.status_code == 200
-    assert ok.get_json()["behavior"] == {"auto_reply": True, "follow_mode": "gaze"}
+    assert ok.json()["behavior"] == {"auto_reply": True, "follow_mode": "gaze"}
     assert get_camera_servo_auto_mode("deskbot_behavior") == "gaze"
 
     path = "/api/robot-settings/behavior"
@@ -217,21 +215,21 @@ def test_robot_settings_behavior_writes_device(temp_db):
         assert client.post(path, json={"auto_reply": False, "idle_mode": invalid}).status_code == 400
     for mode in ("off", "face", "full"):
         assert client.post(path, json={"idle_mode": mode}).status_code == 400
-        assert client.get("/api/robot-settings").get_json()["behavior"] == {"auto_reply": True, "follow_mode": "gaze"}
+        assert client.get("/api/robot-settings").json()["behavior"] == {"auto_reply": True, "follow_mode": "gaze"}
 
     # 关自动回复 → 连带清空跟随（与设备调试页一致）
     ok = client.post("/api/robot-settings/behavior", json={"auto_reply": False})
     assert ok.status_code == 200
-    assert ok.get_json()["behavior"] == {"auto_reply": False, "follow_mode": ""}
+    assert ok.json()["behavior"] == {"auto_reply": False, "follow_mode": ""}
     assert get_auto_reply("deskbot_behavior") is False
     assert get_camera_servo_auto_mode("deskbot_behavior") == ""
 
     # 再开自动回复 → 开跟随；点亮的模式再点一次（空串）→ 关闭；GET 回读一致
     ok = client.post("/api/robot-settings/behavior", json={"auto_reply": True, "follow_mode": "follow"})
-    assert ok.get_json()["behavior"] == {"auto_reply": True, "follow_mode": "follow"}
+    assert ok.json()["behavior"] == {"auto_reply": True, "follow_mode": "follow"}
     ok = client.post("/api/robot-settings/behavior", json={"follow_mode": ""})
-    assert ok.get_json()["behavior"] == {"auto_reply": True, "follow_mode": ""}
-    snap = client.get("/api/robot-settings").get_json()
+    assert ok.json()["behavior"] == {"auto_reply": True, "follow_mode": ""}
+    snap = client.get("/api/robot-settings").json()
     assert snap["behavior"] == {"auto_reply": True, "follow_mode": ""}
 
 

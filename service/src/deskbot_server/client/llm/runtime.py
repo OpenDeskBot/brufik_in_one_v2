@@ -991,19 +991,9 @@ def chat_completion(
     config: ResolvedLlmConfig | None = None,
     json_mode: bool = True,
 ) -> tuple[str, dict[str, Any]]:
-    """Synchronous wrapper for Flask endpoints."""
+    """Synchronous wrapper for the debug endpoints."""
     return asyncio.run(
         chat_acompletion(
             messages, device_id=device_id, temperature=temperature, config=config, json_mode=json_mode, stream=False
         )
     )
-
-
-def __getattr__(name):
-    # Compatibility for third-party callers; provider selection lives in Service.
-    if name in ROUTING_COMPAT_NAMES:
-        from deskbot_server.service import llm_routing
-        return getattr(llm_routing, name)
-    raise AttributeError(name)
-
-ROUTING_COMPAT_NAMES = {'_ark_device_llm_config', 'resolve_device_decision_provider', 'resolve_decision_llm_config', 'resolve_llm_config', '_siliconflow_device_llm_config', 'resolve_system_llm_config', 'resolve_device_llm_provider', '_resolve_provider_llm_config', 'build_siliconflow_config'}

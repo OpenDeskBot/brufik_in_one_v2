@@ -20,6 +20,7 @@ from deskbot_server.service.device_data_paths import legacy_device_data_dir, saf
 from deskbot_server.service.device_identity_service import ensure_device_identity
 from deskbot_server.service.user_service import UserService
 from tests.device_bind_helpers import bind_device_online
+from tests.web_test_client import WebTestClient
 
 DID = "brfk_aabbccddeeff1234"
 OTHER = "brfk_aabbccddeeff5678"
@@ -268,7 +269,7 @@ def test_console_access_follows_device_after_rebinding():
     _, owner, other = _accounts()
     data = _seed(DID)
     app = create_app()
-    old_client, new_client = app.test_client(), app.test_client()
+    old_client, new_client = WebTestClient(app), WebTestClient(app)
     for client, email in ((old_client, owner.email), (new_client, other.email)):
         assert client.post("/login", data=dict(email=email, password="password1234")).status_code == 302
     endpoints = ("memories", "scheduled-tasks", "face-profiles", "voice-profiles")

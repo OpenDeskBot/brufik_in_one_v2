@@ -1,4 +1,4 @@
-"""ASR 通过后的闲聊过滤门控：judge 矩阵单测 + ``_run_asr_turn`` 集成。
+"""ASR 通过后的闲聊过滤门控：快照判定与等待在途检测。
 
 判定规则（用户拍板）：
 - 相机画面里有人（5s 内检测到人脸）→ 放行；
@@ -11,7 +11,8 @@ from __future__ import annotations
 
 import asyncio
 import time
-from unittest.mock import AsyncMock, MagicMock, patch
+
+import pytest
 
 from deskbot_server.service.application import asr_attention_gate as gate
 from deskbot_server.service.application import face_snapshot_cache as fsc
@@ -22,6 +23,7 @@ from deskbot_server.service.application.voice_snapshot_cache import (
     STATE_UNKNOWN,
     begin_identification,
     finish_identification,
+    get_voice_snapshot,
 )
 from deskbot_server.service.device_ws_service import DeviceWsService
 
@@ -36,8 +38,6 @@ def _set_voice(device_id: str, state: str, *, name: str | None = None) -> None:
 def _judge(device_id: str, *, engine_on: bool = True, snapshot=None, now: float | None = None) -> gate.AttentionVerdict:
     """engine_on=True 时 snapshot 缺省按缓存现读（真实流程同源）。"""
     if snapshot is None and engine_on:
-        from deskbot_server.service.application.voice_snapshot_cache import get_voice_snapshot
-
         snapshot = get_voice_snapshot(device_id)
     return gate.judge_speaker_round(
         device_id=device_id,
@@ -167,9 +167,6 @@ def test_settle_noop_without_fresh_frame():
     assert asyncio.run(_scenario()) < 0.1
 
 
-# ─────────────────────── _run_asr_turn 集成 ───────────────────────
-
-
 def _make_service() -> DeviceWsService:
     DeviceWsService.reset_instance()
     svc = DeviceWsService()
@@ -177,55 +174,18 @@ def _make_service() -> DeviceWsService:
     return svc
 
 
-def _patch_asr_ok():
-    return [
-        patch("deskbot_server.service.asr_service.AsrService.transcribe", new=AsyncMock(return_value="闲聊测试")),
-        patch("deskbot_server.service.asr_service.AsrService.is_valid_text", new=AsyncMock(return_value=True)),
-    ]
-
-
-def _run_turn(dev: str, *, engine_on: bool) -> MagicMock:
-    """执行一轮 _run_asr_turn，返回 run_ws_chat_turn mock（用于断言调用与否）。"""
-    svc = _make_service()
-    pipeline = MagicMock()
-    ws = MagicMock()
-    with patch("deskbot_server.service.voiceprint_service.VoiceprintService.enabled", return_value=engine_on), patch(
-        "deskbot_server.service.voiceprint_service.VoiceprintService.identify", new=AsyncMock()
-    ), patch(
-        "deskbot_server.service.application.ws_chat_turn.run_ws_chat_turn", new=AsyncMock(return_value={"status": "ok"})
-    ) as run_mock:
-        with _patch_asr_ok()[0], _patch_asr_ok()[1]:
-            asyncio.run(svc._run_asr_turn(ws, pipeline, b"\x00\x00" * 1600, device_id=dev))
-    return run_mock
-
-
-def test_turn_ignored_when_no_face_and_unknown_voice():
-    dev = "dev-int-1"
-    fsc.update_device_faces(dev, [])
-    _set_voice(dev, STATE_UNKNOWN)
-    run_mock = _run_turn(dev, engine_on=True)
-    run_mock.assert_not_awaited()
-
-
-def test_turn_proceeds_when_face_seen():
-    dev = "dev-int-2"
-    fsc.update_device_faces(dev, [_FACE])
-    _set_voice(dev, STATE_UNKNOWN)
-    run_mock = _run_turn(dev, engine_on=True)
-    run_mock.assert_awaited_once()
-
-
-def test_turn_proceeds_when_voice_known():
-    dev = "dev-int-3"
-    fsc.update_device_faces(dev, [])
-    _set_voice(dev, STATE_FOUND, name="小明")
-    run_mock = _run_turn(dev, engine_on=True)
-    run_mock.assert_awaited_once()
-
-
-def test_turn_proceeds_when_engine_off_no_face():
-    """引擎未启用（无本句声纹结论）→ 放行，门控不得让机器人变哑。"""
-    dev = "dev-int-4"
-    fsc.update_device_faces(dev, [])
-    run_mock = _run_turn(dev, engine_on=False)
-    run_mock.assert_awaited_once()
+@pytest.mark.parametrize(("faces", "state", "expected"), [
+    ([], STATE_UNKNOWN, False),
+    ([_FACE], STATE_UNKNOWN, True),
+    ([], STATE_FOUND, True),
+    ([], None, True),
+])
+def test_decide_round_uses_current_snapshots(faces, state, expected):
+    dev = "dev-int-round"
+    fsc.update_device_faces(dev, faces)
+    # A disabled engine must ignore a previous unknown result.
+    _set_voice(dev, state or STATE_UNKNOWN, name="小明" if state == STATE_FOUND else None)
+    verdict = asyncio.run(gate.decide_round(
+        _make_service(), dev, vpr_engine_on=state is not None, voice_snapshot=get_voice_snapshot(dev)
+    ))
+    assert verdict.engage is expected

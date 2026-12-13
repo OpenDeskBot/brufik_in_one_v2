@@ -2,6 +2,9 @@ from __future__ import annotations
 
 import pytest
 
+from deskbot_server.service.user_service import UserService
+from tests.web_test_client import WebTestClient
+
 
 @pytest.fixture()
 def temp_db(monkeypatch):
@@ -24,20 +27,19 @@ def test_flask_api_requires_session(temp_db):
     from deskbot_server.web.app import create_app
 
     app = create_app()
-    client = app.test_client()
+    client = WebTestClient(app)
 
     assert client.get("/health").status_code == 200
     assert client.get("/debug/devices").status_code == 302
 
 
 def test_flask_api_allows_logged_in_developer(temp_db):
-    from tests._auth_compat import create_user, set_user_developer
     from deskbot_server.web.app import create_app
 
-    user = create_user("alice@example.com", "password1234")
-    set_user_developer(user.id, is_developer=True)
+    user = UserService().register("alice@example.com", "password1234")
+    UserService().set_developer(user.id, is_developer=True)
     app = create_app()
-    client = app.test_client()
+    client = WebTestClient(app)
 
     login = client.post(
         "/login", data={"email": "alice@example.com", "password": "password1234"}, follow_redirects=False
@@ -49,13 +51,12 @@ def test_flask_api_allows_logged_in_developer(temp_db):
 
 
 def test_flask_api_denies_debug_for_non_developer(temp_db):
-    from tests._auth_compat import create_user
     from deskbot_server.web.app import create_app
 
-    create_user("first@example.com", "password1234")
-    create_user("bob@example.com", "password1234")
+    UserService().register("first@example.com", "password1234")
+    UserService().register("bob@example.com", "password1234")
     app = create_app()
-    client = app.test_client()
+    client = WebTestClient(app)
 
     login = client.post("/login", data={"email": "bob@example.com", "password": "password1234"}, follow_redirects=False)
     assert login.status_code == 302
@@ -70,7 +71,7 @@ def test_register_and_login_flow(temp_db):
     from deskbot_server.web.app import create_app
 
     app = create_app()
-    client = app.test_client()
+    client = WebTestClient(app)
 
     r = client.post(
         "/register",
@@ -85,40 +86,38 @@ def test_register_and_login_flow(temp_db):
 
 
 def test_developer_user_management(temp_db):
-    from tests._auth_compat import create_user, get_user_by_email, set_user_developer
     from deskbot_server.web.app import create_app
 
-    admin = create_user("admin@example.com", "password1234")
-    set_user_developer(admin.id, is_developer=True)
-    create_user("member@example.com", "password1234")
+    admin = UserService().register("admin@example.com", "password1234")
+    UserService().set_developer(admin.id, is_developer=True)
+    UserService().register("member@example.com", "password1234")
 
     app = create_app()
-    client = app.test_client()
+    client = WebTestClient(app)
     client.post("/login", data={"email": "admin@example.com", "password": "password1234"})
 
     resp = client.get("/debug/users")
     assert resp.status_code == 200
-    assert b"member@example.com" in resp.data
+    assert b"member@example.com" in resp.content
 
-    member = get_user_by_email("member@example.com")
+    member = UserService().get_user_by_email("member@example.com")
     assert member is not None
 
     api = client.post(f"/api/debug/users/{member.id}/developer", json={"is_developer": True})
     assert api.status_code == 200
-    assert api.get_json()["user"]["is_developer"] is True
+    assert api.json()["user"]["is_developer"] is True
 
 
 def test_user_management_api_requires_developer(temp_db):
     """用户管理接口：普通用户不可设开发者；未登录 401。"""
-    from tests._auth_compat import create_user, get_user_by_email, set_user_developer
     from deskbot_server.web.app import create_app
 
-    admin = create_user("um-admin@example.com", "password1234")
-    set_user_developer(admin.id, is_developer=True)
-    member = create_user("um-member@example.com", "password1234")
+    admin = UserService().register("um-admin@example.com", "password1234")
+    UserService().set_developer(admin.id, is_developer=True)
+    member = UserService().register("um-member@example.com", "password1234")
 
     app = create_app()
-    client = app.test_client()
+    client = WebTestClient(app)
 
     # 未登录 → 401
     assert client.post(f"/api/debug/users/{member.id}/developer", json={"is_developer": True}).status_code == 401
@@ -127,7 +126,7 @@ def test_user_management_api_requires_developer(temp_db):
     client.post("/login", data={"email": "um-member@example.com", "password": "password1234"})
     resp = client.post(f"/api/debug/users/{admin.id}/developer", json={"is_developer": False})
     assert resp.status_code == 403
-    assert bool(get_user_by_email("um-admin@example.com").is_developer) is True
+    assert bool(UserService().get_user_by_email("um-admin@example.com").is_developer) is True
 
     # 页面同样受保护：普通用户被弹走
     page = client.get("/dev/users", follow_redirects=False)
@@ -146,16 +145,15 @@ def test_dev_menu_apis_require_developer(temp_db):
     读接口例外：GET /api/face_expr_scenes、GET /api/emotion_expr_map 供消费端
     首页 3D 表情预览使用，普通用户应可达（无设备时 400 校验错误而非 403）。
     """
-    from tests._auth_compat import create_user
     from deskbot_server.web.app import create_app
 
     # 第一个注册用户自动为开发者；member 为普通用户
-    create_user("dm-admin@example.com", "password1234")
-    create_user("dm-member@example.com", "password1234")
+    UserService().register("dm-admin@example.com", "password1234")
+    UserService().register("dm-member@example.com", "password1234")
     app = create_app()
 
     def login(email: str):
-        client = app.test_client()
+        client = WebTestClient(app)
         client.post("/login", data={"email": email, "password": "password1234"})
         return client
 
@@ -198,6 +196,6 @@ def test_local_service_management_is_removed(temp_db):
     paths = set(app.openapi()["paths"])
     assert not any(path == "/services" or path.startswith("/api/services")
                    or path == "/api/pages/services" for path in paths)
-    client = app.test_client()
+    client = WebTestClient(app)
     assert client.get("/services").status_code == 404
     assert client.post("/api/services/funasr/start").status_code == 404

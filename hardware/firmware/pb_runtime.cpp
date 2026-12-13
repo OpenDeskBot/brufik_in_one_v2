@@ -393,7 +393,7 @@ static void task_loop_pb_runtime(void* /*arg*/) {
     if (incoming_type == PB_MODEL_END || incoming_type == PB_MODEL_SINGLE) {
       log_info("[PB] complete req=%s idx=%d type=%s", incoming.req, incoming.idx,
                pb_model_type_name(incoming.type));
-      speaker_stream_pcm16_end(incoming.ch > 0 ? incoming.ch : 1);
+      speaker_end_pb_audio();
     }
 
     pb_model_free(incoming);

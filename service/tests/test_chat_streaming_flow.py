@@ -16,6 +16,9 @@ def isolated_db(tmp_path, monkeypatch):
     from deskbot_server.db import init_database
     from deskbot_server.db.engine import init_engine, reset_engine
 
+    # Exercise the standalone chat pipeline. Real devices use the external
+    # bridge and skip this pipeline, as covered by test_external_conversation_only.
+    monkeypatch.setattr("deskbot_server.service.conversation_service.conversation_provider", lambda _: "local")
     path = tmp_path / "test.db"
     monkeypatch.setenv("DESKBOT_DB_PATH", str(path))
     reset_engine()
@@ -23,6 +26,13 @@ def isolated_db(tmp_path, monkeypatch):
     init_database()
     yield
     reset_engine()
+
+
+@pytest.mark.parametrize("provider", ["flecket", "moss-live"])
+def test_external_device_skips_local_chat(monkeypatch, provider):
+    monkeypatch.setattr("deskbot_server.service.conversation_service.conversation_provider", lambda _: provider)
+    result = asyncio.run(chat_flow.run_chat_turn(_Downlink(), _Chat(), "你好", device_id="external"))
+    assert result.status == "skipped" and not result.need_reply
 
 
 class _Downlink:
@@ -44,9 +54,6 @@ class _Device:
 
     async def interrupt_current_playback(self, _device_id, *, reason):
         self.interrupts.append(reason)
-
-    async def pb_ack_llm_context(self, _device_id):
-        return None
 
 
 class _Chat:

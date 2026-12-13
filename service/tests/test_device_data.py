@@ -54,8 +54,8 @@ def test_load_and_save_llm_system_prompt(tmp_path, monkeypatch):
     monkeypatch.setattr(dd, "DATA_DIR", data_dir)
 
     assert dd.load_llm_system_prompt() == "全局 prompt"
-    dd.save_llm_system_prompt("更新后的 prompt", device_id="deskbot_x")
-    assert dd.load_llm_system_prompt("deskbot_x") == "更新后的 prompt"
+    dd.save_llm_system_prompt("更新后的 prompt")
+    assert dd.load_llm_system_prompt() == "更新后的 prompt"
     assert (global_dir / "llm_system.txt").read_text(encoding="utf-8") == "更新后的 prompt\n"
     assert not (data_dir / "deskbot_x_1234" / "llm_system.txt").exists()
 
@@ -71,6 +71,8 @@ def test_load_llm_system_prompt_uses_global_only(tmp_path, monkeypatch):
     monkeypatch.setattr(dd, "DATA_DIR", data_dir)
 
     dev_path = data_dir / "deskbot_new_1234" / "llm_system.txt"
-    assert not dev_path.is_file()
-    assert dd.load_llm_system_prompt("deskbot_new") == "全局 prompt"
-    assert not dev_path.is_file()
+    dev_path.parent.mkdir()
+    dev_path.write_text("旧设备 prompt", encoding="utf-8")
+    assert dd.load_llm_system_prompt() == "全局 prompt"
+    dd.save_llm_system_prompt("新全局 prompt")
+    assert dev_path.read_text(encoding="utf-8") == "旧设备 prompt"

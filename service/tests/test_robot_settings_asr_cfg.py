@@ -10,6 +10,7 @@ from deskbot_server.client.asr.doubao import _mask_secret
 from deskbot_server.dao.device_mapper import set_asr_provider, update_asr_param
 from deskbot_server.model.settings import AppSettings
 from deskbot_server.service.asr_routing import resolve_asr_adapter
+from deskbot_server.service.user_service import UserService
 
 
 @pytest.fixture()
@@ -34,10 +35,9 @@ def _clean_doubao_env(monkeypatch):
 
 def _insert_device(device_id: str = "dev-1"):
     """建用户并绑定设备（temp_db fixture 下，先置为在线）。"""
-    from tests._auth_compat import create_user
     from tests.device_bind_helpers import bind_device_online
 
-    user = create_user(f"{device_id}@example.com", "password1234")
+    user = UserService().register(f"{device_id}@example.com", "password1234")
     bind_device_online(user.id, device_id)
     return user
 

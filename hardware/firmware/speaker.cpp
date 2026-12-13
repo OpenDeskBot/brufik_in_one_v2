@@ -27,7 +27,6 @@ constexpr uint32_t kSpeakerTaskStack = 28 * 1024;
 
 static std::atomic<bool> s_is_speaking{false};
 static std::atomic<float> s_volume{DESKBOT_AUDIO_PLAY_VOLUME};
-/** 流式会话：仅 task_loop_speaker 写；pb 经 speaker_stream_pcm_active() 跨任务读 → 保持 atomic。 */
 // The IRAM DMA callback reads this while Flash/PSRAM caches can be disabled.
 // GCC emits an out-of-line Flash helper for atomic<bool>::load under -Os;
 // aligned 32-bit atomic loads compile to cache-independent instructions.
@@ -173,55 +172,24 @@ static void speaker_set_clk(uint32_t rate, uint8_t channels) {
   i2s_channel_enable(s_tx);
 }
 
-enum class HeapFree : uint8_t { kMalloc = 0, kHeapCaps = 1 };
-
-/** 执行器任务元素 type；cancel 走 xQueue 队尾，作旧/新任务分界。 */
-enum class JobType : uint8_t {
-  kCancel = 0,
-  kWav = 1,
-  kBegin = 2,
-  kChunk = 3,
-  kEnd = 4,
-  kPbAudio = 5,
-  kEndOfTask = 6,
-};
+/** cancel 走 xQueue 队尾，作旧/新任务分界。 */
+enum class JobType : uint8_t { kCancel, kWav, kEnd, kPbAudio, kEndOfTask };
 
 struct Job {
   JobType type = JobType::kWav;
-  HeapFree free_mode = HeapFree::kMalloc;
-  uint8_t channels = 1;
-  uint32_t rate = SAMPLE_RATE;
-  pb_audio* pb_audio_ptr = nullptr;
   union {
     struct {
       uint8_t* ptr;
       size_t len;
     } wav;
-    struct {
-      int16_t* ptr;
-      size_t samples;
-    } pcm;
+    pb_audio* pb_audio_ptr;
   };
 };
 
-static void free_ptr(void* p, HeapFree mode) {
-  if (!p) {
-    return;
-  }
-  if (mode == HeapFree::kMalloc) {
-    ::free(p);
-  } else {
-    heap_caps_free(p);
-  }
-}
-
 static void free_job(Job& j) {
   if (j.type == JobType::kWav) {
-    free_ptr(j.wav.ptr, j.free_mode);
+    heap_caps_free(j.wav.ptr);
     j.wav.ptr = nullptr;
-  } else if (j.type == JobType::kChunk) {
-    free_ptr(j.pcm.ptr, j.free_mode);
-    j.pcm.ptr = nullptr;
   } else if (j.type == JobType::kPbAudio) {
     if (j.pb_audio_ptr && j.pb_audio_ptr->epoch) s_buffered_ms.fetch_sub(j.pb_audio_ptr->duration_ms);
     pb_audio_free(j.pb_audio_ptr);
@@ -229,23 +197,19 @@ static void free_job(Job& j) {
   }
 }
 
-static HeapFree caps_to_mode(uint32_t caps) {
-  return (caps == 0) ? HeapFree::kMalloc : HeapFree::kHeapCaps;
-}
-
 static bool enqueue(Job& j) {
   /* 满则失败（不从队列偷包，避免与 task_loop_speaker 双消费者竞态）。 */
   if (j.type != JobType::kCancel && j.type != JobType::kEndOfTask) {
     s_task_done.store(false, std::memory_order_release);
   }
-  if (j.type == JobType::kChunk || j.type == JobType::kPbAudio) {
+  if (j.type == JobType::kPbAudio) {
     return xQueueSend(s_queue, &j, 0) == pdTRUE;
   }
   return xQueueSend(s_queue, &j, portMAX_DELAY) == pdTRUE;
 }
 
-/** 停流；force 时即使未 begin 也清 I2S（WAV 收尾/abort）。 */
-static void stop_output(bool graceful, uint8_t channels, bool force);
+/** 停流；force 时即使无活跃音频流也清 I2S（WAV 收尾/abort）。 */
+static void stop_output(bool graceful, bool force);
 
 static void finish_cancel() {
   ++s_cancel_count;
@@ -253,7 +217,7 @@ static void finish_cancel() {
   if (s_last_audio_meta.epoch &&
       s_timeline_epoch.load()==s_last_audio_meta.epoch)
     report_audio("pb_progress",&s_last_audio_meta,true);
-  stop_output(/*graceful=*/false, 1, /*force=*/true);
+  stop_output(/*graceful=*/false, /*force=*/true);
   s_started_epoch = 0; s_timeline_epoch.store(0);
   s_cancel_in_progress.store(false, std::memory_order_release);
   log_info("[SPEAKER] cancel");
@@ -363,9 +327,8 @@ static bool play(int16_t* data, size_t length) {
 
 /**
  * Drain every owned DMA block, then reset output to 16k mono and clear old samples.
- * channels 仅保留接口兼容（delay 按 frame 计，与声道无关）。
  */
-static void i2s_idle(bool drain, uint8_t /*channels*/) {
+static void i2s_idle(bool drain) {
   if (drain) {
     (void)flush_partial();
     while (s_output_pending.load(std::memory_order_acquire)) {
@@ -384,21 +347,17 @@ static void i2s_idle(bool drain, uint8_t /*channels*/) {
   speaker_set_clk(SAMPLE_RATE, 1);
 }
 
-static void stop_output(bool graceful, uint8_t channels, bool force) {
+static void stop_output(bool graceful, bool force) {
   if (!s_stream_active.load(std::memory_order_relaxed) && !force) {
     return;
   }
   if (!graceful && MAX98357_SD >= 0) digitalWrite(MAX98357_SD, LOW);
-  i2s_idle(/*drain=*/graceful, channels);
+  i2s_idle(/*drain=*/graceful);
   if (MAX98357_SD >= 0) digitalWrite(MAX98357_SD, LOW);
   s_stream_active.store(false, std::memory_order_release);
   s_is_speaking.store(false, std::memory_order_release);
   /* AEC 参考时间线收尾：让声学尾音自然衰减。 */
   audio_frontend_set_playback_active(false);
-}
-
-static void end_stream(bool graceful, uint8_t channels) {
-  stop_output(graceful, channels, /*force=*/false);
 }
 
 static bool play_wav(uint8_t* data, size_t len) {
@@ -444,7 +403,7 @@ static bool play_wav(uint8_t* data, size_t len) {
   speaker_set_clk(rate, static_cast<uint8_t>(channels));
   audio_frontend_set_playback_active(true);
   const bool ok = play(reinterpret_cast<int16_t*>(data + data_off), data_size / 2);
-  stop_output(/*graceful=*/ok, static_cast<uint8_t>(channels), /*force=*/true);
+  stop_output(/*graceful=*/ok, /*force=*/true);
   return ok;
 }
 
@@ -465,7 +424,6 @@ static bool play_pb_audio_owned(pb_audio* audio) {
   const size_t length = (size_t)audio->next_bin_len;
   int16_t* pcm_owned = nullptr;
   size_t samples = 0;
-  HeapFree free_mode = HeapFree::kHeapCaps;
 
   if (strcmp(audio->fmt, "opus") == 0) {
     if (audio->ch != 1 || audio->sr != 16000 || audio->frames <= 0 ||
@@ -476,10 +434,9 @@ static bool play_pb_audio_owned(pb_audio* audio) {
     if (!pcm_owned) {
       return false;
     }
-    free_mode = HeapFree::kMalloc;
     samples = opus_codec_decode_batch(payload, length, (int)audio->sr, opus_frames, pcm_owned, cap);
     if (samples == 0) {
-      free_ptr(pcm_owned, free_mode);
+      ::free(pcm_owned);
       return false;
     }
     // Encoder pads its last 20 ms frame. Do not turn codec padding into
@@ -496,14 +453,13 @@ static bool play_pb_audio_owned(pb_audio* audio) {
     if (!pcm_owned) {
       return false;
     }
-    free_mode = HeapFree::kMalloc;
     memcpy(pcm_owned, payload, length);
     samples = length / 2;
   }
 
   if (!s_stream_active.load(std::memory_order_relaxed)) {
     if (audio->ch != 1 && audio->ch != 2) {
-      free_ptr(pcm_owned, free_mode);
+      ::free(pcm_owned);
       return false;
     }
     speaker_set_clk(audio->sr, audio->ch);
@@ -512,7 +468,7 @@ static bool play_pb_audio_owned(pb_audio* audio) {
   }
 
   if (s_i2s_rate != audio->sr || s_i2s_channels != audio->ch) {
-    free_ptr(pcm_owned, free_mode);
+    ::free(pcm_owned);
     return false;
   }
   if (audio->epoch) {
@@ -550,7 +506,7 @@ static bool play_pb_audio_owned(pb_audio* audio) {
     report_audio("pb_progress", audio);
   }
   s_current_audio = nullptr;
-  free_ptr(pcm_owned, free_mode);
+  ::free(pcm_owned);
   return ok;
 }
 
@@ -564,29 +520,6 @@ static void execute_job(Job& job) {
       }
       free_job(job);
       break;
-    case JobType::kBegin:
-      if (s_stream_active.load(std::memory_order_relaxed)) {
-        log_warn("[SPEAKER] begin while active -> force end");
-        end_stream(/*graceful=*/false, 1);
-      }
-      if (job.channels != 1 && job.channels != 2) {
-        log_warn("[SPEAKER] bad channels=%u", (unsigned)job.channels);
-      } else if (job.rate == 0) {
-        log_warn("[SPEAKER] bad rate=0");
-      } else {
-        speaker_set_clk(job.rate, job.channels);
-        s_stream_active.store(true, std::memory_order_release);
-        audio_frontend_set_playback_active(true);
-      }
-      break;
-    case JobType::kChunk:
-      if (!s_stream_active.load(std::memory_order_relaxed)) {
-        log_warn("[SPEAKER] chunk dropped (no begin)");
-      } else if (job.pcm.ptr && job.pcm.samples > 0) {
-        (void)play(job.pcm.ptr, job.pcm.samples);
-      }
-      free_job(job);
-      break;
     case JobType::kPbAudio: {
       const uint32_t cancel_count = s_cancel_count;
       if (job.pb_audio_ptr) {
@@ -597,7 +530,7 @@ static void execute_job(Job& job) {
       break;
     }
     case JobType::kEnd:
-      end_stream(/*graceful=*/true, job.channels);
+      stop_output(/*graceful=*/true, /*force=*/false);
       break;
     case JobType::kCancel:
       break;
@@ -714,40 +647,8 @@ bool speaker_is_speaking() {
   return s_is_speaking.load(std::memory_order_acquire);
 }
 
-bool speaker_stream_pcm_active() {
-  return s_stream_active.load(std::memory_order_acquire);
-}
-
 unsigned speaker_input_queue_depth() {
   return (unsigned)uxQueueMessagesWaiting(s_queue);
-}
-
-bool speaker_stream_pcm16_begin(uint32_t sample_rate, uint8_t channels) {
-  if ((channels != 1 && channels != 2) || sample_rate == 0) {
-    return false;
-  }
-  Job j{};
-  j.type = JobType::kBegin;
-  j.rate = sample_rate;
-  j.channels = channels;
-  return enqueue(j);
-}
-
-bool speaker_stream_pcm16_chunk(int16_t* samples, size_t num_samples,
-                                uint32_t caps_for_heap_caps_free) {
-  if (!samples || num_samples == 0) {
-    return false;
-  }
-  Job j{};
-  j.type = JobType::kChunk;
-  j.pcm.ptr = samples;
-  j.pcm.samples = num_samples;
-  j.free_mode = caps_to_mode(caps_for_heap_caps_free);
-  if (!enqueue(j)) {
-    free_ptr(samples, j.free_mode);
-    return false;
-  }
-  return true;
 }
 
 bool speaker_submit_pb_audio_owned(pb_audio* audio) {
@@ -766,13 +667,9 @@ bool speaker_submit_pb_audio_owned(pb_audio* audio) {
   return true;
 }
 
-bool speaker_stream_pcm16_end(uint8_t channels) {
-  if (channels != 1 && channels != 2) {
-    return false;
-  }
+bool speaker_end_pb_audio() {
   Job j{};
   j.type = JobType::kEnd;
-  j.channels = channels;
   return enqueue(j);
 }
 
@@ -814,7 +711,6 @@ bool speaker_play_url(const char* url) {
   j.type = JobType::kWav;
   j.wav.ptr = buf;
   j.wav.len = len;
-  j.free_mode = HeapFree::kHeapCaps;
   if (!enqueue(j)) {
     heap_caps_free(buf);
     return false;

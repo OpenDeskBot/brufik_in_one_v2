@@ -82,11 +82,6 @@ def global_llm_system_path() -> Path:
     return global_config_dir() / LLM_SYSTEM_FILENAME
 
 
-def device_llm_system_path(device_id: str) -> Path:
-    """历史兼容：设备级 llm 已废弃，统一读 ``data/global/llm_system.txt``。"""
-    return global_llm_system_path()
-
-
 def list_data_json_files() -> list[Path]:
     """``data/`` 根目录下的 JSON 模板（不含子目录与 ``data/global/``）。"""
     return sorted(p for p in DATA_DIR.glob("*.json") if p.is_file() and not is_shared_config_basename(p.name))
@@ -108,9 +103,8 @@ def resolve_json_path(global_path: str, device_id: str | None = None) -> str:
     return str(device_data_dir(did) / base)
 
 
-def load_llm_system_prompt(device_id: str | None = None) -> str:
+def load_llm_system_prompt() -> str:
     """读取 LLM system prompt：统一 ``data/global/llm_system.txt``，再回退 config。"""
-    del device_id
     global_path = global_llm_system_path()
     if global_path.is_file():
         return global_path.read_text(encoding="utf-8").strip()
@@ -120,9 +114,8 @@ def load_llm_system_prompt(device_id: str | None = None) -> str:
     return str((cfg.get("llm") or {}).get("system_prompt") or "").strip()
 
 
-def save_llm_system_prompt(content: str, *, device_id: str = "") -> Path:
+def save_llm_system_prompt(content: str) -> Path:
     """保存共用 LLM system prompt 到 ``data/global/llm_system.txt``。"""
-    del device_id
     gdir = global_config_dir()
     gdir.mkdir(parents=True, exist_ok=True)
     path = global_llm_system_path()

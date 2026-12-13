@@ -9,6 +9,9 @@ from pathlib import Path
 
 import pytest
 
+from deskbot_server.service.user_service import UserService
+from tests.web_test_client import WebTestClient
+
 PB_SAFE_SCENE_SHAPES = {
     "ellipse",
     "ellipse_fill",
@@ -420,9 +423,8 @@ def test_generate_face_svg_from_image_slugifies_invalid_model_names_for_pb_downl
 
 
 def test_face_design_generate_from_image_endpoint_requires_owned_device(temp_db, monkeypatch):
-    from tests.device_bind_helpers import bind_device_online
-    from tests._auth_compat import create_user
     from deskbot_server.web.app import create_app
+    from tests.device_bind_helpers import bind_device_online
 
     def fake_generate(image_bytes, mime_type, *, prompt="", **_kwargs):
         assert image_bytes.startswith(b"\x89PNG")
@@ -444,10 +446,10 @@ def test_face_design_generate_from_image_endpoint_requires_owned_device(temp_db,
         }
 
     monkeypatch.setattr("deskbot_server.vision.ark_face_svg.generate_face_svg_from_image", fake_generate)
-    user = create_user("face-image2c@example.com", "password1234")
+    user = UserService().register("face-image2c@example.com", "password1234")
     bind_device_online(user.id, "deskbot_image")
     app = create_app()
-    client = app.test_client()
+    client = WebTestClient(app)
     client.post("/login", data={"email": "face-image2c@example.com", "password": "password1234"})
     client.post("/app/api/devices/select", json={"device_id": "deskbot_image"})
 
@@ -456,13 +458,12 @@ def test_face_design_generate_from_image_endpoint_requires_owned_device(temp_db,
         data={
             "device_id": "deskbot_image",
             "prompt": "坏笑",
-            "image": (io.BytesIO(b"\x89PNG\r\n\x1a\nfake"), "meme.png"),
         },
-        content_type="multipart/form-data",
+        files={"image": ("meme.png", b"\x89PNG\r\n\x1a\nfake")},
     )
 
     assert resp.status_code == 200
-    payload = resp.get_json()
+    payload = resp.json()
     assert payload["ok"] is True
     assert payload["scene"]["name"] == "meme_smile"
     assert payload["svg"].startswith("<svg")
@@ -470,7 +471,6 @@ def test_face_design_generate_from_image_endpoint_requires_owned_device(temp_db,
 
 
 def test_face_design_generate_from_image_endpoint_allows_browsing_without_device(temp_db, monkeypatch):
-    from tests._auth_compat import create_user
     from deskbot_server.web.app import create_app
 
     def fake_generate(image_bytes, mime_type, *, prompt="", **_kwargs):
@@ -493,41 +493,39 @@ def test_face_design_generate_from_image_endpoint_allows_browsing_without_device
         }
 
     monkeypatch.setattr("deskbot_server.vision.ark_face_svg.generate_face_svg_from_image", fake_generate)
-    create_user("face-image-browse2c@example.com", "password1234")
+    UserService().register("face-image-browse2c@example.com", "password1234")
     app = create_app()
-    client = app.test_client()
+    client = WebTestClient(app)
     client.post("/login", data={"email": "face-image-browse2c@example.com", "password": "password1234"})
 
     resp = client.post(
         "/api/face_design/generate-from-image",
-        data={"prompt": "坏笑", "image": (io.BytesIO(b"\x89PNG\r\n\x1a\nfake"), "meme.png")},
-        content_type="multipart/form-data",
+        data={"prompt": "坏笑"},
+        files={"image": ("meme.png", b"\x89PNG\r\n\x1a\nfake")},
     )
 
     assert resp.status_code == 200
-    payload = resp.get_json()
+    payload = resp.json()
     assert payload["ok"] is True
     assert payload["device_id"] == ""
     assert payload["scene"]["name"] == "meme_smile"
 
 
 def test_face_design_generate_from_image_rejects_unsupported_file(temp_db):
-    from tests.device_bind_helpers import bind_device_online
-    from tests._auth_compat import create_user
     from deskbot_server.web.app import create_app
+    from tests.device_bind_helpers import bind_device_online
 
-    user = create_user("face-image-bad2c@example.com", "password1234")
+    user = UserService().register("face-image-bad2c@example.com", "password1234")
     bind_device_online(user.id, "deskbot_image_bad")
     app = create_app()
-    client = app.test_client()
+    client = WebTestClient(app)
     client.post("/login", data={"email": "face-image-bad2c@example.com", "password": "password1234"})
     client.post("/app/api/devices/select", json={"device_id": "deskbot_image_bad"})
 
     resp = client.post(
         "/api/face_design/generate-from-image",
-        data={"image": (io.BytesIO(b"not an image"), "note.txt")},
-        content_type="multipart/form-data",
+        files={"image": ("note.txt", b"not an image")},
     )
 
     assert resp.status_code == 400
-    assert "图片" in resp.get_json()["error"]
+    assert "图片" in resp.json()["error"]

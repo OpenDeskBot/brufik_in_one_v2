@@ -5,6 +5,9 @@ from pathlib import Path
 
 import pytest
 
+from deskbot_server.service.user_service import UserService
+from tests.web_test_client import WebTestClient
+
 
 @pytest.fixture()
 def temp_db(monkeypatch):
@@ -30,18 +33,17 @@ DEV_PAGES = ["/perception-services"]
 def test_2c_pages_redirect_when_anonymous(temp_db, path):
     from deskbot_server.web.app import create_app
 
-    client = create_app().test_client()
+    client = WebTestClient(create_app())
     assert client.get(path).status_code == 302
 
 
 @pytest.mark.parametrize("path", PAGES)
 def test_2c_pages_render_when_logged_in(temp_db, path):
-    from tests._auth_compat import create_user
     from deskbot_server.web.app import create_app
 
-    create_user("u2c@example.com", "password1234")
+    UserService().register("u2c@example.com", "password1234")
     app = create_app()
-    client = app.test_client()
+    client = WebTestClient(app)
     client.post("/login", data={"email": "u2c@example.com", "password": "password1234"})
     resp = client.get(path)
     assert resp.status_code == 200
@@ -51,21 +53,20 @@ def test_2c_pages_render_when_logged_in(temp_db, path):
 def test_2c_dev_pages_redirect_when_anonymous(temp_db, path):
     from deskbot_server.web.app import create_app
 
-    client = create_app().test_client()
+    client = WebTestClient(create_app())
     assert client.get(path).status_code == 302
 
 
 @pytest.mark.parametrize("path", DEV_PAGES)
 def test_2c_dev_pages_deny_normal_user(temp_db, path):
     """普通用户直连开发者页面 URL 必须被弹回（闪讯 + 307/302 跳 home）。"""
-    from tests._auth_compat import create_user
     from deskbot_server.web.app import create_app
 
     # 第一个注册用户自动成为开发者，故注册两名后用第二个（普通用户）登录
-    create_user("dev-first@example.com", "password1234")
-    create_user("normal@example.com", "password1234")
+    UserService().register("dev-first@example.com", "password1234")
+    UserService().register("normal@example.com", "password1234")
     app = create_app()
-    client = app.test_client()
+    client = WebTestClient(app)
     client.post("/login", data={"email": "normal@example.com", "password": "password1234"})
     resp = client.get(path, follow_redirects=False)
     assert resp.status_code in (302, 307)
@@ -74,12 +75,11 @@ def test_2c_dev_pages_deny_normal_user(temp_db, path):
 
 @pytest.mark.parametrize("path", DEV_PAGES)
 def test_2c_dev_pages_render_for_developer(temp_db, path):
-    from tests._auth_compat import create_user
     from deskbot_server.web.app import create_app
 
-    create_user("dev-only@example.com", "password1234")
+    UserService().register("dev-only@example.com", "password1234")
     app = create_app()
-    client = app.test_client()
+    client = WebTestClient(app)
     client.post("/login", data={"email": "dev-only@example.com", "password": "password1234"})
     resp = client.get(path)
     assert resp.status_code == 200
@@ -87,12 +87,11 @@ def test_2c_dev_pages_render_for_developer(temp_db, path):
 
 def test_robot_settings_renders_without_connection_settings(temp_db):
     from deskbot_server.web.app import create_app
-    from tests._auth_compat import create_user
 
-    create_user("model-dev@example.com", "password1234")
-    client = create_app().test_client()
+    UserService().register("model-dev@example.com", "password1234")
+    client = WebTestClient(create_app())
     client.post("/login", data={"email": "model-dev@example.com", "password": "password1234"})
-    consumer = client.get("/robot-settings").get_data(as_text=True)
+    consumer = client.get("/robot-settings").text
     assert client.get("/model-settings").status_code == 404
     assert 'id="agent-settings"' in consumer
     for field in ('id="agent-provider"', 'id="provider-key"', 'id="robot-agent"'):
@@ -108,20 +107,19 @@ def test_robot_settings_renders_without_connection_settings(temp_db):
 
 
 def test_2c_advanced_json_apis(temp_db):
-    from tests.device_bind_helpers import bind_device_online
-    from tests._auth_compat import create_user
     from deskbot_server.web.app import create_app
+    from tests.device_bind_helpers import bind_device_online
 
-    user = create_user("advanced2c@example.com", "password1234")
+    user = UserService().register("advanced2c@example.com", "password1234")
     bind_device_online(user.id, "deskbot_adv")
     app = create_app()
-    client = app.test_client()
+    client = WebTestClient(app)
     client.post("/login", data={"email": "advanced2c@example.com", "password": "password1234"})
     client.post("/app/api/devices/select", json={"device_id": "deskbot_adv"})
 
     summary = client.get("/api/advanced")
     assert summary.status_code == 200
-    payload = summary.get_json()
+    payload = summary.json()
     assert payload["ok"] is True
     assert payload["user"]["email"] == "advanced2c@example.com"
     assert "devices" not in payload
@@ -130,11 +128,10 @@ def test_2c_advanced_json_apis(temp_db):
 
     profile = client.patch("/api/advanced/profile", json={"display_name": "新名字"})
     assert profile.status_code == 200
-    assert profile.get_json()["user"]["display_name"] == "新名字"
+    assert profile.json()["user"]["display_name"] == "新名字"
 
 
 def test_2c_tts_config_does_not_reuse_system_ark_key(temp_db, monkeypatch):
-    from tests._auth_compat import create_user
     from deskbot_server.client.tts import doubao as doubao_mod
     from deskbot_server.web.app import create_app
 
@@ -151,33 +148,32 @@ def test_2c_tts_config_does_not_reuse_system_ark_key(temp_db, monkeypatch):
     ):
         monkeypatch.delenv(name, raising=False)
     monkeypatch.setenv("ARK_API_KEY", "ark-shared-key")
-    create_user("tts-ark2c@example.com", "password1234")
+    UserService().register("tts-ark2c@example.com", "password1234")
     app = create_app()
-    client = app.test_client()
+    client = WebTestClient(app)
     client.post("/login", data={"email": "tts-ark2c@example.com", "password": "password1234"})
 
     resp = client.get("/api/doubao_tts/config")
 
     assert resp.status_code == 200
-    payload = resp.get_json()
+    payload = resp.json()
     assert payload["ok"] is True
     # ARK_API_KEY 不应充当豆包 TTS Key；此处强制空 key 以隔离本地 .env 残留。
     assert payload["config"]["api_key_set"] is False
 
 
 def test_2c_advanced_is_account_page_without_debug(temp_db):
-    from tests._auth_compat import create_user
     from deskbot_server.web.app import create_app
 
-    create_user("debug2c@example.com", "password1234")
+    UserService().register("debug2c@example.com", "password1234")
     app = create_app()
-    client = app.test_client()
+    client = WebTestClient(app)
     client.post("/login", data={"email": "debug2c@example.com", "password": "password1234"})
 
     resp = client.get("/advanced")
 
     assert resp.status_code == 200
-    html = resp.get_data(as_text=True)
+    html = resp.text
     assert "账户" in html
     assert "账号资料" in html
     assert "更新密码" in html
@@ -195,36 +191,34 @@ def test_2c_advanced_is_account_page_without_debug(temp_db):
 
 
 def test_2c_lab_removed(temp_db):
-    from tests._auth_compat import create_user
     from deskbot_server.web.app import create_app
 
-    create_user("lab-nav2c@example.com", "password1234")
+    UserService().register("lab-nav2c@example.com", "password1234")
     app = create_app()
-    client = app.test_client()
+    client = WebTestClient(app)
     client.post("/login", data={"email": "lab-nav2c@example.com", "password": "password1234"})
 
     resp = client.get("/home")
 
     assert resp.status_code == 200
-    html = resp.get_data(as_text=True)
+    html = resp.text
     assert 'href="/lab"' not in html
     for path in ("/lab", "/api/pages/lab", "/api/pipeline_audio"):
         assert client.get(path).status_code == 404
 
 
 def test_2c_home_bottom_is_five_quick_entries_without_face_editor(temp_db):
-    from tests._auth_compat import create_user
     from deskbot_server.web.app import create_app
 
-    create_user("lab-home2c@example.com", "password1234")
+    UserService().register("lab-home2c@example.com", "password1234")
     app = create_app()
-    client = app.test_client()
+    client = WebTestClient(app)
     client.post("/login", data={"email": "lab-home2c@example.com", "password": "password1234"})
 
     resp = client.get("/home")
 
     assert resp.status_code == 200
-    html = resp.get_data(as_text=True)
+    html = resp.text
     # 首页底部一行 5 块快捷入口：我的设备 / 记忆 / 认识的人 / 提醒 / 机器人设置
     assert "捏表情" not in html
     assert 'class="home-quicknav"' in html
@@ -243,18 +237,17 @@ def test_2c_home_bottom_is_five_quick_entries_without_face_editor(temp_db):
 
 
 def test_2c_home_embeds_live_camera_view_under_stage(temp_db):
-    from tests._auth_compat import create_user
     from deskbot_server.web.app import create_app
 
-    create_user("home-camera2c@example.com", "password1234")
+    UserService().register("home-camera2c@example.com", "password1234")
     app = create_app()
-    client = app.test_client()
+    client = WebTestClient(app)
     client.post("/login", data={"email": "home-camera2c@example.com", "password": "password1234"})
 
     resp = client.get("/home")
 
     assert resp.status_code == 200
-    html = resp.get_data(as_text=True)
+    html = resp.text
     assert 'class="stage home-console"' in html
     assert 'class="home-media"' in html
     assert 'class="media-tile"' in html
@@ -267,18 +260,17 @@ def test_2c_home_embeds_live_camera_view_under_stage(temp_db):
 
 
 def test_2c_home_shows_face_and_camera_without_3d(temp_db):
-    from tests._auth_compat import create_user
     from deskbot_server.web.app import create_app
 
-    create_user("home-robot2c@example.com", "password1234")
+    UserService().register("home-robot2c@example.com", "password1234")
     app = create_app()
-    client = app.test_client()
+    client = WebTestClient(app)
     client.post("/login", data={"email": "home-robot2c@example.com", "password": "password1234"})
 
     resp = client.get("/home")
 
     assert resp.status_code == 200
-    html = resp.get_data(as_text=True)
+    html = resp.text
     assert html.count('class="media-tile"') == 2
     assert 'aria-label="表情预览"' in html
     assert 'v-html="homeFaceSvg"' in html
@@ -287,18 +279,17 @@ def test_2c_home_shows_face_and_camera_without_3d(temp_db):
 
 
 def test_2c_home_has_quick_send_panels_and_no_old_bottom_sections(temp_db):
-    from tests._auth_compat import create_user
     from deskbot_server.web.app import create_app
 
-    create_user("home-reminders2c@example.com", "password1234")
+    UserService().register("home-reminders2c@example.com", "password1234")
     app = create_app()
-    client = app.test_client()
+    client = WebTestClient(app)
     client.post("/login", data={"email": "home-reminders2c@example.com", "password": "password1234"})
 
     resp = client.get("/home")
 
     assert resp.status_code == 200
-    html = resp.get_data(as_text=True)
+    html = resp.text
     # 旧的 hero / 上手清单 / 最近动态区块已移除
     assert 'class="home-setup"' not in html
     assert 'class="home-recent"' not in html
@@ -320,12 +311,11 @@ def test_2c_home_has_quick_send_panels_and_no_old_bottom_sections(temp_db):
 
 def test_2c_scene_playbook_export_plan_requires_developer(temp_db):
     """编排导出（表情设计的调试链路）：普通用户 403，开发者可用。"""
-    from tests.device_bind_helpers import bind_device_online
-    from tests._auth_compat import create_user
     from deskbot_server.web.app import create_app
+    from tests.device_bind_helpers import bind_device_online
 
-    admin = create_user("lab-export-admin2c@example.com", "password1234")  # 首个注册 → 开发者
-    user = create_user("lab-export2c@example.com", "password1234")
+    admin = UserService().register("lab-export-admin2c@example.com", "password1234")  # 首个注册 → 开发者
+    user = UserService().register("lab-export2c@example.com", "password1234")
     bind_device_online(admin.id, "deskbot_lab_export")
     bind_device_online(user.id, "deskbot_lab_export2")
     app = create_app()
@@ -339,18 +329,18 @@ def test_2c_scene_playbook_export_plan_requires_developer(temp_db):
         },
     }
 
-    member = app.test_client()
+    member = WebTestClient(app)
     member.post("/login", data={"email": "lab-export2c@example.com", "password": "password1234"})
     member.post("/app/api/devices/select", json={"device_id": "deskbot_lab_export2"})
     denied = member.post("/api/scene_playbook/export_plan", json=payload)
     assert denied.status_code == 403
 
-    dev = app.test_client()
+    dev = WebTestClient(app)
     dev.post("/login", data={"email": "lab-export-admin2c@example.com", "password": "password1234"})
     dev.post("/app/api/devices/select", json={"device_id": "deskbot_lab_export"})
     resp = dev.post("/api/scene_playbook/export_plan", json=payload)
     assert resp.status_code == 200
-    resp_payload = resp.get_json()
+    resp_payload = resp.json()
     assert resp_payload["ok"] is True
     assert resp_payload["device_id"] == "deskbot_lab_export"
     assert resp_payload["playbook"]["name"] == "demo_export"
@@ -388,7 +378,6 @@ def test_2c_theme_uses_bold_retro_tokens():
 def test_doubao_tts_speakers_api_can_return_consumer_ready_presets(temp_db):
     import json
 
-    from tests._auth_compat import create_user
     from deskbot_server.web.app import create_app
 
     speakers_path = Path(__file__).resolve().parents[1] / "data" / "doubao_tts_speakers.json"
@@ -401,15 +390,15 @@ def test_doubao_tts_speakers_api_can_return_consumer_ready_presets(temp_db):
         and ("_uranus_" in row.get("id", "") or row.get("id", "").startswith("saturn_"))
     ]
 
-    create_user("voice-consumer-api2c@example.com", "password1234")
+    UserService().register("voice-consumer-api2c@example.com", "password1234")
     app = create_app()
-    client = app.test_client()
+    client = WebTestClient(app)
     client.post("/login", data={"email": "voice-consumer-api2c@example.com", "password": "password1234"})
 
     resp = client.get("/api/doubao_tts/speakers?scope=consumer")
 
     assert resp.status_code == 200
-    payload = resp.get_json()
+    payload = resp.json()
     ids = {item["id"] for item in payload["speakers"]}
     assert payload["ok"] is True
     assert len(payload["speakers"]) == len(expected)
@@ -423,28 +412,26 @@ def test_doubao_tts_speakers_api_can_return_consumer_ready_presets(temp_db):
 def test_doubao_tts_speakers_api_returns_full_local_preset_file(temp_db):
     import json
 
-    from tests._auth_compat import create_user
     from deskbot_server.web.app import create_app
 
     speakers_path = Path(__file__).resolve().parents[1] / "data" / "doubao_tts_speakers.json"
     expected_count = len(json.loads(speakers_path.read_text(encoding="utf-8")))
 
-    create_user("voice-all-api2c@example.com", "password1234")
+    UserService().register("voice-all-api2c@example.com", "password1234")
     app = create_app()
-    client = app.test_client()
+    client = WebTestClient(app)
     client.post("/login", data={"email": "voice-all-api2c@example.com", "password": "password1234"})
 
     resp = client.get("/api/doubao_tts/speakers")
 
     assert resp.status_code == 200
-    payload = resp.get_json()
+    payload = resp.json()
     assert payload["ok"] is True
     assert len(payload["speakers"]) == expected_count
     assert expected_count >= 300
 
 
 def test_2c_voice_tts_synthesize_endpoint_returns_wav(temp_db, monkeypatch):
-    from tests._auth_compat import create_user
     from deskbot_server.client.tts.doubao import DoubaoTtsResult
     from deskbot_server.web.app import create_app
 
@@ -456,9 +443,9 @@ def test_2c_voice_tts_synthesize_endpoint_returns_wav(temp_db, monkeypatch):
         return DoubaoTtsResult(pcm=b"\x00\x00" * 120, sample_rate=16000, elapsed_ms=7)
 
     monkeypatch.setattr("deskbot_server.client.tts.doubao.synthesize_doubao_tts", fake_synthesize)
-    create_user("voice-api2c@example.com", "password1234")
+    UserService().register("voice-api2c@example.com", "password1234")
     app = create_app()
-    client = app.test_client()
+    client = WebTestClient(app)
     client.post("/login", data={"email": "voice-api2c@example.com", "password": "password1234"})
 
     resp = client.post(
@@ -467,7 +454,7 @@ def test_2c_voice_tts_synthesize_endpoint_returns_wav(temp_db, monkeypatch):
     )
 
     assert resp.status_code == 200
-    payload = resp.get_json()
+    payload = resp.json()
     assert payload["ok"] is True
     assert payload["wav_base64"]
     assert payload["sample_rate"] == 16000
@@ -477,9 +464,8 @@ def test_2c_face_config_read_consumer_but_writes_developer_only(temp_db, tmp_pat
     """表情场景读接口保留给消费端首页；场景/口型库写入（表情设计编辑器）仅开发者。"""
     import json
 
-    from tests.device_bind_helpers import bind_device_online
-    from tests._auth_compat import create_user
     from deskbot_server.web.app import create_app
+    from tests.device_bind_helpers import bind_device_online
 
     monkeypatch.setattr("deskbot_server.service.device_data_paths.DATA_DIR", tmp_path)
     global_dir = tmp_path / "global"
@@ -490,8 +476,8 @@ def test_2c_face_config_read_consumer_but_writes_developer_only(temp_db, tmp_pat
     from deskbot_server.dao.face_design_store import clear_face_design_cache
 
     clear_face_design_cache()
-    admin = create_user("face-admin2c@example.com", "password1234")  # 首个注册 → 开发者
-    user = create_user("face-member2c@example.com", "password1234")
+    admin = UserService().register("face-admin2c@example.com", "password1234")  # 首个注册 → 开发者
+    user = UserService().register("face-member2c@example.com", "password1234")
     bind_device_online(admin.id, "deskbot_face_api")
     bind_device_online(user.id, "deskbot_face_api2")
     app = create_app()
@@ -514,7 +500,7 @@ def test_2c_face_config_read_consumer_but_writes_developer_only(temp_db, tmp_pat
     }
 
     # 普通用户：可读不可写
-    member = app.test_client()
+    member = WebTestClient(app)
     member.post("/login", data={"email": "face-member2c@example.com", "password": "password1234"})
     member.post("/app/api/devices/select", json={"device_id": "deskbot_face_api2"})
     assert member.get("/api/face_expr_scenes").status_code == 200
@@ -522,33 +508,32 @@ def test_2c_face_config_read_consumer_but_writes_developer_only(temp_db, tmp_pat
     assert member.post("/api/face_mouth_by_phoneme", json=mouth_payload).status_code == 403
 
     # 开发者：读写均可用
-    dev = app.test_client()
+    dev = WebTestClient(app)
     dev.post("/login", data={"email": "face-admin2c@example.com", "password": "password1234"})
     dev.post("/app/api/devices/select", json={"device_id": "deskbot_face_api"})
     get_scenes = dev.get("/api/face_expr_scenes")
     assert get_scenes.status_code == 200
-    assert get_scenes.get_json()["ok"] is True
+    assert get_scenes.json()["ok"] is True
     save_scenes = dev.post("/api/face_expr_scenes", json=write_payload)
     assert save_scenes.status_code == 200
-    assert save_scenes.get_json()["config"][0]["name"] == "happy"
+    assert save_scenes.json()["config"][0]["name"] == "happy"
     save_mouth = dev.post("/api/face_mouth_by_phoneme", json=mouth_payload)
     assert save_mouth.status_code == 200
-    assert save_mouth.get_json()["mouth_by_phoneme_groups"][0]["states"] == ["a"]
+    assert save_mouth.json()["mouth_by_phoneme_groups"][0]["states"] == ["a"]
 
 
 def test_2c_advanced_keeps_account_forms_visible(temp_db):
-    from tests._auth_compat import create_user
     from deskbot_server.web.app import create_app
 
-    create_user("advanced-collapse2c@example.com", "password1234")
+    UserService().register("advanced-collapse2c@example.com", "password1234")
     app = create_app()
-    client = app.test_client()
+    client = WebTestClient(app)
     client.post("/login", data={"email": "advanced-collapse2c@example.com", "password": "password1234"})
 
     resp = client.get("/advanced")
 
     assert resp.status_code == 200
-    html = resp.get_data(as_text=True)
+    html = resp.text
     # 账户页直接展示表单，无折叠/调试面板
     assert "advancedOpen" not in html
     assert "toggleAdvanced" not in html
@@ -562,9 +547,8 @@ def test_2c_advanced_keeps_account_forms_visible(temp_db):
 
 def test_2c_consumer_apis_are_not_developer_locked(temp_db, monkeypatch):
     """消费侧白名单 API 普通用户可用；AI 表情生成（表情设计编辑器）仅开发者。"""
-    from tests.device_bind_helpers import bind_device_online
-    from tests._auth_compat import create_user
     from deskbot_server.web.app import create_app
+    from tests.device_bind_helpers import bind_device_online
 
     def fake_completion(messages, *, device_id=None, temperature=0.7, config=None, json_mode=True):
         return (
@@ -574,13 +558,13 @@ def test_2c_consumer_apis_are_not_developer_locked(temp_db, monkeypatch):
         )
 
     monkeypatch.setattr("deskbot_server.client.llm.runtime.chat_completion", fake_completion)
-    admin = create_user("consumer-admin2c@example.com", "password1234")  # 首个注册 → 开发者
-    user = create_user("consumer-member2c@example.com", "password1234")
+    admin = UserService().register("consumer-admin2c@example.com", "password1234")  # 首个注册 → 开发者
+    user = UserService().register("consumer-member2c@example.com", "password1234")
     bind_device_online(user.id, "deskbot_consumer_api")
     bind_device_online(admin.id, "deskbot_consumer_dev")
     app = create_app()
 
-    member = app.test_client()
+    member = WebTestClient(app)
     member.post("/login", data={"email": "consumer-member2c@example.com", "password": "password1234"})
     member.post("/app/api/devices/select", json={"device_id": "deskbot_consumer_api"})
     assert member.get("/api/health").status_code == 200
@@ -589,16 +573,15 @@ def test_2c_consumer_apis_are_not_developer_locked(temp_db, monkeypatch):
     ai = member.post("/api/face_design/generate", json={"device_id": "deskbot_consumer_api", "prompt": "生成开心表情"})
     assert ai.status_code == 403
 
-    dev = app.test_client()
+    dev = WebTestClient(app)
     dev.post("/login", data={"email": "consumer-admin2c@example.com", "password": "password1234"})
     dev.post("/app/api/devices/select", json={"device_id": "deskbot_consumer_dev"})
     ai = dev.post("/api/face_design/generate", json={"device_id": "deskbot_consumer_dev", "prompt": "生成开心表情"})
     assert ai.status_code == 200
-    assert ai.get_json()["ok"] is True
+    assert ai.json()["ok"] is True
 
 
 def test_2c_debug_phoneme_endpoint_returns_json_when_tts_adapter_fails(temp_db, monkeypatch):
-    from tests._auth_compat import create_user
     from deskbot_server.client.tts import factory
     from deskbot_server.web.app import create_app
 
@@ -606,25 +589,24 @@ def test_2c_debug_phoneme_endpoint_returns_json_when_tts_adapter_fails(temp_db, 
         raise RuntimeError("no tts adapter")
 
     monkeypatch.setattr(factory, "build_tts_adapter", fail_adapter)
-    create_user("phoneme-debug2c@example.com", "password1234")
+    UserService().register("phoneme-debug2c@example.com", "password1234")
     app = create_app()
-    client = app.test_client()
+    client = WebTestClient(app)
     client.post("/login", data={"email": "phoneme-debug2c@example.com", "password": "password1234"})
 
     resp = client.post("/api/tts/phoneme_tts", json={"text": "你好"})
 
     assert resp.status_code == 502
-    assert resp.is_json
-    payload = resp.get_json()
+    assert "application/json" in resp.headers["content-type"]
+    payload = resp.json()
     assert payload["ok"] is False
     assert payload["error"] == "upstream_error"
     assert "no tts adapter" not in resp.text
 
 
 def test_face_design_generate_endpoint_uses_llm_and_returns_design(temp_db, monkeypatch):
-    from tests.device_bind_helpers import bind_device_online
-    from tests._auth_compat import create_user
     from deskbot_server.web.app import create_app
+    from tests.device_bind_helpers import bind_device_online
 
     captured = {}
 
@@ -641,10 +623,10 @@ def test_face_design_generate_endpoint_uses_llm_and_returns_design(temp_db, monk
         )
 
     monkeypatch.setattr("deskbot_server.client.llm.runtime.chat_completion", fake_completion)
-    user = create_user("face-ai2c@example.com", "password1234")
+    user = UserService().register("face-ai2c@example.com", "password1234")
     bind_device_online(user.id, "deskbot_ai")
     app = create_app()
-    client = app.test_client()
+    client = WebTestClient(app)
     client.post("/login", data={"email": "face-ai2c@example.com", "password": "password1234"})
 
     resp = client.post(
@@ -652,7 +634,7 @@ def test_face_design_generate_endpoint_uses_llm_and_returns_design(temp_db, monk
     )
 
     assert resp.status_code == 200
-    payload = resp.get_json()
+    payload = resp.json()
     assert payload["ok"] is True
     assert payload["design"]["name"] == "friendly"
     assert payload["design"]["phonemes"][0]["name"] == "a"
@@ -667,7 +649,6 @@ def test_face_design_generate_endpoint_uses_llm_and_returns_design(temp_db, monk
 
 
 def test_face_design_generate_endpoint_allows_browsing_without_device(temp_db, monkeypatch):
-    from tests._auth_compat import create_user
     from deskbot_server.web.app import create_app
 
     captured = {}
@@ -681,15 +662,15 @@ def test_face_design_generate_endpoint_allows_browsing_without_device(temp_db, m
         )
 
     monkeypatch.setattr("deskbot_server.client.llm.runtime.chat_completion", fake_completion)
-    create_user("face-ai-browse2c@example.com", "password1234")
+    UserService().register("face-ai-browse2c@example.com", "password1234")
     app = create_app()
-    client = app.test_client()
+    client = WebTestClient(app)
     client.post("/login", data={"email": "face-ai-browse2c@example.com", "password": "password1234"})
 
     resp = client.post("/api/face_design/generate", json={"prompt": "生成开心表情"})
 
     assert resp.status_code == 200
-    payload = resp.get_json()
+    payload = resp.json()
     assert payload["ok"] is True
     assert payload["device_id"] == ""
     assert payload["design"]["emotions"][0]["name"] == "happy"
@@ -705,18 +686,17 @@ def test_2c_face_preview_helper_exposes_frame_reader():
 
 
 def test_2c_advanced_page_has_account_only(temp_db):
-    from tests._auth_compat import create_user
     from deskbot_server.web.app import create_app
 
-    create_user("llm-test2c@example.com", "password1234")
+    UserService().register("llm-test2c@example.com", "password1234")
     app = create_app()
-    client = app.test_client()
+    client = WebTestClient(app)
     client.post("/login", data={"email": "llm-test2c@example.com", "password": "password1234"})
 
     resp = client.get("/advanced")
 
     assert resp.status_code == 200
-    html = resp.get_data(as_text=True)
+    html = resp.text
     assert "vue.global.prod.min.js" in html
     assert "账号资料" in html
     assert "开发者调试" not in html
@@ -728,18 +708,17 @@ def test_2c_advanced_page_has_account_only(temp_db):
 
 
 def test_2c_advanced_summary_has_user_only(temp_db):
-    from tests.device_bind_helpers import bind_device_online
-    from tests._auth_compat import create_user
     from deskbot_server.web.app import create_app
+    from tests.device_bind_helpers import bind_device_online
 
-    user = create_user("usage-daily2c@example.com", "password1234")
+    user = UserService().register("usage-daily2c@example.com", "password1234")
     bind_device_online(user.id, "deskbot_usage")
     app = create_app()
-    client = app.test_client()
+    client = WebTestClient(app)
     client.post("/login", data={"email": "usage-daily2c@example.com", "password": "password1234"})
     client.post("/app/api/devices/select", json={"device_id": "deskbot_usage"})
 
-    payload = client.get("/api/advanced").get_json()
+    payload = client.get("/api/advanced").json()
     assert payload["ok"] is True
     assert "user" in payload
     assert payload["user"]["email"] == "usage-daily2c@example.com"
@@ -749,14 +728,13 @@ def test_2c_advanced_summary_has_user_only(temp_db):
 
 
 def test_old_app_pages_removed_but_apis_kept(temp_db):
-    from tests.device_bind_helpers import bind_device_online
-    from tests._auth_compat import create_user
     from deskbot_server.web.app import create_app
+    from tests.device_bind_helpers import bind_device_online
 
-    user = create_user("retire-app@example.com", "password1234")
+    user = UserService().register("retire-app@example.com", "password1234")
     bind_device_online(user.id, "deskbot_retire")
     app = create_app()
-    client = app.test_client()
+    client = WebTestClient(app)
     client.post("/login", data={"email": "retire-app@example.com", "password": "password1234"})
     client.post("/app/api/devices/select", json={"device_id": "deskbot_retire"})
 
@@ -781,12 +759,11 @@ def test_old_app_pages_removed_but_apis_kept(temp_db):
 
 def test_2c_device_manage_has_clear_data_button_and_confirm_modal(temp_db):
     """设备页提供独立的清除确认，并把初始焦点放在取消按钮。"""
-    from tests._auth_compat import create_user
     from deskbot_server.web.app import create_app
 
-    create_user("wipe-ui@example.com", "password1234")
+    UserService().register("wipe-ui@example.com", "password1234")
     app = create_app()
-    client = app.test_client()
+    client = WebTestClient(app)
     client.post("/login", data={"email": "wipe-ui@example.com", "password": "password1234"})
 
     html = client.get("/my/devices").text

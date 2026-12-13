@@ -2,6 +2,9 @@ from __future__ import annotations
 
 import pytest
 
+from deskbot_server.service.user_service import UserService
+from tests.web_test_client import WebTestClient
+
 
 @pytest.fixture()
 def db_env(monkeypatch, tmp_path):
@@ -71,16 +74,16 @@ def test_update_face_profile_api(monkeypatch, tmp_path):
 
     from tests.device_bind_helpers import bind_device_online
 
-    user = __import__("tests._auth_compat", fromlist=["create_user"]).create_user(
+    user = UserService().register(
         "face-api@example.com", "password1234"
     )
     bind_device_online(user.id, "deskbot_face")
     p = upsert_profile("deskbot_face", name="旧名字", descriptor=[0.1] * 512, merge_threshold=0.40)
 
     app = create_app()
-    client = app.test_client()
+    client = WebTestClient(app)
     client.post("/login", data={"email": "face-api@example.com", "password": "password1234"})
     client.post("/app/api/devices/select", json={"device_id": "deskbot_face"})
     resp = client.put(f"/app/api/face-profiles/{p['id']}", json={"name": "新名字"})
     assert resp.status_code == 200
-    assert resp.get_json()["profile"]["name"] == "新名字"
+    assert resp.json()["profile"]["name"] == "新名字"

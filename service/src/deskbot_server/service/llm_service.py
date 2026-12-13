@@ -11,12 +11,7 @@ import httpx
 from deskbot_server.client.llm.runtime import chat_acompletion, is_local_llm_url, tool_acompletion
 from deskbot_server.model.llm import LlmToolRoundResult
 from deskbot_server.model.settings import AppSettings
-from deskbot_server.service.llm_context import (
-    build_llm_system_prompt,
-    build_llm_user_message,
-    estimate_text_tokens,
-    strip_llm_preamble,
-)
+from deskbot_server.service.llm_context import build_llm_system_prompt, build_llm_user_message, estimate_text_tokens
 from deskbot_server.service.llm_routing import resolve_llm_config
 
 logger = logging.getLogger("deskbot-server")
@@ -67,28 +62,6 @@ def _device_llm_lock(device_id: str | None) -> asyncio.Lock:
     return lock
 
 
-def _wrap_plain_text_llm_answer(text: str) -> str | None:
-    """DeepSeek 等模型偶发纯文本回复；包装成约定 JSON，避免二次请求超时。
-
-    原实现只挡 ``{``/``[`` 开头的输出，模型若写「一段中文推理 + 换行 + JSON
-    envelope」就会被整段包成 ``tts`` 念出来。这里先按原护栏排除 JSON 意图，
-    再用 ``strip_llm_preamble`` 剥掉推理前言。
-    """
-    raw = (text or "").strip()
-    if not raw or raw.startswith("{") or raw.startswith("["):
-        return None  # JSON 意图（哪怕解析失败）交给重试路径
-    plain = strip_llm_preamble(raw)
-    if not plain or len(plain) > 800:
-        return None
-    if plain.startswith("{") or plain.startswith("[") or '"need_reply"' in plain:
-        return None
-    return json.dumps(
-        {"need_reply": True, "tts": plain, "gesture": [], "expression": []}, ensure_ascii=False
-    )
-
-
-
-
 class OpenAiLlmClient:
     """OpenAI-compatible 适配器：支持设备级模型配置，未设置时回退系统默认。"""
 
@@ -100,10 +73,10 @@ class OpenAiLlmClient:
             "不要 markdown/列表/emoji 等富文本，也不要 JSON 或动作/表情字段。"
         )
 
-    def _resolve_system_prompt(self, *, device_id: str | None = None) -> str:
+    def _resolve_system_prompt(self) -> str:
         from deskbot_server.service.device_data_paths import load_llm_system_prompt
 
-        return load_llm_system_prompt(device_id) or self._default_system_prompt
+        return load_llm_system_prompt() or self._default_system_prompt
 
     def _build_system_prompt(self, *, device_id: str | None = None, native_tool_names: list[str] | None = None, cacheable: bool = False) -> str:
         """组装本轮 system prompt。
@@ -112,7 +85,7 @@ class OpenAiLlmClient:
         空列表 → 本轮 API 未提供 tools（文本收口轮），prompt 不提任何工具；
         非空 → 原生 function-call 名单 directive（契约在 API tools 参数）。
         """
-        base = self._resolve_system_prompt(device_id=device_id)
+        base = self._resolve_system_prompt()
         options = {"include_clock": False} if cacheable else {}
         return build_llm_system_prompt(base, device_id=device_id, native_tool_names=native_tool_names, **options)
 
@@ -120,7 +93,6 @@ class OpenAiLlmClient:
         self,
         user_text: str,
         *,
-        device_context: str | None = None,
         device_id: str | None = None,
         history_messages: list[dict[str, str]] | None = None,
         extra_messages: list[dict[str, str]] | None = None,
@@ -132,7 +104,6 @@ class OpenAiLlmClient:
         async with _device_llm_lock(device_id):
             return await self._complete_locked(
                 user_text,
-                device_context=device_context,
                 device_id=device_id,
                 history_messages=history_messages,
                 extra_messages=extra_messages,
@@ -146,7 +117,6 @@ class OpenAiLlmClient:
         self,
         user_text: str,
         *,
-        device_context: str | None = None,
         device_id: str | None = None,
         history_messages: list[dict[str, Any]] | None = None,
         extra_messages: list[dict[str, Any]] | None = None,
@@ -167,7 +137,6 @@ class OpenAiLlmClient:
         async with _device_llm_lock(device_id):
             return await self._tool_round_locked(
                 user_text,
-                device_context=device_context,
                 device_id=device_id,
                 history_messages=history_messages,
                 extra_messages=extra_messages,
@@ -182,7 +151,6 @@ class OpenAiLlmClient:
         self,
         user_text: str,
         *,
-        device_context: str | None = None,
         device_id: str | None = None,
         history_messages: list[dict[str, Any]] | None = None,
         extra_messages: list[dict[str, Any]] | None = None,
@@ -205,9 +173,7 @@ class OpenAiLlmClient:
                 on_system_prompt(system_content)
             except Exception:
                 logger.debug("[LLM] on_system_prompt 回调异常（忽略）", exc_info=True)
-        user_content = user_message_override or build_llm_user_message(
-            user_text, device_id=device_id, device_context=device_context
-        )
+        user_content = user_message_override or build_llm_user_message(user_text, device_id=device_id)
         if cache_options:
             from deskbot_server.service.llm_context import beijing_time_str, llm_user_last_talk_prompt_appendix
             # Tools are rendered after the system message by Qwen's template.
@@ -311,7 +277,6 @@ class OpenAiLlmClient:
         self,
         user_text: str,
         *,
-        device_context: str | None = None,
         device_id: str | None = None,
         history_messages: list[dict[str, str]] | None = None,
         extra_messages: list[dict[str, str]] | None = None,
@@ -339,9 +304,7 @@ class OpenAiLlmClient:
                 logger.debug("[LLM] on_system_prompt 回调异常（忽略）", exc_info=True)
         # 语音轮由应用层单次装配（与实验台展示同一份识别），此处优先用 override；
         # 其余轮次沿用现拼（每轮现读人脸快照）
-        user_content = user_message_override or build_llm_user_message(
-            user_text, device_id=device_id, device_context=device_context
-        )
+        user_content = user_message_override or build_llm_user_message(user_text, device_id=device_id)
         if cache_options:
             from deskbot_server.service.llm_context import beijing_time_str, llm_user_last_talk_prompt_appendix
             # Tools are rendered after the system message by Qwen's template.
@@ -421,6 +384,3 @@ class OpenAiLlmClient:
             except Exception:
                 logger.debug("[LLM] on_tts_ready 回调异常（忽略）", exc_info=True)
         return answer
-
-
-OpenAiLlmAdapter = OpenAiLlmClient

@@ -5,7 +5,7 @@ from __future__ import annotations
 from typing import Any
 
 from deskbot_server.dao.scene_playbooks_store import normalize_playbook
-from deskbot_server.pb.llm_plan import expand_llm_anims, expand_llm_moves
+from deskbot_server.pb.llm_plan import expand_llm_moves
 
 
 def playbook_collect_text(playbook: dict[str, Any]) -> str:
@@ -82,29 +82,6 @@ def playbook_to_phases(playbook: dict[str, Any], *, device_id: str | None = None
     return phases
 
 
-def playbook_to_llm_plan(
-    playbook: dict[str, Any], *, device_id: str | None = None
-) -> tuple[str, list[dict[str, Any]], list[dict[str, Any]], int]:
-    """兼容旧接口：合并为单条 TTS 计划（多 chunk 时仅取首段口播）。"""
-    phases = playbook_to_phases(playbook, device_id=device_id)
-    if not phases:
-        return "", [], [], 0
-    text_parts: list[str] = []
-    moves: list[dict[str, Any]] = []
-    anims: list[dict[str, Any]] = []
-    leading = 0
-    for p in phases:
-        t = str(p.get("text") or "").strip()
-        if t:
-            text_parts.append(t)
-        moves.extend(p.get("moves") or [])
-        anims.extend(p.get("anims") or [])
-    text = "".join(text_parts)
-    if not text.strip() and (moves or anims):
-        text = "。"
-    return text, moves, anims, leading
-
-
 def playbook_debug_snapshot(playbook: dict[str, Any], *, device_id: str | None = None) -> dict[str, Any]:
     pb = normalize_playbook(playbook)
     phases = playbook_to_phases(pb, device_id=device_id)
@@ -124,29 +101,3 @@ def playbook_debug_snapshot(playbook: dict[str, Any], *, device_id: str | None =
         "leading_move_steps": 0,
         "move_steps_expanded": move_steps,
     }
-
-
-def playbook_expand_move_steps(moves: list[dict[str, Any]]) -> list[dict[str, int]]:
-    out: list[dict[str, int]] = []
-    for item in moves or []:
-        if not isinstance(item, dict):
-            continue
-        move_id = str(item.get("move") or "").strip()
-        ms = max(40, int(item.get("ms") or 500))
-        if move_id == "__custom__":
-            out.append(
-                {
-                    "xm": int(item.get("xm", 0)),
-                    "ym": int(item.get("ym", 0)),
-                    "x": int(item.get("x", 90)),
-                    "y": int(item.get("y", 90)),
-                    "ms": ms,
-                }
-            )
-        elif move_id:
-            out.extend(expand_llm_moves([{"move": move_id, "ms": ms}]))
-    return out
-
-
-def playbook_expand_anim_frames(anims: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    return expand_llm_anims(anims)

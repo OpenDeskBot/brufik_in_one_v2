@@ -148,7 +148,7 @@ def test_adapter_tool_round_message_assembly(monkeypatch):
 
     monkeypatch.setattr(oc, "tool_acompletion", _fake_tool_acompletion)
     monkeypatch.setattr(oc, "resolve_llm_config", lambda _: _Cfg())
-    adapter = oc.OpenAiLlmAdapter(_make_settings())
+    adapter = oc.OpenAiLlmClient(_make_settings())
 
     async def _run():
         # 首轮：无 trail → 注入 user

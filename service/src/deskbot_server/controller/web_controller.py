@@ -44,7 +44,8 @@ from deskbot_server.service.config_service import (
 from deskbot_server.service.device_data_paths import resolve_json_path
 from deskbot_server.service.device_ws_service import DeviceWsService
 from deskbot_server.utils.async_helpers import run_blocking
-from deskbot_server.utils.util import _extract_device_id, _json_msg
+from deskbot_server.utils.util import _json_msg
+from deskbot_server.utils.ws_parse import extract_device_id
 from deskbot_server.utils.ws_utils import WsUtils
 from deskbot_server.ws.device_pipeline import handle_device_pipeline
 
@@ -54,7 +55,7 @@ router = APIRouter(route_class=SopAPIRoute, tags=["web"])
 
 
 def _config_device_id(qargs: dict, body: object = None) -> str | None:
-    dev = (_extract_device_id(qargs) or "").strip()
+    dev = (extract_device_id(qargs) or "").strip()
     if not dev and isinstance(body, dict):
         dev = str(body.get("device_id") or "").strip()
     return dev or None
@@ -113,7 +114,7 @@ async def api_asr_auto_reply(request: Request) -> JSONResponse:
     from deskbot_server.web.session_device import get_current_device_id
 
     qargs = _request_qargs(request)
-    device_id = _extract_device_id(qargs) or await run_blocking(get_current_device_id, request)
+    device_id = extract_device_id(qargs) or await run_blocking(get_current_device_id, request)
     denied = await run_blocking(device_access_denied, request.state.user_id, device_id)
     if denied is not None:
         return denied
@@ -139,7 +140,7 @@ async def api_camera_servo_auto_mode(request: Request) -> JSONResponse:
     from deskbot_server.web.session_device import get_current_device_id
 
     qargs = _request_qargs(request)
-    device_id = _extract_device_id(qargs) or await run_blocking(get_current_device_id, request)
+    device_id = extract_device_id(qargs) or await run_blocking(get_current_device_id, request)
     denied = await run_blocking(device_access_denied, request.state.user_id, device_id)
     if denied is not None:
         return denied
@@ -165,7 +166,7 @@ async def api_debug_prefs(request: Request) -> JSONResponse:
     from deskbot_server.web.session_device import get_current_device_id
 
     qargs = _request_qargs(request)
-    device_id = _extract_device_id(qargs) or await run_blocking(get_current_device_id, request)
+    device_id = extract_device_id(qargs) or await run_blocking(get_current_device_id, request)
     denied = await run_blocking(device_access_denied, request.state.user_id, device_id)
     if denied is not None:
         return denied
@@ -193,7 +194,7 @@ async def api_pipeline_recent(request: Request) -> JSONResponse:
     peer = _request_peer(request)
     rt = get_runtime()
     bus = rt.bus_service
-    dev = _extract_device_id(qargs)
+    dev = extract_device_id(qargs)
     denied = await run_blocking(device_access_denied, request.state.user_id, dev)
     if denied is not None:
         return denied

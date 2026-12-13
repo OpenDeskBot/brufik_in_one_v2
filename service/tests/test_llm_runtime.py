@@ -432,10 +432,11 @@ def test_resolve_first_token_timeout_honors_env(monkeypatch):
     assert resolve_first_token_timeout("ark_responses") == 20.0
 
 
-def test_wrap_plain_text_llm_answer():
-    from deskbot_server.service.llm_service import _wrap_plain_text_llm_answer
+def test_plain_text_and_json_produce_the_same_spoken_reply():
+    from deskbot_server.service.llm_context import parse_llm_reply
 
-    wrapped = _wrap_plain_text_llm_answer("明天是7月16号，星期四。")
-    assert wrapped is not None
-    assert '"tts": "明天是7月16号，星期四。"' in wrapped
-    assert _wrap_plain_text_llm_answer('{"tts":"已有 JSON"}') is None
+    text = "明天是7月16号，星期四。"
+    plain = parse_llm_reply(text)
+    structured = parse_llm_reply(json.dumps({"tts": text}))
+    assert plain["reply"] == structured["reply"] == text
+    assert not plain["json_ok"] and structured["json_ok"]

@@ -248,7 +248,7 @@ def test_real_service_passes_resolved_config_to_model_client(monkeypatch, tool_r
 
     from deskbot_server.service import llm_service, llm_tools_schema
     cfg = SimpleNamespace(api_base="http://127.0.0.1:9106/v1", model="fake")
-    service = llm_service.OpenAiLlmAdapter.__new__(llm_service.OpenAiLlmAdapter)
+    service = llm_service.OpenAiLlmClient.__new__(llm_service.OpenAiLlmClient)
     service._http = None
     monkeypatch.setattr(service, "_build_system_prompt", lambda **kw: "reply briefly")
     monkeypatch.setattr(llm_service, "resolve_llm_config", lambda _: cfg)

@@ -9,6 +9,9 @@ from pathlib import Path
 
 import pytest
 
+from deskbot_server.service.user_service import UserService
+from tests.web_test_client import WebTestClient
+
 
 def _ark_configured() -> bool:
     key = os.environ.get("ARK_API_KEY", "").strip()
@@ -105,13 +108,12 @@ def test_live_ark_responses_stream_tts_prefetch():
 
 
 def test_api_device_ark_chat(device_env):
-    from tests.device_bind_helpers import bind_device_online
-    from tests._auth_compat import create_user
     from deskbot_server.service.llm_routing import resolve_llm_config
     from deskbot_server.web.app import create_app
+    from tests.device_bind_helpers import bind_device_online
 
     device_id = device_env
-    user = create_user("ark-e2e@example.com", "password1234")
+    user = UserService().register("ark-e2e@example.com", "password1234")
     bind_device_online(user.id, device_id)
     _configure_ark_device(device_id)
 
@@ -120,7 +122,7 @@ def test_api_device_ark_chat(device_env):
     assert resolved.model == os.environ["ARK_MODEL"].strip()
 
     app = create_app()
-    client = app.test_client()
+    client = WebTestClient(app)
     client.post("/login", data={"email": "ark-e2e@example.com", "password": "password1234"})
 
     # HTTP 侧用 /api/llm/chat（设备级解析同源）验证端到端对话
@@ -128,8 +130,8 @@ def test_api_device_ark_chat(device_env):
         "/api/llm/chat",
         json={"device_id": device_id, "text": "你好，请用一句话介绍你自己。"},
     )
-    assert tested.status_code == 200, tested.get_data(as_text=True)
-    test_payload = tested.get_json()
+    assert tested.status_code == 200, tested.text
+    test_payload = tested.json()
     assert test_payload["ok"] is True
     assert len(test_payload.get("reply") or "") > 0
 
@@ -137,19 +139,18 @@ def test_api_device_ark_chat(device_env):
 def test_openai_adapter_with_ark_device(device_env):
     import asyncio
 
-    from tests.device_bind_helpers import bind_device_online
-    from deskbot_server.auth.service import create_user
     from deskbot_server.config import load_config
     from deskbot_server.model.settings import AppSettings
-    from deskbot_server.service.llm_service import OpenAiLlmAdapter
+    from deskbot_server.service.llm_service import OpenAiLlmClient
+    from tests.device_bind_helpers import bind_device_online
 
     device_id = device_env
-    create_user("ark-adapter@example.com", "password1234")
-    bind_device_online(create_user("ark-adapter2@example.com", "password1234").id, device_id)
+    UserService().register("ark-adapter@example.com", "password1234")
+    bind_device_online(UserService().register("ark-adapter2@example.com", "password1234").id, device_id)
     _configure_ark_device(device_id)
 
     settings = AppSettings.from_config(load_config())
-    adapter = OpenAiLlmAdapter(settings)
+    adapter = OpenAiLlmClient(settings)
 
     async def _run():
         return await adapter.complete("说三个字：测试通过", device_id=device_id)
@@ -161,21 +162,20 @@ def test_openai_adapter_with_ark_device(device_env):
 
 
 def test_debug_llm_chat_with_ark_device(device_env):
-    from tests.device_bind_helpers import bind_device_online
-    from deskbot_server.auth.service import create_user
     from deskbot_server.web.app import create_app
+    from tests.device_bind_helpers import bind_device_online
 
     device_id = device_env
-    user = create_user("ark-debug@example.com", "password1234")
+    user = UserService().register("ark-debug@example.com", "password1234")
     bind_device_online(user.id, device_id)
     _configure_ark_device(device_id)
 
     app = create_app()
-    client = app.test_client()
+    client = WebTestClient(app)
     client.post("/login", data={"email": "ark-debug@example.com", "password": "password1234"})
 
     resp = client.post("/api/llm/chat", json={"text": "你好", "device_id": device_id})
-    assert resp.status_code == 200, resp.get_data(as_text=True)
-    payload = resp.get_json()
+    assert resp.status_code == 200, resp.text
+    payload = resp.json()
     assert payload["ok"] is True
     assert len(payload.get("reply") or payload.get("raw") or "") > 0

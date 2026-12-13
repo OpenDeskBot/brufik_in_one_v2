@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import json
 
-from deskbot_server.service.llm_context import llm_pb_moves_prompt_appendix, parse_llm_reply
+from deskbot_server.service.llm_context import build_action_decision_prompt, parse_llm_reply
 from deskbot_server.pb.llm_plan import (
     expand_llm_anims,
     expand_llm_moves,
@@ -144,7 +144,7 @@ def test_expand_llm_moves_accepts_markdown_escaped_id():
 
 
 def test_move_prompt_uses_global_presets_for_new_device():
-    appendix = llm_pb_moves_prompt_appendix(device_id="__device_without_servo_file__")
+    appendix = build_action_decision_prompt(device_id="__device_without_servo_file__")
     assert "center" in appendix
     assert "look_down" in appendix
 
@@ -243,8 +243,7 @@ def test_build_llm_user_message():
             }
         ],
     )
-    ack = '{"type":"pb_ack","req":"abc","idx":9,"ack_type":"pb_end","space":40}'
-    msg = build_llm_user_message("你好", device_id=dev, device_context=ack)
+    msg = build_llm_user_message("你好", device_id=dev)
     # user 消息只含图像识别/声音识别段：不再注入舵机角度与跟随模式
     assert "水平舵机角度" not in msg
     assert "垂直舵机角度" not in msg
@@ -257,7 +256,7 @@ def test_build_llm_user_message():
     assert "脸中心位置" not in msg
     assert "用户正文: 你好" in msg
 
-    silent = build_llm_user_message("", device_id=dev, device_context=ack)
+    silent = build_llm_user_message("", device_id=dev)
     assert "用户正文: [未说话]" in silent
 
 

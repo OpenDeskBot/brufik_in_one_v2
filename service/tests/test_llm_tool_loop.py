@@ -121,7 +121,7 @@ def test_loop_pins_user_message_override_across_rounds(temp_db):
     assert chat.llm_tool_round.call_count == 2
     for call in chat.llm_tool_round.await_args_list:
         assert call.kwargs.get("user_message_override") == override
-        # override 提供时不要求 device_context（第 0 轮仍在，语义不变）
+        assert "device_context" not in call.kwargs
         assert "user_message_override" in call.kwargs
 
 
@@ -152,7 +152,6 @@ def test_complete_llm_with_tool_loop_single_round(monkeypatch):
             self,
             text,
             *,
-            device_context=None,
             device_id=None,
             history_messages=None,
             extra_messages=None,

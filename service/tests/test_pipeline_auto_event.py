@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+from unittest.mock import AsyncMock
 
 
 def test_publish_auto_dispatch_event():
@@ -9,6 +10,8 @@ def test_publish_auto_dispatch_event():
     async def _run() -> None:
         BusService.reset_instance()
         bus = BusService(max_events=10)
+        subscriber = AsyncMock()
+        await bus.subscribe_ws(subscriber, "dev1")
         await bus.publish_auto_dispatch(
             "dev1",
             request_id="req_auto_1",
@@ -39,6 +42,8 @@ def test_publish_auto_dispatch_event():
         assert len(items) == 2
         assert items[0]["source"] == "auto_idle_silence"
         assert items[1]["source"] == "asr"
+        await bus.unsubscribe_ws(subscriber)
+        assert not bus.snapshot("dev1")
         BusService.reset_instance()
 
     asyncio.run(_run())
@@ -50,6 +55,8 @@ def test_pipeline_upsert_by_request_id():
     async def _run() -> None:
         BusService.reset_instance()
         bus = BusService(max_events=10)
+        subscriber = AsyncMock()
+        await bus.subscribe_ws(subscriber, "dev1")
         await bus.pub(
             "dev1",
             {
@@ -75,6 +82,8 @@ def test_pipeline_upsert_by_request_id():
         assert len(items) == 1
         assert items[0]["stage"] == "llm_tool_1"
         assert items[0]["llm_text"] == "执行工具: capture_camera"
+        await bus.unsubscribe_ws(subscriber)
+        assert not bus.snapshot("dev1")
         BusService.reset_instance()
 
     asyncio.run(_run())

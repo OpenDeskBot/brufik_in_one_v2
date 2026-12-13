@@ -8,7 +8,7 @@
         return session.scalar(select(User).where(User.email == self.normalize_email(email)))
 
     # 现在 (user_mapper.py)
-    @sql_scalar("SELECT * FROM users WHERE email = :email AND is_active = 1", model=User)
+    @select_one("SELECT * FROM users WHERE email = :email AND is_active = 1", model=User)
     def get_by_email(email: str) -> User | None: ...
 
 SQL 写在装饰器里，参数绑定自动从函数签名提取，session 管理完全由框架处理。

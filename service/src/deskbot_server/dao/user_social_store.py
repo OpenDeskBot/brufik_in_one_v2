@@ -20,13 +20,9 @@ import logging
 import re
 from pathlib import Path
 from typing import Any
+from zoneinfo import ZoneInfo
 
 from deskbot_server.service.device_data_paths import device_data_dir
-
-try:
-    from zoneinfo import ZoneInfo
-except ImportError:
-    ZoneInfo = None  # type: ignore[misc, assignment]
 
 logger = logging.getLogger("deskbot-server")
 
@@ -43,9 +39,7 @@ DONE_LIST_TRIM_KEEP = 60
 
 
 def _beijing_now() -> dt.datetime:
-    if ZoneInfo is not None:
-        return dt.datetime.now(ZoneInfo("Asia/Shanghai"))
-    return dt.datetime.now(dt.timezone(dt.timedelta(hours=8)))
+    return dt.datetime.now(ZoneInfo("Asia/Shanghai"))
 
 
 def _beijing_today() -> str:

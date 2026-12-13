@@ -3,7 +3,8 @@
 from __future__ import annotations
 
 from deskbot_server.dao.decorators import delete as db_delete
-from deskbot_server.dao.decorators import select, select_one, sql_insert
+from deskbot_server.dao.decorators import insert as db_insert
+from deskbot_server.dao.decorators import select, select_one
 from deskbot_server.dao.decorators import update as db_update
 from deskbot_server.db.models import DeviceProfileVoice
 
@@ -28,7 +29,7 @@ def list_by_device_and_name(device_id: str, name: str) -> list[DeviceProfileVoic
 # ────────────────────────── 写操作 ──────────────────────────
 
 
-@sql_insert(
+@db_insert(
     """
     INSERT INTO device_profile_voice (device_id, name, descriptor, descriptor_kind, created_at, updated_at)
     VALUES (:device_id, :name, :descriptor, :descriptor_kind, datetime('now'), datetime('now'))

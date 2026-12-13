@@ -153,7 +153,7 @@
 | POST | `/api/doubao_tts/synthesize` | 豆包 TTS 合成并返回 WAV base64 | JSON: `text`，可带临时 TTS 配置 |
 | GET | `/api/llm/system_prompt` | 读取设备 LLM system prompt | query/body/session: `device_id` |
 | POST | `/api/llm/system_prompt` | 保存设备 LLM system prompt | JSON: `system_prompt` 或 `content`, `device_id` 可选 |
-| POST | `/api/llm/chat` | 调试 LLM 对话，不直接走设备 ASR | JSON: `text`, `history`, `system_prompt`, `temperature`, `device_id`, `device_context` |
+| POST | `/api/llm/chat` | 调试 LLM 对话，不直接走设备 ASR | JSON: `text`, `history`, `system_prompt`, `temperature`, `device_id` |
 | GET | `/api/servo_config` | 读取舵机配置 | query/session: `device_id` |
 | POST | `/api/servo_config` | 保存舵机配置 | JSON: servo 文档 |
 | GET | `/api/camera_face_config` | 读取相机人脸检测配置 | query/session: `device_id` |

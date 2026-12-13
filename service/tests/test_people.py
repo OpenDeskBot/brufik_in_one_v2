@@ -10,6 +10,8 @@ from deskbot_server.service import people_service as people
 from deskbot_server.service.application import voice_snapshot_cache as voices
 from deskbot_server.service.application.face_tracker import FaceTracker
 from deskbot_server.service.system_event_service import PerceptionEvents
+from deskbot_server.service.user_service import UserService
+from tests.web_test_client import WebTestClient
 
 DID = "family"
 
@@ -110,20 +112,19 @@ def test_continuity_is_not_a_private_memory_grant():
 
 def test_owned_directory_http():
     from deskbot_server.web.app import create_app
-    from tests._auth_compat import create_user
     from tests.device_bind_helpers import bind_device_online
 
-    user = create_user("people@example.com", "password1234")
+    user = UserService().register("people@example.com", "password1234")
     bind_device_online(user.id, DID)
-    client = create_app().test_client()
+    client = WebTestClient(create_app())
     client.post("/login", data={"email": "people@example.com", "password": "password1234"})
     client.post("/app/api/devices/select", json={"device_id": DID})
     assert client.get("/app/api/people?device_id=other").status_code == 403
     assert client.post("/app/api/people?device_id=other", json={"action": "create", "name": "甲"}).status_code == 403
     res = client.post("/app/api/people", json=dict(action="create", name="甲", relationship="家人"))
-    pid = res.get_json()["person_id"]
+    pid = res.json()["person_id"]
     voice(person_id=pid)
-    data = client.get("/app/api/people").get_json()
+    data = client.get("/app/api/people").json()
     assert data["people"][0]["relationship"] == "家人" and data["people"][0]["voice"]
     assert client.get("/my/people").status_code == 200
 

@@ -32,18 +32,11 @@ void wifi_build_ap_ssid(void) {
   g_wifi_ap_ssid[sizeof(g_wifi_ap_ssid) - 1] = '\0';
 }
 
-bool wifi_provision_connect() {
-  (void)wifi_provision_ap_offer(nvs_get_ap_offer_timeout_ms());
-  if (wifi_provision_connect_sta()) return true;
-  wifi_provision_config_portal();
-  return wifi_provision_connect_sta();
-}
-
 void wifi_provision_wait_for_connection() {
-  if (wifi_provision_connect()) return;
-  do {
+  (void)wifi_provision_ap_offer(nvs_get_ap_offer_timeout_ms());
+  while (!wifi_provision_connect_sta()) {
     wifi_provision_config_portal();
-  } while (!wifi_provision_connect_sta());
+  }
 }
 
 void wifi_provision_reset() {

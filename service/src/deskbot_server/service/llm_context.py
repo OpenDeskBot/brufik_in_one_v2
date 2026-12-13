@@ -4,27 +4,16 @@
 
 from __future__ import annotations
 
+import contextlib
 import datetime as dt
 import json
-import os
 import re
 from typing import Any
+from zoneinfo import ZoneInfo
 
-try:
-    from zoneinfo import ZoneInfo
-except ImportError:
-    ZoneInfo = None  # type: ignore[misc, assignment]
-
-import contextlib
-
-from deskbot_server.constants import SERVO_CFG_FILE
-from deskbot_server.dao.face_design_store import resolve_face_design_path
 from deskbot_server.dao.face_expr_scenes_store import load_face_expr_scenes_file
 from deskbot_server.dao.servo_config_store import load_servo_cfg_file
 from deskbot_server.pb.servo_pcm import parse_pb_volume
-from deskbot_server.service.device_data_paths import resolve_json_path
-
-_LLM_APPENDIX_CACHE: dict[str, tuple[float, str]] = {}
 
 
 def _face_expr_scene_entries(*, device_id: str | None = None) -> list[dict[str, Any]]:
@@ -52,20 +41,6 @@ def estimate_text_tokens(text: str) -> int:
         return 0
     cjk = sum(1 for ch in text if "一" <= ch <= "鿿" or "　" <= ch <= "〿" or "＀" <= ch <= "￯")
     return int(cjk * 1.1) + int((len(text) - cjk) / 3.2) + 1
-
-
-def _cached_appendix(cache_key: str, mtime_path: str, build_fn) -> str:
-    global _LLM_APPENDIX_CACHE
-    try:
-        mtime = os.path.getmtime(mtime_path)
-    except OSError:
-        return ""
-    cached = _LLM_APPENDIX_CACHE.get(cache_key)
-    if cached is not None and cached[0] == mtime:
-        return cached[1]
-    text = build_fn()
-    _LLM_APPENDIX_CACHE[cache_key] = (mtime, text)
-    return text
 
 
 def list_llm_move_ids(*, device_id: str | None = None) -> list[str]:
@@ -105,61 +80,6 @@ def list_llm_expression_titles(*, device_id: str | None = None) -> dict[str, str
             continue
         out[name] = str(row.get("title") or "").strip() or name
     return out
-
-
-def llm_pb_moves_prompt_appendix(*, device_id: str | None = None) -> str:
-    """供决策模型 prompt 追加：合法 ``gesture`` 动作 id 白名单。"""
-
-    def _build() -> str:
-        ids = list_llm_move_ids(device_id=device_id)
-        if not ids:
-            return ""
-        body = ", ".join(ids)
-        return (
-            '  - gesture: 数组，元素从可用动作中选 id，如 ["nod_head", "center"]；'
-            "按默认时长执行，不需要时写 []。\n"
-            "    look_* 类以机器人自身视角理解：look_left 是机器人自己向左看，像你转头一样。\n"
-            f"    可用动作：{body}\n"
-        )
-
-    mtime_path = resolve_json_path(SERVO_CFG_FILE, device_id)
-    if device_id and not os.path.isfile(mtime_path):
-        mtime_path = SERVO_CFG_FILE
-    cache_key = f"moves:{device_id or ''}"
-    return _cached_appendix(cache_key, mtime_path, _build)
-
-
-def llm_pb_anims_prompt_appendix(*, device_id: str | None = None) -> str:
-    """供决策模型 prompt 追加：合法 ``expression`` 表情名白名单。"""
-
-    def _build() -> str:
-        names = list_llm_expression_names(device_id=device_id)
-        if not names:
-            return ""
-        body = ", ".join(names)
-        return (
-            '  - expression: 数组，元素从可用表情中选，如 ["happy", "idle"]；'
-            "按默认时长执行，不需要时写 []。\n"
-            f"    未知名会回退 default / idle，仍无则跳过。可用表情：{body}\n"
-        )
-
-    def _face_anim_mtime_path() -> str:
-        return resolve_face_design_path(device_id=device_id)
-
-    mtime_path = _face_anim_mtime_path()
-    cache_key = f"anims:{device_id or ''}"
-    return _cached_appendix(cache_key, mtime_path, _build)
-
-
-def llm_pb_plan_prompt_appendix(*, device_id: str | None = None) -> str:
-    """moves + anims 附录合并（替代旧 ``scenes`` / ``servo`` 直写说明）。"""
-    parts = [llm_pb_moves_prompt_appendix(device_id=device_id), llm_pb_anims_prompt_appendix(device_id=device_id)]
-    return "".join(p for p in parts if p)
-
-
-def llm_pb_scenes_prompt_appendix(*, device_id: str | None = None) -> str:
-    """兼容旧调用名；返回 moves/anims 计划附录。"""
-    return llm_pb_plan_prompt_appendix(device_id=device_id)
 
 
 def build_action_decision_prompt(
@@ -432,7 +352,6 @@ def build_llm_user_message(
     user_text: str,
     *,
     device_id: str | None = None,
-    device_context: str | None = None,
     from_asr: bool = False,
 ) -> str:
     """按约定格式组装 LLM ``user`` 消息正文（图像识别块 + 用户正文行）。
@@ -446,9 +365,6 @@ def build_llm_user_message(
       不可用同样明示，不编造「陌生人」；
     - ``from_asr=False``（网页文字/定时等直接文本）：不标语音转写、不带
       声纹注记——上一条语音的判定结果不能错配到本轮直接输入的文字。
-
-    ``device_context``（pb_ack 舵机角度）已不再注入：对话上下文只保留
-    视觉/声纹两个感知段，不再给机器人传感器读数（为保持调用签名兼容仍接收）。
     """
     lines: list[str] = ["[图像识别:"]
     dev = str(device_id or "").strip()
@@ -495,10 +411,7 @@ def build_llm_user_message(
 
 
 def beijing_time_str() -> str:
-    if ZoneInfo is not None:
-        now = dt.datetime.now(ZoneInfo("Asia/Shanghai"))
-    else:
-        now = dt.datetime.now(dt.timezone(dt.timedelta(hours=8)))
+    now = dt.datetime.now(ZoneInfo("Asia/Shanghai"))
     weekdays = ["星期一", "星期二", "星期三", "星期四", "星期五", "星期六", "星期日"]
     return now.strftime("%Y-%m-%d %H:%M:%S") + " " + weekdays[now.weekday()]
 
@@ -636,22 +549,6 @@ def normalize_pb_servo_dict(obj: Any) -> dict[str, int] | None:
     if ms <= 0:
         return None
     return {"xm": xm, "ym": ym, "x": x, "y": y, "ms": ms}
-
-
-def coerce_pb_v2_downlink_payload(payload: Any) -> dict[str, Any]:
-    """pb v2 下行：``servo`` 须为数组；兼容误写成单对象的历史调用。"""
-    if not isinstance(payload, dict):
-        return {}
-    servo = payload.get("servo")
-    if not isinstance(servo, dict):
-        return payload
-    norm = normalize_pb_servo_dict(servo)
-    out = dict(payload)
-    if norm:
-        out["servo"] = [norm]
-    else:
-        out.pop("servo", None)
-    return out
 
 
 def _parse_llm_move_items(raw: Any) -> list[Any]:
@@ -920,16 +817,11 @@ __all__ = [
     "list_llm_move_ids",
     "looks_like_meta_reasoning",
     "llm_memory_prompt_appendix",
-    "llm_pb_anims_prompt_appendix",
-    "llm_pb_moves_prompt_appendix",
-    "llm_pb_plan_prompt_appendix",
-    "llm_pb_scenes_prompt_appendix",
     "llm_social_active_tasks_prompt_appendix",
     "llm_user_last_talk_prompt_appendix",
     "llm_user_social_context_prompt_appendix",
     "parse_llm_reply",
     "parse_servo_plan_item",
-    "coerce_pb_v2_downlink_payload",
     "normalize_pb_servo_dict",
     "recognized_known_users",
 ]

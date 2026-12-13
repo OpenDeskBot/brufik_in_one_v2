@@ -72,8 +72,6 @@ class _DeviceEntry:
     online: bool = True
     last_pb_ack: dict[str, Any] | None = None
     last_pb_ack_ts: float = 0.0
-    last_pb_ack_mono: float = 0.0
-    last_pb_send_mono: float = 0.0    # 最后一次 PbBlock 发送的单调时间戳
     convo_ts: float = 0.0             # 最后一轮对话结束的 wall-clock 时间（touch_device 打点）
     last_status: str | None = None
     event_count: int = 0
@@ -93,15 +91,10 @@ class _DeviceEntry:
     boot_id: int | None = None
     media_wire: MediaWire = field(default_factory=MediaWire)
     speech_epoch: int = 0
-    speech_revision: int = 0
-    confirmed_asr_mono: float = 0.0
-    audio_ready_mono: float = 0.0
-    barge_until_mono: float = 0.0
     link: Any = None
     conversation_provider: str = ""  # Set when the primary realtime session attaches.
     conversation_session: Any = None
     rom_waiters: dict[str, asyncio.Future] = field(default_factory=dict)
-    user_engaged_until_mono: float = 0.0
     echo_guard: PlaybackEchoGuard = field(default_factory=PlaybackEchoGuard)
 
     # ── pb downlink 队列（帧打包 + 串行发送）──
@@ -281,13 +274,9 @@ class DeviceWsService(metaclass=SingletonMeta):
                 entry.anim_version = ""
                 entry.boot_id = None
                 entry.echo_guard = PlaybackEchoGuard()
-                entry.confirmed_asr_mono = 0.0
-                entry.audio_ready_mono = 0.0
-                entry.barge_until_mono = 0.0
                 entry.link = None
                 entry.conversation_provider = ""
                 entry.conversation_session = None
-                entry.user_engaged_until_mono = 0.0
 
         if claim_slot:
             # 队列 worker 换代：摘除旧任务并取消（纯同步，无 await，不等待其退出；
@@ -870,7 +859,6 @@ class DeviceWsService(metaclass=SingletonMeta):
             _log_pb_tx_wire(device_id, payload, wire, pcm_bytes=sum(len(b) for b in block.binaries))
         sent = await self._enqueue_dl(entry, wire,
                                       None if binary_frame is not None else list(block.binaries), generation=generation)
-        entry.last_pb_send_mono = time.monotonic()
         elapsed = (time.monotonic() - t0) * 1000
         if elapsed > 50:
             logger.warning(
@@ -1096,22 +1084,11 @@ class DeviceWsService(metaclass=SingletonMeta):
                 return
             entry.last_pb_ack = dict(ack)
             entry.last_pb_ack_ts = time.time()
-            entry.last_pb_ack_mono = time.monotonic()
             entry.echo_guard.acknowledge(ack)
             if entry.link:
                 entry.link.media.offer_ack(ack)
             if entry.conversation_session is not None:
                 entry.conversation_session.offer_ack(ack)
-
-    async def pb_ack_llm_context(self, device_id: str | None) -> str | None:
-        """返回设备最近一次 pb_ack 的 JSON（供 LLM 上下文注入）。"""
-        if not device_id:
-            return None
-        async with self._lock:
-            entry = self._devices.get(device_id)
-            if not entry or not isinstance(entry.last_pb_ack, dict):
-                return None
-            return json.dumps(entry.last_pb_ack, ensure_ascii=False)
 
     @staticmethod
     def _snapshot_entry(entry: _DeviceEntry) -> dict:

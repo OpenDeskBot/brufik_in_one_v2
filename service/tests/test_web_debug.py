@@ -1,4 +1,5 @@
 from deskbot_server.web.app import create_app, web_debug_enabled
+from tests.web_test_client import WebTestClient
 
 
 def test_web_debug_enabled_default_false(monkeypatch):
@@ -19,8 +20,8 @@ def test_web_debug_enabled_falsy_values(monkeypatch):
 
 
 def test_static_css_accessible_without_login():
-    client = create_app().test_client()
+    client = WebTestClient(create_app())
     resp = client.get("/static/theme.css")
     assert resp.status_code == 200
-    assert "text/css" in (resp.content_type or "")
-    assert b"agent-theme" in resp.data or len(resp.data) > 100
+    assert "text/css" in (resp.headers.get("content-type", ""))
+    assert b"agent-theme" in resp.content or len(resp.content) > 100

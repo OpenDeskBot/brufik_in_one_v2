@@ -10,7 +10,7 @@ import pytest
 def map_file(monkeypatch):
     with tempfile.TemporaryDirectory() as tmp:
         path = Path(tmp) / "emotion_expr_map.json"
-        monkeypatch.setattr("deskbot_server.emotion_expr_map_store.EMOTION_EXPR_MAP_FILE", str(path))
+        monkeypatch.setattr("deskbot_server.dao.emotion_expr_map_store.EMOTION_EXPR_MAP_FILE", str(path))
         yield path
 
 

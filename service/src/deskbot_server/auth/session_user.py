@@ -12,19 +12,8 @@ class SessionUser:
         self._user = user
 
     @property
-    def is_authenticated(self) -> bool:
-        return True
-
-    @property
     def is_active(self) -> bool:
         return bool(self._user.is_active)
-
-    @property
-    def is_anonymous(self) -> bool:
-        return False
-
-    def get_id(self) -> str:
-        return str(self._user.id)
 
     @property
     def id(self) -> str:
@@ -44,6 +33,3 @@ class SessionUser:
 
     def __getattr__(self, name: str):
         return getattr(self._user, name)
-
-
-# 兼容旧 import，迁移完成后可删除。

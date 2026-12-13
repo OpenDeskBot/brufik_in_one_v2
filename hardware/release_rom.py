@@ -64,8 +64,6 @@ def release():
     RELEASES.mkdir(parents=True, exist_ok=True)
     versions = [tuple(map(int, p.name.split("."))) for p in RELEASES.iterdir()
                 if p.is_dir() and re.fullmatch(r"\d+\.\d+\.\d+", p.name)]
-    if (RELEASES / "0.0.5-0.0.1").is_dir():
-        versions.append((0, 0, 1))
     major, minor, patch = max(versions, default=(0, 0, 0))
     version = f"{major}.{minor}.{patch + 1}"
     header = HARDWARE / "firmware/utils/rom_version.h"

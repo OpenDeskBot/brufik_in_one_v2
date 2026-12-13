@@ -13,6 +13,9 @@ from pathlib import Path
 
 import pytest
 
+from deskbot_server.service.user_service import UserService
+from tests.web_test_client import WebTestClient
+
 DID = "brfk_wipe"
 OTHER = "brfk_other"
 
@@ -71,16 +74,15 @@ def _client(email: str):
     from deskbot_server.web.app import create_app
 
     app = create_app()
-    client = app.test_client()
+    client = WebTestClient(app)
     client.post("/login", data={"email": email, "password": "password1234"})
     return client
 
 
 def _owner(email: str = "wipe@example.com"):
-    from tests._auth_compat import create_user
     from tests.device_bind_helpers import bind_device_online
 
-    user = create_user(email, "password1234")
+    user = UserService().register(email, "password1234")
     bind_device_online(user.id, DID)
     return user
 
@@ -267,9 +269,9 @@ def test_clear_device_data_api_keeps_device_listed(temp_db, data_root):
 
     resp = client.delete(f"/app/api/devices/{DID}/data")
     assert resp.status_code == 200
-    assert resp.get_json()["ok"] is True
+    assert resp.json()["ok"] is True
 
-    listed = client.get("/app/api/devices").get_json()
+    listed = client.get("/app/api/devices").json()
     assert any(d["device_id"] == DID for d in listed["devices"])
     assert user.id
 
@@ -318,10 +320,9 @@ def test_clear_device_data_keeps_ws_registry_online(temp_db, data_root):
 
 
 def test_clear_device_data_forbidden_for_other_users_device(temp_db, data_root):
-    from tests._auth_compat import create_user
 
     _owner("owner@example.com")
-    create_user("intruder@example.com", "password1234")
+    UserService().register("intruder@example.com", "password1234")
     _seed_all_tables()
     _seed_device_dir(data_root)
 
@@ -329,7 +330,7 @@ def test_clear_device_data_forbidden_for_other_users_device(temp_db, data_root):
     resp = client.delete(f"/app/api/devices/{DID}/data")
 
     assert resp.status_code == 403
-    assert resp.get_json()["error"] == "设备不属于当前账号"
+    assert resp.json()["error"] == "设备不属于当前账号"
     from deskbot_server.service.memory_service import list_memory_for_device
 
     assert _count(DID)["memory"] == 2
@@ -344,7 +345,7 @@ def test_clear_device_data_rejects_malformed_id(temp_db, data_root):
     resp = client.delete("/app/api/devices/bad%20id/data")
 
     assert resp.status_code == 400
-    assert resp.get_json()["ok"] is False
+    assert resp.json()["ok"] is False
 
 
 def test_endpoint_registered():

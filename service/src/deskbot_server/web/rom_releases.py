@@ -28,15 +28,12 @@ def published_releases():
             else:
                 if re.fullmatch(r"[0-9a-f]{64}", manifest["sha256"]):
                     releases.append(dict(version=version, directory=version, filename=parts[-1]["path"],
-                                         sha256=manifest["sha256"], released_at=int(manifest.get("released_at", 0)),
-                                         legacy_directory=manifest.get("legacy_directory", version)))
+                                         sha256=manifest["sha256"], released_at=int(manifest.get("released_at", 0))))
         except (KeyError, TypeError, ValueError, OSError):
             continue
 
     def sort_key(release):
         version = release["version"]
-        if version == "0.0.5-0.0.1":
-            version = "0.0.1"
         numeric = tuple(map(int, version.split("."))) if re.fullmatch(r"\d+\.\d+\.\d+", version) else ()
         return numeric, release["released_at"], release["version"]
 

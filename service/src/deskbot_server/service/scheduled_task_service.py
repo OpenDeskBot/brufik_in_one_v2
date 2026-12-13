@@ -4,13 +4,9 @@ from __future__ import annotations
 
 import math
 import re
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from typing import Any
-
-try:
-    from zoneinfo import ZoneInfo
-except ImportError:
-    ZoneInfo = None  # type: ignore[misc, assignment]
+from zoneinfo import ZoneInfo
 
 from croniter import croniter
 
@@ -83,7 +79,7 @@ def _repair_llm_cron_parts(parts: list[str]) -> list[str]:
     return parts
 
 
-CST = ZoneInfo("Asia/Shanghai") if ZoneInfo is not None else timezone(timedelta(hours=8))
+CST = ZoneInfo("Asia/Shanghai")
 
 
 def cst_now() -> datetime:

@@ -4405,57 +4405,10 @@
         spClampMs(v, fallback = 500) {
           return Math.max(40, Math.min(120000, Math.round(Number(v) || fallback)));
         },
-        _spLegacyToChunks(raw) {
-          const chunks = [];
-          for (const clip of (raw && raw.servo_track) || []) {
-            if (!clip || typeof clip !== "object") continue;
-            const preset = String(clip.preset || "").trim();
-            const ms = this.spClampMs(clip.ms);
-            if (preset) {
-              chunks.push({ id: clip.id || this.spNewClipId(), text: "", servo: { preset, ms } });
-            } else if (clip.x != null || clip.y != null) {
-              chunks.push({
-                id: clip.id || this.spNewClipId(),
-                text: "",
-                servo: {
-                  x: Math.round(Number(clip.x) || 90),
-                  y: Math.round(Number(clip.y) || 90),
-                  xm: Number(clip.xm) === 0 ? 0 : 1,
-                  ym: Number(clip.ym) === 0 ? 0 : (Number(clip.ym) === 1 ? 1 : 0),
-                  ms,
-                },
-              });
-            }
-          }
-          for (const clip of (raw && raw.expr_track) || []) {
-            if (!clip || typeof clip !== "object") continue;
-            const scene = String(clip.scene || "").trim();
-            if (scene) {
-              chunks.push({
-                id: clip.id || this.spNewClipId(),
-                text: "",
-                expr: { scene, ms: this.spClampMs(clip.ms) },
-              });
-            }
-          }
-          for (const clip of (raw && raw.text_track) || []) {
-            if (!clip || typeof clip !== "object") continue;
-            const t = String(clip.text || "").trim();
-            if (t) chunks.push({ id: clip.id || this.spNewClipId(), text: t });
-          }
-          const legacy = String((raw && raw.text) || "").trim();
-          if (legacy) chunks.push({ id: this.spNewClipId(), text: legacy });
-          return chunks;
-        },
         spNormalizePlaybook(raw) {
           const name = String((raw && raw.name) || "").trim();
           const title = String((raw && raw.title) || (raw && raw.name) || "").trim();
-          let chunks = [];
-          if (Array.isArray(raw && raw.chunks) && raw.chunks.length) {
-            chunks = JSON.parse(JSON.stringify(raw.chunks));
-          } else {
-            chunks = this._spLegacyToChunks(raw);
-          }
+          const chunks = Array.isArray(raw && raw.chunks) ? JSON.parse(JSON.stringify(raw.chunks)) : [];
           return { name, title, chunks };
         },
         spDefaultChunk() {

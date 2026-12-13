@@ -26,12 +26,8 @@ int speaker_get_volume(void);
 /** HTTP 拉 WAV 并入队播放。 */
 bool speaker_play_url(const char* url);
 
-/** 流式：按 FIFO 顺序 begin → chunk* → end。勿并行开多会话。 */
-bool speaker_stream_pcm16_begin(uint32_t sample_rate, uint8_t channels);
-/** 入队一块 PCM；成功则所有权交播放任务。caps=0 用 free，否则 heap_caps_free。 */
-bool speaker_stream_pcm16_chunk(int16_t* samples, size_t num_samples,
-                                uint32_t caps_for_heap_caps_free);
-bool speaker_stream_pcm16_end(uint8_t channels);
+/** 提交 PB 结束标记，由播放任务排空已入队音频。 */
+bool speaker_end_pb_audio();
 
 /** 入队一块 pb_audio（opus/s16le）；成功则所有权交 speaker_task。 */
 bool speaker_submit_pb_audio_owned(pb_audio* audio);
@@ -51,7 +47,6 @@ void speaker_set_task_done_flag();
 
 /** xQueue 缓冲深度（供 pb 回压 / ack）。 */
 unsigned speaker_input_queue_depth();
-bool speaker_stream_pcm_active();
 
 /** Continuous PB telemetry: completed I2S DMA content clock (not an acoustic measurement). */
 uint32_t speaker_buffered_ms();

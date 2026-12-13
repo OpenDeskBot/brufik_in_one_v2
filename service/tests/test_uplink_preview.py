@@ -61,53 +61,38 @@ def test_other_time_related_requests_keep_model_and_tools(text):
     assert local_clock_reply(text) is None
 
 
-@pytest.mark.parametrize(('heard', 'question', 'confirmed', 'engaged'), [
-    ('猫去森林找星星，停一下，现在几点？', '现在几点？', True, False),
-    ('停一下。', None, True, False),
-    ('能给我讲一个笑话吗？', '能给我讲一个笑话吗？', False, False),
-    ('讲笑话。', '讲笑话。', False, False),
-    ('今天有点累。', '今天有点累。', False, True),
-    ('明天我们去逛街吧。', None, False, False),
+@pytest.mark.parametrize(("heard", "interrupt"), [
+    ("猫去森林找星星，停一下，现在几点？", True),
+    ("停一下。", True),
+    ("能给我讲一个笑话吗？", False),
+    ("讲笑话。", False),
+    ("今天有点累。", False),
+    ("明天我们去逛街吧。", False),
 ])
-def test_addressed_input_keeps_question_despite_stale_camera(monkeypatch, heard, question, confirmed, engaged):
-    import time
+def test_realtime_turn_keeps_transcript_without_camera(heard, interrupt):
+    from tests.test_flecket import audio, client
 
-    from deskbot_server.service import asr_service, voiceprint_service
-    from deskbot_server.service.application import (
-        asr_attention_gate,
-        capability_labels,
-        interaction_arbiter,
-        ws_chat_turn,
-    )
-    from deskbot_server.service.device_ws_service import DeviceWsService, _DeviceEntry
-    from deskbot_server.ws import stages
     async def run():
-        DeviceWsService.reset_instance()
-        hub = DeviceWsService()
-        ws = object()
-        entry = _DeviceEntry(device_id='robot', ws=ws, speech_revision=3,
-                             barge_until_mono=time.monotonic() + 8 if confirmed else 0,
-                             user_engaged_until_mono=time.monotonic() + 30 if engaged else 0)
-        hub._devices['robot'] = entry
-        events = []
-        async def transcribe(*a, **kw): return heard
-        async def attention(*a, **kw): return asr_attention_gate.AttentionVerdict(False, 'no_face', '')
-        async def emit(*a, **kw): pass
-        async def interrupt(*a, **kw): events.append('interrupt')
-        async def chat(_ws, _pipeline, text, **kw):
-            events.append(text)
-            return {'llm_text': '现在是14点59分。'}
-        monkeypatch.setattr(asr_service.AsrService, 'transcribe', transcribe)
-        monkeypatch.setattr(asr_service.AsrService, 'is_valid_text', lambda *a, **kw: True)
-        monkeypatch.setattr(voiceprint_service.VoiceprintService, 'enabled', lambda _: False)
-        monkeypatch.setattr(asr_attention_gate, 'decide_round', attention)
-        monkeypatch.setattr(capability_labels, 'asr_model_label', lambda _: 'local')
-        monkeypatch.setattr(stages, '_emit_stage', emit)
-        monkeypatch.setattr(ws_chat_turn, 'run_ws_chat_turn', chat)
-        monkeypatch.setattr(ws_chat_turn, 'publish_ws_chat_turn', emit)
-        monkeypatch.setattr(interaction_arbiter.interaction_arbiter, 'interrupt', lambda _: None)
-        monkeypatch.setattr(hub, 'interrupt_current_playback', interrupt)
-        await hub._run_asr_turn(ws, object(), b'\0\0' * 16000, device_id='robot', speech_revision=3)
-        assert events == (['interrupt', question] if question else [])
-        DeviceWsService.reset_instance()
+        value = client(camera=True)
+        ws = value.ws
+        try:
+            if interrupt:
+                audio(ws, rid="previous")
+                assert (await value.receive()).audio
+            ws.emit("input_audio_buffer.speech_started", item_id="question")
+            if interrupt:
+                stopped = await value.receive()
+                assert stopped.action == "response.interrupted"
+                assert stopped.data["run_id"] == "previous"
+            start = await value.receive()
+            assert start.action == "input.speech.started"
+            ws.emit("input_audio_buffer.speech_stopped", item_id="question")
+            ws.emit("conversation.item.input_audio_transcription.completed", item_id="question", transcript=heard)
+            event = await asyncio.wait_for(value.receive(), 1)
+            assert event.action == "input.transcript.done"
+            assert event.data["turn_id"] == start.data["turn_id"]
+            assert event.data["text"] == heard
+        finally:
+            await value.close()
+
     asyncio.run(run())

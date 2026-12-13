@@ -17,7 +17,7 @@ from fastapi.responses import JSONResponse
 
 from deskbot_server.auth.device_key import authenticated_device
 from deskbot_server.infrastructure.ws.starlette_compat import StarletteWsCompat
-from deskbot_server.utils.util import _extract_device_id, _parse_query, _split_path
+from deskbot_server.utils.ws_parse import extract_device_id, parse_query, split_path
 
 F = TypeVar("F", bound=Callable[..., Any])
 
@@ -135,9 +135,9 @@ def _find_websocket(args: tuple[Any, ...], kwargs: dict[str, Any]) -> WebSocket 
 async def _accept_ws_context(websocket: WebSocket) -> tuple[StarletteWsCompat, dict, str | None]:
     compat = StarletteWsCompat(websocket)
     await compat.accept()
-    _path, query = _split_path(compat.path)
-    qargs = _parse_query(query)
-    device_id = _extract_device_id(qargs)
+    _path, query = split_path(compat.path)
+    qargs = parse_query(query)
+    device_id = extract_device_id(qargs)
     return compat, qargs, device_id
 
 
@@ -163,10 +163,6 @@ def require_device_ws(fn: F) -> F:
             return await fn(*args, **kwargs)
 
     return wrapper  # type: ignore[return-value]
-
-
-# 兼容旧名
-require_device_ws_auth = require_device_ws
 
 
 async def _ws_require_debug_auth(

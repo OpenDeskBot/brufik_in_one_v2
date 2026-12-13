@@ -8,7 +8,8 @@ from typing import TYPE_CHECKING
 
 from websockets.exceptions import ConnectionClosed
 
-from deskbot_server.utils.util import _extract_device_id, _json_msg, _parse_query, _split_path, _ws_request_path
+from deskbot_server.utils.util import _json_msg
+from deskbot_server.utils.ws_parse import extract_device_id, parse_query, split_path, ws_request_path
 from deskbot_server.utils.ws_utils import WsUtils
 
 if TYPE_CHECKING:
@@ -28,11 +29,11 @@ async def handle_device_pipeline(websocket, bus: BusService, registry: DeviceWsS
     """
     from deskbot_server.service.bus_service import BusService as _BS
 
-    req_path = _ws_request_path(websocket)
-    _, query = _split_path(req_path)
-    qargs = _parse_query(query)
+    req_path = ws_request_path(websocket)
+    _, query = split_path(req_path)
+    qargs = parse_query(query)
     role = (qargs.get("role") or "").lower() or None
-    url_device = _extract_device_id(qargs)
+    url_device = extract_device_id(qargs)
     is_subscriber = role in ("subscriber", "sub", "viewer", "consumer")
     peer = WsUtils.peer_str(websocket)
 
