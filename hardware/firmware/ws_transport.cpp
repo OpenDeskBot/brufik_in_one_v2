@@ -155,7 +155,7 @@ static bool accept_control(uint8_t* payload, size_t length) {
   s_last_reconnect_ms = 0;
   if (!s_app_ready.load()) device_server_connected();
   s_claim_code.store(state.claim_code);
-  pb_runtime_set_idle(state.idle_mode, state.absent);
+  pb_runtime_set_idle(state.claim_code ? IdleMode::off : IdleMode::full, state.absent);
   s_barge_pcm.store(state.raw);
   s_mic.store(state.mic);
   s_camera_ms.store(state.camera_ms);

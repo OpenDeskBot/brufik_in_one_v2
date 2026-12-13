@@ -101,6 +101,8 @@ def get_perception_snapshot(device_id: str) -> dict:
 
 
 def clear_device(device_id: str) -> None:
+    from .auto_enrollment import clear as clear_auto_enrollment
+    clear_auto_enrollment(device_id)
     """删除设备快照与检测时间戳（设备清除数据时调用）。
 
     ``_detect_ts`` 是「画面里现在是否有人」的判据，必须一并清除——否则会拿着

@@ -140,9 +140,7 @@ def test_recovery_switch_and_idle_camera_do_not_replace_rom(monkeypatch):
             assert 0 < link.retry_at-asyncio.get_running_loop().time() <= 1.1
             await until(lambda: ws.states[-1]["mic"] == 1)
             assert len(clients)==2 and clients[0].closed
-            link.idle_mode = "face"
-            link.refresh(restart=False)
-            await until(lambda: ws.states[-1]["idle_mode"] == "face")
+            assert ws.states[-1]["idle_mode"] == "full"
             assert link.wire.mic == 1 and len(clients) == 2 and not clients[1].closed
             device_mapper.set_auto_reply(DEVICE, False)
             link.refresh()
@@ -184,7 +182,7 @@ def test_absence_requires_fresh_detection(monkeypatch):
         cache.clear_device(device)
 
 
-def test_idle_setting_reaches_rom_without_reconnect_and_survives_reconnect(api_client, monkeypatch):
+def test_idle_is_local_and_cannot_be_disabled_by_behavior_api(api_client, monkeypatch):
     from tests.test_controller_auth import _login
 
     monkeypatch.setenv("DESKBOT_FLECKET_PROVISIONING_TOKEN", "test-provision")
@@ -201,16 +199,15 @@ def test_idle_setting_reaches_rom_without_reconnect_and_survives_reconnect(api_c
             for mode in ("off", "face"):
                 response = api_client.post("/api/robot-settings/behavior", headers={"X-Deskbot-Device": DEVICE},
                                            json={"idle_mode": mode})
-                assert response.json()["behavior"]["idle_mode"] == mode
-                api_client.portal.call(until, lambda: hub._devices[DEVICE].link.last_state["idle_mode"] == mode)
-                state = sock.receive_json()
-                assert state["idle_mode"] == mode and not state["absent"]
+                assert response.status_code == 400
+                state = hub._devices[DEVICE].link.last_state
+                assert state["idle_mode"] == "full" and not state["absent"]
                 assert state["conversation"] == "disabled" and not state["mic"]
             sock.close()
             api_client.portal.call(until, lambda: not hub.is_device_online(DEVICE))
         with api_client.websocket_connect(path) as sock:
             answer(sock, key, "main")
-            assert sock.receive_json()["idle_mode"] == "face"
+            assert sock.receive_json()["idle_mode"] == "full"
             sock.close()
             api_client.portal.call(until, lambda: not hub.is_device_online(DEVICE))
     finally:

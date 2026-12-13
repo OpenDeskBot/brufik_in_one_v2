@@ -218,6 +218,9 @@ class VoiceprintService(metaclass=SingletonMeta):
             if ambiguous or (voiced_ms is not None and voiced_ms < 1000 and sim < 0.65):
                 best = None
         if best is None:
+            from .application.auto_enrollment import observe_voice
+            seconds = voiced_ms / 1000 if voiced_ms is not None else len(pcm_bytes) / (2 * max(1, int(sample_rate or 16000)))
+            observe_voice(device_id, req, embedding, seconds)
             snap.finish_identification(device_id, seq, state=snap.STATE_UNKNOWN)
             logger.debug("[vpr] 未匹配已知声纹 device_id=%s req=%s best_sim=%.3f", device_id, req, sim)
             return

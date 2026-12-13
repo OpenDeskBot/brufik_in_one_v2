@@ -9,6 +9,7 @@
 #include "display.h"
 #include "speaker.h"
 #include "mic.h"
+#include "local_idle_policy.h"
 #include "pb_runtime.h"
 #include "ws_transport.h"
 #include "head.h"
@@ -114,6 +115,7 @@ void setup() {
   if (!setup_pb_runtime()) {
     log_error("[BOOT] pb_runtime setup failed");
   }
+  pb_runtime_set_idle(IdleMode::full, false);  // 本机自主待机，配对界面除外
   if (!setup_ws_transport()) {
     log_error("[BOOT] ws_transport setup failed");
     boot_guide_server_result(false, "初始化失败");

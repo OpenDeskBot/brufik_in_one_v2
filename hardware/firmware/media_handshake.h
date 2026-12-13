@@ -13,7 +13,6 @@ struct State {
   uint32_t mic = 0;
   uint32_t camera_ms = 0;
   bool raw = false;
-  IdleMode idle_mode = IdleMode::off;
   bool absent = false;
 };
 inline bool decode_state(JsonObjectConst doc, State& out) {
@@ -26,10 +25,6 @@ inline bool decode_state(JsonObjectConst doc, State& out) {
   else if (!strcmp(name, "disabled")) next.conversation = Conversation::disabled;
   else if (!strcmp(name, "error")) next.conversation = Conversation::error;
   else return false;
-  const char* idle = doc["idle_mode"] | "";
-  if (!strcmp(idle, "full")) next.idle_mode = IdleMode::full;
-  else if (!strcmp(idle, "face")) next.idle_mode = IdleMode::face;
-  else if (strcmp(idle, "off")) return false;
   if (!doc["absent"].is<bool>()) return false;
   next.absent = doc["absent"];
   next.mic = doc["mic"];
@@ -37,13 +32,13 @@ inline bool decode_state(JsonObjectConst doc, State& out) {
   next.raw = doc["barge_pcm"];
   if ((next.conversation == Conversation::ready) != (next.mic != 0) ||
       (next.raw && !next.mic) ||
-      (next.absent && (!next.camera_ms || next.idle_mode == IdleMode::off)) ||
+      (next.absent && !next.camera_ms) ||
       (next.camera_ms && (next.camera_ms < 250 || next.camera_ms > 4000))) return false;
   if (!doc["claim_code"].isNull()) {
     if (!doc["claim_code"].is<uint32_t>()) return false;
     next.claim_code = doc["claim_code"];
     if (next.claim_code < 10000000 || next.claim_code > 99999999 ||
-        next.conversation != Conversation::disabled || next.camera_ms || next.idle_mode != IdleMode::off) return false;
+        next.conversation != Conversation::disabled || next.camera_ms) return false;
   }
   out = next;
   return true;

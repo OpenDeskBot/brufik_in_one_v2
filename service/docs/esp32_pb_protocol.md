@@ -86,7 +86,7 @@ server:
 - 独立动画：`pb_single` 携带 `anim_id`，不能同时带音频、舵机或 `anim[]`。
 - 同步表情：`anim:[{"anim_id":"happy","frame":0,"ms":200}]`，`frame` 为从 0 开始的关键帧索引，`ms` 为插值时长。
 - 当前口型使用实际输出 PCM 的 RMS 音量，在 ROM 本地控制开闭嘴；普通口播不传音素，也不做 MFCC／元音分类。
-- ROM 读取主连接 `state` 中的 `idle_mode`（`off` 关闭、`face` 仅表情、`full` 表情和动作）和布尔值 `absent`（近期检测无人脸）。相机关闭或待机关闭时 `absent` 必须为 `false`。服务端只同步状态变化，ROM 根据本地静默时间播放待机片段。远程指令抢占待机，待机不产生 PB 回执。详见[待机动作](../../hardware/FACE_ASSETS.md#待机动作)。
+- ROM 默认在本机执行待机表情和动作，配对期间暂停。布尔值 `absent` 仅表示相机近期检测无人脸，关闭相机时为 `false`。已发布的 0.0.4 解码器要求 `idle_mode` 字段，主连接固定填 `full`（配对时为 `off`），新 ROM 忽略该字段。远程指令抢占待机，待机不产生 PB 回执。详见[待机动作](../../hardware/FACE_ASSETS.md#待机动作)。
 
 口型不接收 `phoneme_id` 轨道。素材制作及格式见 [FACE_ASSETS.md](../../hardware/FACE_ASSETS.md)。
 

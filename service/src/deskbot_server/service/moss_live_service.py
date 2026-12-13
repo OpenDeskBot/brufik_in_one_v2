@@ -995,7 +995,6 @@ class DeviceLink:
         self.reload = True
         self.enabled = False
         self.follow = False
-        self.idle_mode = "off"
         self.last_state = None
         self.mic = 0
         self.retry_at = 0.0
@@ -1059,8 +1058,10 @@ class DeviceLink:
         self.camera_ms = self._camera_interval()
         self.wire.mic = self.mic if ready else 0
         self.wire.barge_pcm = raw
-        absent = bool(self.camera_ms and self.idle_mode != "off" and recently_empty(self.device_id))
-        state = dict(type="state", idle_mode=self.idle_mode, absent=absent, conversation=self.status, mic=self.wire.mic,
+        # The published 0.0.4 decoder requires this field. New ROM owns its idle policy.
+        state = dict(type="state", idle_mode="off" if self.claim_code else "full",
+                     absent=bool(self.camera_ms and recently_empty(self.device_id)),
+                     conversation=self.status, mic=self.wire.mic,
                      barge_pcm=raw, camera_ms=self.camera_ms)
         if self.claim_code:
             if time.monotonic() >= self.claim_deadline or self.claim_attempts >= 5:
@@ -1109,7 +1110,6 @@ class DeviceLink:
                 settings = preferences(self.device_id)
                 self.enabled = not self.claim_code and settings["asr_auto_reply"]
                 self.follow = not self.claim_code and bool(settings["camera_servo_auto_mode"])
-                self.idle_mode = "off" if self.claim_code else settings["idle_mode"]
                 self.status = "connecting" if self.enabled else "disabled"
                 self.retry_at = self.failures = 0
                 await self.publish()

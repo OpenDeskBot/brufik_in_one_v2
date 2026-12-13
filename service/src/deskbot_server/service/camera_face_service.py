@@ -433,7 +433,10 @@ class CameraFaceService(metaclass=SingletonMeta):
         detect: dict[str, Any] | None = None
         try:
             tracker = self._tracker_for(device_id)
-            tagged = tracker.assign_ids(list(faces or []))
+            detected_faces = list(faces or [])
+            tagged = tracker.assign_ids(detected_faces)
+            from .application.auto_enrollment import observe_faces
+            observe_faces(device_id, tagged if len(detected_faces) == 1 else [])
             # 随帧记录识别耗时（实验台「视觉」气泡展示；含无人脸帧）
             update_device_faces(device_id, tagged, detect_ms=int(round(infer_ms)) if infer_ms > 0 else None)
             if tagged:

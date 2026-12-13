@@ -67,7 +67,7 @@ class Device(Base):
     fps: Mapped[int] = mapped_column(Integer, default=10, nullable=False)
     version: Mapped[str | None] = mapped_column(String(16), nullable=True)
     auto_reply: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
-    servo_mode: Mapped[str] = mapped_column(String(16), default="", nullable=False)
+    servo_mode: Mapped[str] = mapped_column(String(16), default="follow", nullable=False)
     idle_mode: Mapped[str] = mapped_column(String(8), default="full", server_default="full", nullable=False)
     conversation_provider: Mapped[str] = mapped_column(String(32), default="flecket", server_default="flecket", nullable=False)
     conversation_param: Mapped[str | None] = mapped_column(Text, nullable=True)

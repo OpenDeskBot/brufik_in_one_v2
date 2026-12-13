@@ -5,11 +5,13 @@ from __future__ import annotations
 import json
 import math
 import uuid
+from datetime import UTC
 
 from sqlalchemy import select
 
 from deskbot_server.dao import memory_store as store
 from deskbot_server.db.models import (
+    Device,
     DeviceProfileFace,
     DeviceProfileVoice,
     MemoryEntry,
@@ -71,7 +73,8 @@ def _refresh(did, kinds):
         voice_snapshot_cache.clear_device(did)
 
 
-def enroll(did, kind, name, descriptor, threshold, *, person_id=None, expected_epoch=None, link_memory=True):
+def enroll(did, kind, name, descriptor, threshold, *, person_id=None, expected_epoch=None, link_memory=True,
+           automatic_since=None):
     """Store diverse samples under a single identity. Never infer ownership from a name alone."""
     model = MODELS[kind]
     if not did:
@@ -88,6 +91,14 @@ def enroll(did, kind, name, descriptor, threshold, *, person_id=None, expected_e
         raise ValueError("样本无效，请重新录入")
     vector = [float(x) / norm for x in descriptor]
     with store.write(did, expected_epoch) as (db, _):
+        if automatic_since is not None:
+            device = db.scalar(select(Device).filter_by(device_id=did))
+            agent = json.loads(device.conversation_param or "{}").get("agent") or {}
+            claimed = device.claimed_at
+            if (not device.owner_user_id or agent.get("face" if kind == "face" else "voiceprint", True) is not True
+                    or (claimed and claimed.replace(tzinfo=UTC).timestamp() >= int(automatic_since))):
+                raise ValueError("设备未绑定、录入已关闭或样本早于绑定时间")
+            link_memory = agent.get("memory", True) is True
         links = _links(db, did)
         p = _person(db, did, person_id) if person_id is not None else None
         if p and (not link_memory or p.name != name):
@@ -99,6 +110,10 @@ def enroll(did, kind, name, descriptor, threshold, *, person_id=None, expected_e
             ranked.append((score, row, link.person_id if link else None))
         ranked.sort(key=lambda r: r[0], reverse=True)
         best, matched, owner = ranked[0] if ranked else (-1, None, None)
+        if automatic_since is not None:
+            prefix = name.partition("-")[0] + "-"
+            if best >= threshold or sum(row.name.startswith(prefix) for _, row, _ in ranked) >= 32:
+                raise ValueError("样本与已有档案相似或临时档案已满")
         if best >= threshold:
             if any(score >= best - 0.05 and (not owner or other != owner) for score, _, other in ranked[1:]):
                 raise ValueError("与多个人物相似，请重新采集清晰样本")

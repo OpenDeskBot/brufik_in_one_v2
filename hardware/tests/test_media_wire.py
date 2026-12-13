@@ -38,10 +38,9 @@ int main() {
   doc["conversation"]="disabled"; doc["mic"]=0; doc["camera_ms"]=0; doc["barge_pcm"]=false;
   assert(!decode());
   doc["absent"]=false;
-  doc["idle_mode"]="invalid";
-  assert(!decode());
-  doc["idle_mode"]="off";
-  assert(decode() && !state.mic && !state.camera_ms && state.idle_mode==IdleMode::off);
+  assert(decode() && !state.mic && !state.camera_ms);
+  doc["idle_mode"]="off";  // Server settings cannot switch off local idle.
+  assert(decode());
   doc["claim_code"]=88888888;
   assert(decode() && state.claim_code==88888888);
   doc["claim_code"]=123;
@@ -50,7 +49,7 @@ int main() {
   assert(!decode());
   doc["camera_ms"]=0; doc.remove("claim_code");
   doc["idle_mode"]="face";
-  assert(decode() && state.idle_mode==IdleMode::face);
+  assert(decode());
   doc["absent"]=true;
   assert(!decode());
   doc["absent"]=false;
@@ -59,7 +58,7 @@ int main() {
   doc["conversation"]="ready"; doc["barge_pcm"]=true; doc["camera_ms"]=500;
   assert(decode() && state.mic==2 && state.raw && state.camera_ms==500);
   doc["absent"]=true; doc["idle_mode"]="full";
-  assert(decode() && state.absent && state.idle_mode==IdleMode::full);
+  assert(decode() && state.absent);
   doc["absent"]=false;
   doc["camera_ms"]=1;
   assert(!decode());

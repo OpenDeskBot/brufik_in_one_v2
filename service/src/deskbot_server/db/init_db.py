@@ -74,7 +74,7 @@ def _migrate_devices_schema(engine) -> None:
         if "auto_reply" not in cols:
             conn.execute(text("ALTER TABLE devices ADD COLUMN auto_reply BOOLEAN NOT NULL DEFAULT 1"))
         if "servo_mode" not in cols:
-            conn.execute(text("ALTER TABLE devices ADD COLUMN servo_mode VARCHAR(16) NOT NULL DEFAULT ''"))
+            conn.execute(text("ALTER TABLE devices ADD COLUMN servo_mode VARCHAR(16) NOT NULL DEFAULT 'follow'"))
         if "idle_mode" not in cols:
             conn.execute(text("ALTER TABLE devices ADD COLUMN idle_mode VARCHAR(8) NOT NULL DEFAULT 'full'"))
             if "live_mode" in cols:

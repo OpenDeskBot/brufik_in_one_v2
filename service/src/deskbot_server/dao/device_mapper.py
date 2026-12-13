@@ -46,7 +46,7 @@ def owned_by_active_user(device_id: str, user_id: str) -> bool:
 @db_insert(
     """
     INSERT INTO devices (id, device_id, owner_user_id, display_name, volume, fps, version, auto_reply, servo_mode, idle_mode, asr_provider, tts_provider, decision_llm_provider, conversation_provider, claimed_at, created_at)
-    VALUES (:uid, :device_id, :user_id, :display_name, :volume, :fps, :version, 1, '', 'full', '', '', '', 'flecket', datetime('now'), datetime('now'))
+    VALUES (:uid, :device_id, :user_id, :display_name, :volume, :fps, :version, 1, 'follow', 'full', '', '', '', 'flecket', datetime('now'), datetime('now'))
     """,
     id_param="uid",
 )
@@ -66,7 +66,7 @@ def insert(
     """INSERT INTO devices
     (id, device_id, display_name, volume, fps, auto_reply, servo_mode, idle_mode,
      asr_provider, tts_provider, decision_llm_provider, conversation_provider, created_at)
-    VALUES (:uid, :device_id, :device_id, 80, 10, 1, '', 'full', '', '', '', 'flecket', datetime('now'))
+    VALUES (:uid, :device_id, :device_id, 80, 10, 1, 'follow', 'full', '', '', '', 'flecket', datetime('now'))
     ON CONFLICT(device_id) DO NOTHING""",
     id_param="uid",
 )
@@ -104,11 +104,6 @@ def update_auto_reply(device_id: str, auto_reply: bool) -> int:
 @db_update("UPDATE devices SET servo_mode = :servo_mode WHERE device_id = :device_id")
 def update_servo_mode(device_id: str, servo_mode: str) -> int:
     """更新舵机跟随模式。"""
-
-
-@db_update("UPDATE devices SET idle_mode = :idle_mode WHERE device_id = :device_id")
-def update_idle_mode(device_id: str, idle_mode: str) -> int:
-    """更新本地待机模式。"""
 
 
 @db_update("UPDATE devices SET asr_provider = :asr_provider WHERE device_id = :device_id")
@@ -263,7 +258,7 @@ def set_auto_reply(device_id: str, enabled: bool) -> None:
 def get_camera_servo_auto_mode(device_id: str) -> str:
     dev = get_by_device_id(device_id)
     if dev is None:
-        return ""
+        return "follow"
     return normalize_camera_servo_auto_mode(dev.servo_mode)
 
 

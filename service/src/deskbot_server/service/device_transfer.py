@@ -61,7 +61,7 @@ def release(device_id, *, owner=None, request_id=None, verified_key=None):
         device.asr_provider = device.tts_provider = device.llm_provider = device.decision_llm_provider = ""
         device.display_name = did
         device.volume, device.fps = 80, 10
-        device.auto_reply, device.servo_mode, device.idle_mode = True, "", "full"
+        device.auto_reply, device.servo_mode, device.idle_mode = True, "follow", "full"
         device.owner_user_id = device.claimed_at = None
         # SQLite cascades messages, identities, details and memories from their parents.
         for model in (ScheduledTask, DeviceSession, DeviceProfileFace, DeviceProfileVoice,

@@ -70,7 +70,7 @@
     <div>
       <label class="ctl-name" for="follow-mode">人脸跟随</label>
       <div class="ctl-controls">
-        <select id="follow-mode" :value="behavior.follow_mode || ''"
+        <select id="follow-mode" :value="behavior.follow_mode ?? 'follow'"
                 :disabled="noDevice || behaviorBusy || !autoReplyOn" @change="changeFollowMode">
           <option value="">关闭</option>
           <option value="follow">跟随人脸</option>
@@ -80,18 +80,7 @@
       </div>
       <small v-if="!autoReplyOn" class="cap-hint">开启自动回复后可选择</small>
     </div>
-    <div>
-      <label class="ctl-name" for="idle-mode">待机动作</label>
-      <div class="ctl-controls">
-        <select id="idle-mode" :value="behavior.idle_mode || 'full'"
-                :disabled="noDevice || behaviorBusy || !behavior.idle_mode" @change="changeIdleMode">
-          <option value="off">关闭</option>
-          <option value="face">仅表情</option>
-          <option value="full">表情和动作</option>
-        </select>
-      </div>
-      <small class="cap-hint">由机器人本地播放，不影响人脸跟随</small>
-    </div>
+
     <div>
       <label class="ctl-name" for="speaker-volume">扬声器音量</label>
       <div class="ctl-controls">
@@ -217,14 +206,14 @@ createApp({
   data(){
     return {
       status:null,
-      conversationDraft:{provider:'flecket',api_key:'',voice:'',camera:false,url:'',allow_barge_in:false},
+      conversationDraft:{provider:'flecket',api_key:'',voice:'',camera:true,url:'',allow_barge_in:true},
       agentDraft:{persona:''},
       toolOptions:[
         {key:'memory',label:'记忆',hint:'开启后使用公共记忆和已确认说话人的资料。关闭后停止新增和使用，不删除已有记忆。'},
         {key:'miot',label:'米家',hint:'同步、查询和控制已绑定的米家设备，执行场景。'},
         {key:'reminders',label:'定时提醒',hint:'创建、查询、修改或删除本设备的提醒。'},
-        {key:'face',label:'人脸查询与登记',hint:'查询当前画面的人脸识别结果，按姓名登记或更新人脸。'},
-        {key:'voiceprint',label:'声纹查询与登记',hint:'查询本轮说话人的识别结果，按姓名登记或更新声纹。'},
+        {key:'face',label:'人脸查询与登记',hint:'单人稳定入镜后自动保存人脸特征，可在“认识的人”中改名或删除。'},
+        {key:'voiceprint',label:'声纹查询与登记',hint:'多次说话后自动保存声纹特征，与人脸分开建档，可改名或删除。'},
         {key:'performance',label:'动作与表情',hint:'执行设备已有的动作和表情，可配合语音播放。'},
         {key:'volume',label:'扬声器音量控制',hint:'查询、设置或调节音量，需要固件支持音量指令。'},
         {key:'media',label:'媒体播放与展示',hint:'查找媒体、播放音乐、展示图片或停止播放。展示图片需要兼容固件。'},
@@ -346,7 +335,7 @@ createApp({
     changeConversationProvider(){
       const provider=this.conversationDraft.provider;
       const profile=this.conversation.profiles?.[provider] || {};
-      this.conversationDraft={provider,voice:'',camera:false,url:'',allow_barge_in:false,...profile,api_key:''};
+      this.conversationDraft={provider,voice:'',camera:true,url:'',allow_barge_in:true,...profile,api_key:''};
       this.refreshCatalog();
     },
     conversationPayload(){
@@ -385,14 +374,9 @@ createApp({
         this.msg=(system ? '系统设定' : proactive ? '主动交互' : '工具设置')+'已保存，机器人将自动重连';
       }catch(e){ this.err='保存失败：'+e.message; }
     },
-    changeIdleMode(event){
-      const mode=event.target.value;
-      event.target.value=this.behavior.idle_mode;
-      return this.saveBehavior({idle_mode:mode}, '待机动作');
-    },
     changeFollowMode(event){
       const mode=event.target.value;
-      event.target.value=this.behavior.follow_mode || '';
+      event.target.value=this.behavior.follow_mode ?? 'follow';
       return this.saveBehavior({follow_mode:mode}, '人脸跟随');
     },
     async saveBehavior(change,label){

@@ -135,7 +135,7 @@ def moss_config(device_id: str) -> MossLiveConfig:
         agent=_agent_preferences(raw),
         api_key=str(raw.get("api_key") or read_secret("MOSS_API_KEY")),
         voice=raw.get("voice") or DEFAULT_VOICE,
-        camera=raw.get("camera") is True,
+        camera=raw.get("camera", True) is True,
     )
 
 
@@ -150,9 +150,9 @@ def flecket_config(device_id: str) -> FlecketConfig:
         agent=_agent_preferences(params),
         api_key=str(device_key or read_secret("FLECKET_API_KEY")),
         url=url,
-        allow_barge_in=raw.get("allow_barge_in") is True,
+        allow_barge_in=raw.get("allow_barge_in", True) is True,
         voice=raw.get("voice") or "",
-        camera=raw.get("camera") is True,
+        camera=raw.get("camera", True) is True,
     )
 
 
@@ -168,16 +168,16 @@ def conversation_profiles(row: dict | None) -> dict:
             "configured": bool(raw.get("api_key") or read_secret("MOSS_API_KEY")),
             "voice": raw.get("voice") or DEFAULT_VOICE,
             "voices": MOSS_VOICES,
-            "camera": raw.get("camera") is True,
+            "camera": raw.get("camera", True) is True,
         },
         "flecket": {
             "configured": bool((cloud_key if is_cloud_endpoint(url) else flecket.get("api_key")) or env_key),
             "cloud_configured": bool(cloud_key or (env_key and is_cloud_endpoint(defaults.get("url") or FLECKET_URL))),
             "url": url,
             "agents": defaults.get("agents", []),
-            "allow_barge_in": flecket.get("allow_barge_in") is True,
+            "allow_barge_in": flecket.get("allow_barge_in", True) is True,
             "voice": flecket.get("voice") or "",
-            "camera": flecket.get("camera") is True,
+            "camera": flecket.get("camera", True) is True,
         },
     }
 

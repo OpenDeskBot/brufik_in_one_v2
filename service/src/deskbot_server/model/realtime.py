@@ -72,7 +72,7 @@ class AgentPreferences:
 class MossLiveConfig:
     api_key: str = field(repr=False)
     voice: str = DEFAULT_VOICE
-    camera: bool = False
+    camera: bool = True
     url: str = MOSS_URL
     agent: AgentPreferences = field(default_factory=AgentPreferences)
 
@@ -100,8 +100,8 @@ FLECKET_URL = "ws://127.0.0.1:9110/v1/realtime?model=flecket"
 class FlecketConfig:
     api_key: str = field(repr=False)
     voice: str = ""  # Empty uses the voice configured by the Flecket service.
-    camera: bool = False
+    camera: bool = True
     url: str = FLECKET_URL
-    allow_barge_in: bool = False
+    allow_barge_in: bool = True
     device_id: str = ""
     agent: AgentPreferences = field(default_factory=AgentPreferences)

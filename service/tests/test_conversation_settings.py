@@ -176,7 +176,9 @@ def test_flecket_barge_in_is_explicitly_configurable(device, monkeypatch):
 
     async def run():
         status = await save_conversation(device, {"provider": "flecket"})
-        assert status["allow_barge_in"] is False
+        assert status["allow_barge_in"] is True and status["camera"] is True
+        await save_conversation(device, {"provider": "flecket", "allow_barge_in": False, "camera": False})
+        assert not flecket_config(device).allow_barge_in and not flecket_config(device).camera
         await save_conversation(device, {"provider": "flecket", "allow_barge_in": True})
         assert flecket_config(device).allow_barge_in is True
         with pytest.raises(ValueError):

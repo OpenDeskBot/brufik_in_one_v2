@@ -105,6 +105,8 @@ def get_voice_snapshot(device_id: str) -> dict[str, Any] | None:
 
 def clear_device(device_id: str) -> None:
     """删除设备快照与注册样本（configure mode=none / 设备解绑时调用）。"""
+    from .auto_enrollment import clear as clear_auto_enrollment
+    clear_auto_enrollment(device_id)
     device_id = str(device_id or "").strip()
     if not device_id:
         return

@@ -169,7 +169,7 @@ def test_published_settings_include_flecket_and_mutable_resources_are_not_cached
 def test_service_transaction_commits_together_and_rolls_back_inner_failure(database):
     with transaction() as tx:
         device_mapper.update_volume("device-owner", 42, transaction=tx)
-        device_mapper.update_idle_mode("device-owner", "off", transaction=tx)
+        device_mapper.update_servo_mode("device-owner", "follow", transaction=tx)
     assert device_mapper.get_by_device_id("device-owner").volume == 42
     with pytest.raises(DataAccessError), transaction() as tx:
         device_mapper.update_volume("device-owner", 10, transaction=tx)
@@ -207,7 +207,7 @@ def test_invalid_combined_preference_does_not_partially_write(database):
     from deskbot_server.service.device_preferences import update_preferences
 
     with pytest.raises(ValueError):
-        update_preferences("device-owner", asr_auto_reply="0", idle_mode="invalid")
+        update_preferences("device-owner", asr_auto_reply="0", camera_servo_auto_mode="invalid")
     assert device_mapper.get_auto_reply("device-owner") is True
 
 

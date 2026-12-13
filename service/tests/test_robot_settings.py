@@ -118,7 +118,7 @@ def test_api_robot_settings_endpoints(temp_db):
     assert set(payload["conversation"]["profiles"]) == {"flecket", "moss-live"}
 
     # 行为开关（未选设备）：GET 回落默认值，写操作 → 400
-    assert payload["behavior"] == {"idle_mode": "full", "auto_reply": True, "follow_mode": ""}
+    assert payload["behavior"] == {"auto_reply": True, "follow_mode": "follow"}
     assert client.post("/api/robot-settings/behavior", json={"auto_reply": False}).status_code == 400
     assert client.post("/api/robot-settings/decision", json={"provider": "unee"}).status_code == 404
 
@@ -209,31 +209,30 @@ def test_robot_settings_behavior_writes_device(temp_db):
     # 只开跟随三档之一 → 落库 servo_mode
     ok = client.post("/api/robot-settings/behavior", json={"follow_mode": "gaze"})
     assert ok.status_code == 200
-    assert ok.get_json()["behavior"] == {"idle_mode": "full", "auto_reply": True, "follow_mode": "gaze"}
+    assert ok.get_json()["behavior"] == {"auto_reply": True, "follow_mode": "gaze"}
     assert get_camera_servo_auto_mode("deskbot_behavior") == "gaze"
 
     path = "/api/robot-settings/behavior"
     for invalid in ("bad", False, None, 1, [], {}):
         assert client.post(path, json={"auto_reply": False, "idle_mode": invalid}).status_code == 400
     for mode in ("off", "face", "full"):
-        state = {"idle_mode": mode, "auto_reply": True, "follow_mode": "gaze"}
-        assert client.post(path, json={"idle_mode": mode}).get_json()["behavior"] == state
-        assert client.get("/api/robot-settings").get_json()["behavior"] == state
+        assert client.post(path, json={"idle_mode": mode}).status_code == 400
+        assert client.get("/api/robot-settings").get_json()["behavior"] == {"auto_reply": True, "follow_mode": "gaze"}
 
     # 关自动回复 → 连带清空跟随（与设备调试页一致）
     ok = client.post("/api/robot-settings/behavior", json={"auto_reply": False})
     assert ok.status_code == 200
-    assert ok.get_json()["behavior"] == {"idle_mode": "full", "auto_reply": False, "follow_mode": ""}
+    assert ok.get_json()["behavior"] == {"auto_reply": False, "follow_mode": ""}
     assert get_auto_reply("deskbot_behavior") is False
     assert get_camera_servo_auto_mode("deskbot_behavior") == ""
 
     # 再开自动回复 → 开跟随；点亮的模式再点一次（空串）→ 关闭；GET 回读一致
     ok = client.post("/api/robot-settings/behavior", json={"auto_reply": True, "follow_mode": "follow"})
-    assert ok.get_json()["behavior"] == {"idle_mode": "full", "auto_reply": True, "follow_mode": "follow"}
+    assert ok.get_json()["behavior"] == {"auto_reply": True, "follow_mode": "follow"}
     ok = client.post("/api/robot-settings/behavior", json={"follow_mode": ""})
-    assert ok.get_json()["behavior"] == {"idle_mode": "full", "auto_reply": True, "follow_mode": ""}
+    assert ok.get_json()["behavior"] == {"auto_reply": True, "follow_mode": ""}
     snap = client.get("/api/robot-settings").get_json()
-    assert snap["behavior"] == {"idle_mode": "full", "auto_reply": True, "follow_mode": ""}
+    assert snap["behavior"] == {"auto_reply": True, "follow_mode": ""}
 
 
 def _face_svc(tmp_path, monkeypatch):

@@ -19,26 +19,18 @@ const assert = require('node:assert/strict');
     const follow=page.getByLabel('人脸跟随',{exact:true});
     const idle=page.getByLabel('待机动作',{exact:true});
     const auto=page.getByLabel('自动回复',{exact:true});
-    await follow.selectOption('follow');
-    await page.getByText('人脸跟随已保存',{exact:true}).waitFor();
+    assert.equal(await idle.count(),0);
+    assert.equal(await follow.inputValue(),'follow');
     for(const mode of ['follow_frontal','gaze']){
       await follow.selectOption(mode);
       await page.waitForFunction(mode=>document.querySelector('#follow-mode').value===mode,mode);
     }
-    await idle.selectOption('face');
-    await page.getByText('待机动作已保存',{exact:true}).waitFor();
+    await page.getByText('人脸跟随已保存',{exact:true}).waitFor();
     await page.reload();
-    await page.waitForFunction(()=>document.querySelector('#idle-mode')?.disabled===false);
-    assert.equal(await follow.inputValue(),'gaze');
-    assert.equal(await idle.inputValue(),'face');
+    await page.waitForFunction(()=>document.querySelector('#follow-mode')?.value==='gaze');
     await auto.uncheck();
     await page.waitForFunction(()=>document.querySelector('#follow-mode').disabled);
     assert.equal(await follow.inputValue(),'');
-    await idle.selectOption('off');
-    await page.getByText('待机动作已保存',{exact:true}).waitFor();
-    assert.equal(await idle.inputValue(),'off');
-    await idle.selectOption('full');
-    await page.waitForFunction(()=>document.querySelector('#idle-mode').value==='full' && !document.querySelector('#idle-mode').disabled);
     await auto.check();
     await page.waitForFunction(()=>!document.querySelector('#follow-mode').disabled);
     for (const selector of ['#flecket-agent','#flecket-url','#realtime-key']) {

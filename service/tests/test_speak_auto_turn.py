@@ -41,7 +41,7 @@ def test_speak_turn_step_returned_when_conditions_met(env):
     step = maybe_speak_face_turn("dev_turn", parsed_moves=[], now=1_000.0)
     assert step is not None
     assert step["move"] == "__custom__" and step["ms"] > 0
-    assert step["x"] > 90  # 右偏 → x 增大（轴约定：x 大 = 物理右）
+    assert step["x"] < 90  # 与持续跟随共用修正后的水平轴，画面右侧对应较小的 x
     # 转向步须能被现有 expand 链路消费（clamp 后仍合法）
     from deskbot_server.pb.llm_plan import expand_llm_moves
 
