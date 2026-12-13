@@ -7,7 +7,7 @@ import re
 from werkzeug.security import check_password_hash, generate_password_hash
 
 from deskbot_server.dao import device_mapper, user_mapper
-from deskbot_server.db.models import Device, User, _new_id
+from deskbot_server.db.models import Device, DevicePolicy, User, _new_id
 from deskbot_server.db.transaction import transaction as db_transaction
 from deskbot_server.model.errors import DataAccessError
 from deskbot_server.service.device_identity_service import ensure_device_identity, require_device_id
@@ -149,7 +149,7 @@ class UserService(metaclass=SingletonMeta):
     def user_owns_device(self, user_id: str, device_id: str) -> bool:
         return bool(user_id) and bool(device_mapper.owned_by_active_user(_normalize_device_id(device_id), user_id))
 
-    def bind_device(self, user_id: str, device_id: str, *, display_name: str | None = None) -> Device:
+    def bind_device(self, user_id: str, device_id: str, *, display_name: str | None = None, claim_code: str = "") -> Device:
         from deskbot_server.service.device_data_paths import ensure_device_data_initialized
 
         did = _normalize_device_id(device_id)
@@ -163,52 +163,19 @@ class UserService(metaclass=SingletonMeta):
         with db_transaction() as tx:
             ensure_device_identity(did, transaction=tx)
             existing = device_mapper.get_by_device_id(did, transaction=tx)
+            policy = tx.get(DevicePolicy, did)
+            if policy and policy.awaiting_claim:
+                entry = svc._devices.get(did)
+                if not entry or not entry.link or not entry.link.verify_claim(claim_code):
+                    raise ValueError("请输入机器人屏幕上的有效 8 位绑定码")
+                policy.awaiting_claim = False
             name = (display_name or "").strip() or existing.display_name or did
             if not device_mapper.claim(did, user_id, name, transaction=tx):
                 raise ValueError("该设备已被其他账号绑定")
         ensure_device_data_initialized(did)
         return device_mapper.get_by_device_id(did)
 
-    def unbind_device(self, user_id: str, device_id: str) -> bool:
-        affected = device_mapper.release_owner(_normalize_device_id(device_id), user_id)
-        return affected > 0
+    async def unbind_device(self, user_id: str, device_id: str) -> bool:
+        from deskbot_server.auth.device_key import release_by_owner
 
-    def reset_device_id(self, old_device_id: str) -> str:
-        import random
-
-        dev = device_mapper.get_by_device_id(old_device_id)
-        if dev is None:
-            raise ValueError("设备不存在")
-        # 前缀 brfk_ + MAC(12位hex) + 随机4位
-        prefix_end = old_device_id.find("_") + 1  # brfk_ 之后
-        mac = old_device_id[prefix_end : prefix_end + 12]
-        new_device_id = old_device_id[:prefix_end] + mac + str(random.randint(1000, 9999))
-        # 重命名数据目录
-        import shutil
-
-        from deskbot_server.service.device_data_paths import legacy_device_data_dir, safe_device_data_dir
-
-        if device_mapper.get_by_device_id(new_device_id) is not None:
-            raise ValueError("新设备编号已存在，请重试")
-        paths = [
-            (safe_device_data_dir(old_device_id), safe_device_data_dir(new_device_id)),
-            (legacy_device_data_dir(old_device_id), legacy_device_data_dir(new_device_id)),
-        ]
-        if any(new.exists() for _, new in paths):
-            raise ValueError("新设备编号的数据目录已存在，请重试")
-        moved = []
-        try:
-            for old, new in paths:
-                if old.is_dir():
-                    shutil.move(str(old), str(new))
-                    moved.append((old, new))
-            with db_transaction() as tx:
-                device_mapper.update_device_id(old_device_id, new_device_id, transaction=tx)
-                if dev.display_name == old_device_id:
-                    device_mapper.update_display_name(dev.id, new_device_id, transaction=tx)
-        except Exception:
-            for old, new in reversed(moved):
-                if new.is_dir() and not old.exists():
-                    shutil.move(str(new), str(old))
-            raise
-        return new_device_id
+        return await release_by_owner(device_id, user_id)

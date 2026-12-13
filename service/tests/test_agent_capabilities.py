@@ -63,23 +63,22 @@ def test_agent_memory_is_persistent_idempotent_and_device_scoped():
     from deskbot_server.service import memory_service as memory
 
     person = memory.ensure_person("robot", "小明", identity="voice:1")
-    source = memory.record_chat_event("robot", kind="user", text="我喜欢爵士乐", external_id="source", person_id=person["id"])
     async def run():
         agent = identified_agent()
-        args = {"person_id": person["id"], "section": "爱好", "text": "喜欢爵士乐", "source_ids": [source["id"]], "expected_version": 0}
-        first = await execute(agent, "person_update", args)
-        second = await execute(agent, "person_update", args)
+        args = {"section": "爱好", "text": "喜欢爵士乐", "expected_version": 0}
+        first = await execute(agent, "memory_save", args)
+        second = await execute(agent, "memory_save", args)
         assert first["entry"]["id"] == second["entry"]["id"]
         mid = first["entry"]["id"]
         assert "爵士乐" not in agent.instructions()
         other = identified_agent("other")
-        assert not (await execute(other, "person_read", {"person_id": person["id"]}))["ok"]
+        assert not (await execute(other, "memory_search", {"person_id": person["id"]}))["ok"]
         assert not (await execute(other, "memory_forget", {"entry_ids": [mid]}))["ok"]
-        updated = await execute(agent, "person_update", {**args, "text": "喜欢钢琴", "entry_id": mid, "expected_version": 1}, call_id="update")
+        updated = await execute(agent, "memory_save", {**args, "text": "喜欢钢琴", "entry_id": mid, "expected_version": 1}, call_id="update")
         assert updated["ok"]
-        assert (await execute(agent, "person_read", {"person_id": person["id"]}))["person"]["entries"][0]["text"] == "喜欢钢琴"
-        assert (await execute(agent, "memory_forget", {"entry_ids": [updated["entry"]["id"]]}))["ok"]
-        assert not (await execute(agent, "person_read", {"person_id": person["id"]}))["person"]["entries"]
+        assert (await execute(agent, "memory_search", {}))["entries"][0]["text"] == "喜欢钢琴"
+        assert (await execute(agent, "memory_forget", {"entry_ids": [updated["entry"]["id"]], "expected_version":2}))["ok"]
+        assert not (await execute(agent, "memory_search", {}))["entries"]
     asyncio.run(run())
 
 
@@ -100,14 +99,13 @@ def test_relative_reminder_keeps_seconds_and_cannot_cross_devices(monkeypatch):
 def test_memory_write_refreshes_agent_context_and_quiet_server_tool():
     from deskbot_server.service import memory_service as memory
 
-    person = memory.ensure_person("robot", "小明", identity="voice:1")
-    source = memory.record_chat_event("robot", kind="user", text="我喜欢钢琴", external_id="source", person_id=person["id"])
+    memory.ensure_person("robot", "小明", identity="voice:1")
     async def run():
         agent = identified_agent()
         refresh = AsyncMock()
         agent.bridge.client.refresh_agent_instructions = refresh
-        result = await execute(agent, "person_update", {"person_id": person["id"], "section": "爱好", "text": "喜欢钢琴",
-                              "source_ids": [source["id"]], "expected_version": 0, "speak": False})
+        result = await execute(agent, "memory_save", {"section": "爱好", "text": "喜欢钢琴",
+                              "expected_version": 0, "speak": False})
         assert result["ok"] and result["speak"] is False
         refresh.assert_not_awaited()
         assert "喜欢钢琴" in memory.person_context("robot", agent.bridge.memory.observations["turn"])
@@ -198,7 +196,7 @@ def test_rom_volume_requires_real_matching_receipt_and_persists(api_client, monk
     async def run():
         DeviceWsService.reset_instance()
         hub = DeviceWsService()
-        hub._devices["device-owner"] = _DeviceEntry(device_id="device-owner", ws=object(), generation=5, capabilities={"rom_tools_v1"})
+        hub._devices["device-owner"] = _DeviceEntry(device_id="device-owner", ws=object(), generation=5)
         sent = []
 
         async def send(entry, wire, **kwargs):

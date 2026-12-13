@@ -1,8 +1,8 @@
 """Bounded real-ROM protocol comparison. No raw microphone/video is saved.
 
 Runs the ordinary service, temporarily pauses only the selected device's model
-replies (no DB changes), reconnects through legacy/compact/binary negotiation,
-then restores all hooks/capabilities and the configured conversation provider.
+replies (no DB changes), checks the authenticated binary connection,
+then restores all hooks and the configured conversation provider.
 """
 
 from __future__ import annotations
@@ -29,12 +29,11 @@ async def verify(runtime, args, recorder):
 
     import opuslib_next
 
-    from deskbot_server.dao import device_mapper
-    from deskbot_server.pb.media_wire import CAPABILITIES, MediaWire
+    from deskbot_server.service import device_preferences
+    from deskbot_server.pb.media_wire import MediaWire
 
     hub = runtime.device_ws
-    offered = CAPABILITIES[:]
-    original_auto = device_mapper.get_auto_reply
+    original_auto = device_preferences.preferences
     original_ack, original_enqueue = hub.record_pb_ack, hub._enqueue_dl
     original_decode, original_camera = MediaWire.uplink, hub._accept_camera_frame
     report = dict(
@@ -47,7 +46,8 @@ async def verify(runtime, args, recorder):
     uplink = Counter()
 
     def auto(dev):
-        return False if dev == args.device_id else original_auto(dev)
+        settings = original_auto(dev)
+        return {**settings, "asr_auto_reply": False} if dev == args.device_id else settings
 
     async def ack(dev, value):
         if dev == args.device_id:
@@ -91,7 +91,7 @@ async def verify(runtime, args, recorder):
             lambda: (
                 hub._devices.get(args.device_id)
                 and hub._devices[args.device_id].generation > generation
-                and "audio_bin_v1" in hub._devices[args.device_id].capabilities
+                and hub._devices[args.device_id].link is not None
             ),
             60,
         )
@@ -132,20 +132,18 @@ async def verify(runtime, args, recorder):
                 msg["servo"] = [dict(xm=2, ym=2, x=0, y=0, ms=1200)]
             await stream.append([(msg, [blob])])
 
-    device_mapper.get_auto_reply = auto
+    device_preferences.preferences = auto
     hub.record_pb_ack, hub._enqueue_dl = ack, enqueue
     MediaWire.uplink, hub._accept_camera_frame = decode, camera
     try:
         recorder.allow_continue = True
         await until(
-            lambda: args.device_id in hub._devices and "audio_bin_v1" in hub._devices[args.device_id].capabilities, 180
+            lambda: args.device_id in hub._devices and hub._devices[args.device_id].link is not None, 180
         )
         recorder.send("log 3")
         recorder.send("cpu_stats")
-        for mode, caps in (("legacy", []), ("compact", ["pb_compact_v1"]), ("binary", offered)):
-            if mode not in args.modes:
-                continue
-            CAPABILITIES[:] = caps
+        if not args.moss_only:
+            mode = "binary"
             await reconnect()
             uplink.clear()
             events.clear()
@@ -153,7 +151,7 @@ async def verify(runtime, args, recorder):
             start = time.monotonic()
             before = await recorder.query("audio_status")
             stream = await hub.open_speech_stream(
-                args.device_id, "wire_" + mode, sr=16000, fmt="opus", level=3, voice_key=args.voice_key
+                args.device_id, "wire_" + mode, sr=16000, fmt="opus", level=3
             )
             if stream is None:
                 raise RuntimeError("stream unavailable")
@@ -184,9 +182,9 @@ async def verify(runtime, args, recorder):
             )
             report["cases"].append(case)
             assert outcome.status.value == "completed" and last_played == 6400, case
-            assert (case["binary_audio_packets"] > 0) == (mode == "binary"), case
-            assert (uplink["audio_binary"] > 0) == (mode == "binary"), case
-            assert (uplink["pb_ack_binary"] > 0) == (mode == "binary"), case
+            assert case["binary_audio_packets"] > 0, case
+            assert uplink["audio"] == 0, case
+            assert uplink["pb_ack_binary"] > 0, case
             if args.tail_action:
                 audio_end = next(e for e in matching if e["ack_type"] == "pb_audio_end")
                 all_end = next(e for e in matching if e["ack_type"] == "pb_end")
@@ -194,7 +192,7 @@ async def verify(runtime, args, recorder):
                 case["audio_end_to_all_end_ms"] = (all_end["host_mono"] - audio_end["host_mono"]) * 1000
             print("WIRE_CHECK " + json.dumps({k: v for k, v in case.items() if not k.startswith("audio_")}), flush=True)
 
-        if args.modes:
+        if not args.moss_only:
             # Cancellation crosses the binary media path, followed by a fresh epoch.
             old = await hub.open_speech_stream(args.device_id, "wire_cancel_old", sr=16000, fmt="opus", level=3)
             producer = asyncio.create_task(append(old))
@@ -218,8 +216,7 @@ async def verify(runtime, args, recorder):
     except Exception as exc:
         report["error"] = f"{type(exc).__name__}: {exc}"
     finally:
-        CAPABILITIES[:] = offered
-        device_mapper.get_auto_reply = original_auto
+        device_preferences.preferences = original_auto
         hub.record_pb_ack, hub._enqueue_dl = original_ack, original_enqueue
         MediaWire.uplink, hub._accept_camera_frame = original_decode, original_camera
         recorder.send("cpu_stats_stop")
@@ -277,10 +274,6 @@ async def verify(runtime, args, recorder):
 
 def main():
     parser = argparse.ArgumentParser()
-    parser.add_argument(
-        "--modes", nargs="+", choices=("legacy", "compact", "binary"), default=["legacy", "compact", "binary"]
-    )
-    parser.add_argument("--voice-key", default="macos:Tingting")
     parser.add_argument("--moss-roundtrip", action="store_true")
     parser.add_argument("--moss-only", action="store_true")
     parser.add_argument("--tail-action", action="store_true")
@@ -290,7 +283,6 @@ def main():
     parser.add_argument("--serial-log", required=True)
     args = parser.parse_args()
     if args.moss_only:
-        args.modes = []
         args.moss_roundtrip = True
     recorder = Recorder(args.port, args.serial_log)
     import deskbot_server.main as server_main

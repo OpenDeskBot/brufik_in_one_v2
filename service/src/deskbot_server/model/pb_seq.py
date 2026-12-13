@@ -170,19 +170,14 @@ class PbAnim:
     elements: dict[str, Any] = field(default_factory=dict)
     ms: int = 1
     phoneme: str = ""
-    phoneme_id: str = ""
     anim_id: str = ""
     frame: int = 0
 
     def to_wire(self) -> dict[str, Any]:
         if self.anim_id:
-            if self.elements or self.phoneme_id or not 0 <= self.frame < 64 or not 1 <= self.ms <= 30000:
+            if self.elements or self.phoneme or not 0 <= self.frame < 64 or not 1 <= self.ms <= 30000:
                 raise ValueError("anim_id frame requires valid frame/ms without inline elements or phonemes")
             return {"anim_id": self.anim_id, "frame": self.frame, "ms": self.ms}
-        if self.phoneme_id:
-            if self.elements:
-                raise ValueError("phoneme_id cannot include inline elements")
-            return {"phoneme_id": self.phoneme_id, "ms": self.ms}
         out: dict[str, Any] = {"elements": self.elements, "ms": self.ms}
         if self.phoneme:
             out["phoneme"] = self.phoneme
@@ -282,9 +277,11 @@ class PbBlock:
     def from_wire(cls, wire: dict[str, Any], binaries: tuple[bytes, ...] = ()) -> PbBlock:
         """从 pb wire JSON dict 反序列化为 ``PbBlock``。"""
         anim_raw = wire.get("anim")
+        if isinstance(anim_raw, list) and any("phoneme_id" in a for a in anim_raw):
+            raise ValueError("phoneme_id is not a playback track")
         anim = tuple(
             PbAnim(elements=a.get("elements", {}), ms=a.get("ms", 1), phoneme=a.get("phoneme", ""),
-                   phoneme_id=a.get("phoneme_id", ""), anim_id=a.get("anim_id", ""), frame=a.get("frame", 0))
+                   anim_id=a.get("anim_id", ""), frame=a.get("frame", 0))
             for a in anim_raw
         ) if isinstance(anim_raw, list) else ()
 
@@ -349,7 +346,6 @@ class PbSeq:
     fmt: str = "opus"
     source: asyncio.Queue | None = field(default=None, repr=False, compare=False)
     epoch: int = 0
-    voice_key: str = ""
     _done: asyncio.Event = field(default_factory=asyncio.Event, repr=False, compare=False)
     _outcome_box: list[PlaybackOutcome] = field(default_factory=list, repr=False, compare=False)
 
@@ -407,8 +403,6 @@ class PbSeq:
             fmt = self.fmt if has_audio else ""
             ch = self.ch if has_audio else 0
             wire = blk.to_wire(level=self.level, sr=sr, fmt=fmt, ch=ch)
-            if self.voice_key and has_audio:
-                wire["voice_key"] = self.voice_key
             pairs.append((wire, list(blk.binaries)))
         return pairs
 
@@ -441,5 +435,4 @@ class PbSeq:
         # action 从 wire 顶层取（如果有），否则默认 REPLACE
         if pairs:
             action = PbAction.from_wire(pairs[0][0].get("action", ""))
-        key = next((str(wire.get("voice_key") or "") for wire, _ in pairs if wire.get("voice_key")), "")
-        return cls(req=req, entries=tuple(entries), level=level, action=action, sr=sr or 16000, ch=ch or 1, fmt=fmt or "opus", voice_key=key)
+        return cls(req=req, entries=tuple(entries), level=level, action=action, sr=sr or 16000, ch=ch or 1, fmt=fmt or "opus")

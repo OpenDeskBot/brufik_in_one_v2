@@ -55,11 +55,9 @@ const char index_html[] PROGMEM = R"rawliteral(
 
       <div class="reset-row">
         <div class="actions">
-          <button type="button" id="reset-device-id-btn" onclick="resetDeviceId()">重置设备 ID</button>
           <button type="button" id="factory-reset-btn" onclick="factoryReset()">恢复出厂设置</button>
         </div>
-        <p class="hint">生成新 ID 后需重新绑定；旧账号记录保留。</p>
-        <p class="hint">恢复出厂将清除 Wi‑Fi、云服务器、绑定 PIN 与热点窗口设置并重启。</p>
+        <p class="hint">恢复出厂保留设备 ID、设备密钥和原服务地址，清除 Wi‑Fi。重新联网后自动解绑并永久清除原主人的云端私人数据。</p>
       </div>
       <div id="config-message" class="msg hidden" role="status" aria-live="polite"></div>
     </section>
@@ -687,24 +685,6 @@ const char index_html[] PROGMEM = R"rawliteral(
         });
     }
 
-    function resetDeviceId() {
-      if (!confirm('重置后将生成新设备 ID，继续启动后需用新 ID 重新绑定。\n旧账号中的绑定和历史数据保留在旧 ID 下，不会自动迁移或解绑。\nWi‑Fi 和云服务器设置保留。确定重置？')) return;
-      const btn = document.getElementById('reset-device-id-btn');
-      btn.disabled = true;
-      fetch('/device-config/reset-device-id', { method: 'POST' })
-        .then(r => r.json())
-        .then(data => {
-          if (data.success && data.device_id) {
-            updateDeviceId(data.device_id);
-            setConfigMessage('新设备 ID：' + data.device_id + '。继续启动后请用新 ID 重新绑定；旧账号记录保留。', 'ok');
-          } else {
-            setConfigMessage('重置失败: ' + (data.message || '未知错误'), 'err');
-          }
-        })
-        .catch(err => setConfigMessage('重置失败: ' + err.message, 'err'))
-        .finally(() => { btn.disabled = false; });
-    }
-
     function deleteSavedWifi(ssid) {
       if (savedWifiBusy) return;
       if (!confirm('确定删除已保存 Wi‑Fi「' + ssid + '」？')) return;
@@ -747,24 +727,23 @@ const char index_html[] PROGMEM = R"rawliteral(
         .finally(() => setSavedWifiBusy(false));
     }
 
-    function factoryReset() {
-      if (!confirm('确定恢复出厂？将清除已保存 Wi‑Fi、云服务器、绑定 PIN 与热点窗口设置，设备随后重启。')) return;
+    async function factoryReset() {
+      if (!confirm('确定恢复出厂并转赠？将清除 Wi-Fi 和本地表情。设备重新连上原服务器后会自动解绑，永久删除原主人的云端私人数据、个人密钥和设置。')) return;
       const btn = document.getElementById('factory-reset-btn');
       btn.disabled = true;
-      fetch('/device-config/factory-reset', { method: 'POST' })
-        .then(r => r.json())
-        .then(data => {
-          if (data.success) {
-            setConfigMessage('已恢复出厂，设备正在重启…', 'ok');
-          } else {
-            btn.disabled = false;
-            setConfigMessage('恢复失败: ' + (data.message || '未知错误'), 'err');
-          }
-        })
-        .catch(err => {
-          btn.disabled = false;
-          setConfigMessage('恢复失败: ' + err.message, 'err');
-        });
+      try {
+        const challenge = await (await fetch('/device-config/reset-confirm', {method:'POST'})).json();
+        if (!challenge.success) throw new Error(challenge.message);
+        const code = prompt('请在 60 秒内输入机器人屏幕上的 8 位恢复出厂确认码');
+        if (!code) return;
+        const data = await (await fetch('/device-config/factory-reset', {
+          method:'POST', body:new URLSearchParams({code:code.trim()})
+        })).json();
+        if (!data.success) throw new Error(data.message);
+        setConfigMessage('设备正在重启，请重新配网以完成转赠。', 'ok');
+      } catch (err) {
+        setConfigMessage('恢复失败 ' + err.message, 'err');
+      } finally { btn.disabled = false; }
     }
 
     function showContinueBootStarted() {

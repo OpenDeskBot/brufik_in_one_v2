@@ -211,9 +211,10 @@ int main(){
 
   // Even when random output repeats, reset must generate a different persistent identity.
   const auto old_suffix=nvs_get_device_suffix();
-  const auto new_suffix=nvs_reset_device_suffix();
-  assert(new_suffix!=old_suffix && new_suffix==nvs_get_device_suffix());
-  assert(new_suffix>=1000 && new_suffix<=9999);
+  nvs_device_factory_reset();
+  nvs_device_factory_reset();
+  assert(old_suffix==nvs_get_device_suffix());
+  assert(old_suffix>=1000 && old_suffix<=9999);
 }
 ''')
     executable = tmp_path / "check"

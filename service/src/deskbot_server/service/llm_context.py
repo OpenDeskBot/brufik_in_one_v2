@@ -229,7 +229,7 @@ def llm_memory_prompt_appendix(device_id: str | None = None) -> str:
     """长期记忆列表，注入 system prompt。"""
     from deskbot_server.service.memory_service import list_memory_for_device
 
-    rows = list_memory_for_device(device_id, limit=30) if str(device_id or "").strip() else []
+    rows = list_memory_for_device(device_id, person_id="shared", limit=30) if str(device_id or "").strip() else []
     if not rows:
         return "长期记忆：暂无。"
     lines: list[str] = []
@@ -238,7 +238,7 @@ def llm_memory_prompt_appendix(device_id: str | None = None) -> str:
         text = str(e.get("text") or "").strip()
         if text:
             lines.append(f"  - [{eid}] {text}")
-    return "长期记忆（可用 memory_delete 删除，id 见方括号）：\n" + "\n".join(lines)
+    return "公共记忆（只读）：\n" + "\n".join(lines)
 
 
 # 单轮 system prompt 最多注入的已知用户数 / 整段社交附录总字符上限

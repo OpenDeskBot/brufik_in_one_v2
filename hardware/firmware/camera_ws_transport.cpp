@@ -1,3 +1,4 @@
+#include "device_identity.h"
 #include "camera_ws_transport.h"
 #include "device_bootstrap.h"
 #include "server_tls.h"
@@ -35,6 +36,7 @@ portMUX_TYPE s_latest_mux = portMUX_INITIALIZER_UNLOCKED;
 Frame s_latest;
 TaskHandle_t s_task = nullptr;
 bool s_setup_ok = false;
+bool s_signed = false;
 bool s_bootstrap_path_ready = false;
 uint32_t s_connect_started_ms = 0;
 uint32_t s_last_attempt_ms = 0;
@@ -44,7 +46,7 @@ constexpr uint32_t kIntervalsMs[] = {500, 1000, 2000, 4000};
 constexpr uint8_t kMaxRateLevel = sizeof(kIntervalsMs) / sizeof(kIntervalsMs[0]) - 1;
 constexpr uint32_t kReconnectMinMs = 500;
 constexpr uint32_t kReconnectMaxMs = 60000;
-constexpr uint32_t kTaskStack = 8 * 1024;
+constexpr uint32_t kTaskStack = 16 * 1024;
 constexpr UBaseType_t kTaskPrio = 3;
 
 uint32_t reconnect_interval_ms() {
@@ -145,7 +147,7 @@ void ensure_connected() {
     ++s_fail_count;
   }
   s_client.disconnect();
-  s_client.setReconnectInterval(backoff);
+  s_client.setReconnectInterval(0);
   if (s_target.is_wss) {
     server_begin_wss(s_client,s_target,s_path.c_str());
   } else {
@@ -170,8 +172,18 @@ void task_loop(void*) {
       s_state.store(LinkState::kDown, std::memory_order_release);
       clear_latest();
     }
+    if (!ws_transport_camera_ms()) {
+      if (s_state.load() != LinkState::kDown) {
+        s_client.disconnect();
+        s_state.store(LinkState::kDown);
+        s_last_attempt_ms = 0;
+      }
+      clear_latest();
+      ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(200));
+      continue;
+    }
     ensure_connected();
-    s_client.loop();
+    if (s_state.load() != LinkState::kDown) s_client.loop();
 
     if (!camera_ws_transport_ready()) {
       clear_latest();
@@ -210,8 +222,18 @@ bool setup_camera_ws_transport() {
   if (s_setup_ok) {
     return true;
   }
-  s_client.onEvent([](WStype_t type, uint8_t*, size_t) {
+  s_client.onEvent([](WStype_t type, uint8_t* payload, size_t len) {
     if (type == WStype_CONNECTED) {
+      s_signed = false;
+    } else if (type == WStype_TEXT && len < 512) {
+      JsonDocument doc;
+      if (deserializeJson(doc, payload, len)) { s_disconnect_requested = true; return; }
+      if (!s_signed) {
+        s_signed = device_sign_hello(s_client, doc.as<JsonObjectConst>(), "camera");
+        if (!s_signed) s_disconnect_requested = true;
+        return;
+      }
+      if (strcmp(doc["type"] | "", "ready")) { s_disconnect_requested = true; return; }
       s_state.store(LinkState::kUp, std::memory_order_release);
       s_connect_started_ms = 0;
       s_last_attempt_ms = 0;
@@ -242,7 +264,7 @@ bool task_setup_camera_ws_transport() {
 }
 
 bool camera_ws_transport_ready() {
-  return s_state.load(std::memory_order_acquire) == LinkState::kUp;
+  return ws_transport_camera_ms() && s_state.load(std::memory_order_acquire) == LinkState::kUp;
 }
 
 void camera_ws_transport_on_link_down() {
@@ -282,5 +304,8 @@ bool camera_ws_submit_latest(uint8_t* packed, size_t packed_len) {
 }
 
 uint32_t camera_ws_capture_interval_ms() {
-  return kIntervalsMs[s_rate_level.load(std::memory_order_relaxed)];
+  const uint32_t requested = ws_transport_camera_ms();
+  if (!requested) return 0;
+  const uint32_t limit = kIntervalsMs[s_rate_level.load(std::memory_order_relaxed)];
+  return requested > limit ? requested : limit;
 }

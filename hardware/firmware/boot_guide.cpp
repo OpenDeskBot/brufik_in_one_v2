@@ -1,5 +1,6 @@
 #include "boot_guide.h"
 #include "device_bootstrap.h"
+#include "device_identity.h"
 #include "server_endpoint.h"
 
 #include "deskbot_config.h"
@@ -282,12 +283,16 @@ bool boot_guide_wait_ws_ready(unsigned timeout_ms) {
   bool showing_stream = false;
   const unsigned long started_ms = millis();
   while (millis() - started_ms < timeout_ms) {
+    device_identity_poll();
     if (!showing_stream && device_bootstrap_stream_enabled()) {
       show_endpoint("连接语音服务", device_bootstrap_stream_url());
       showing_stream = true;
     }
-    if (ws_transport_ready()) {
-      show_endpoint("语音服务已连接", device_bootstrap_stream_url());
+    const auto state = ws_conversation();
+    if (ws_transport_ready() && state != media_wire::Conversation::connecting) {
+      const char* label = state == media_wire::Conversation::ready ? "语音服务已连接" :
+                          state == media_wire::Conversation::disabled ? "自动回复已关闭" : "语音服务重试中";
+      show_endpoint(label, device_bootstrap_stream_url());
       delay(800);
       return true;
     }
@@ -295,7 +300,7 @@ bool boot_guide_wait_ws_ready(unsigned timeout_ms) {
   }
 
   if (device_bootstrap_stream_enabled()) {
-    show_endpoint("语音连接超时", device_bootstrap_stream_url());
+    show_endpoint(ws_transport_ready() ? "语音服务准备中" : "设备连接超时", device_bootstrap_stream_url());
   } else {
     const int status = device_bootstrap_discovery_status();
     char detail[32]{};
@@ -338,4 +343,10 @@ void deskbot_ws_format_active_url(char* buf, size_t buf_sz) {
     return;
   }
   snprintf(buf, buf_sz, "%s://%s%s", target.scheme.c_str(), target.authority.c_str(), target.path.c_str());
+}
+
+void boot_guide_confirm_reset(uint32_t code) {
+  char line[20];
+  snprintf(line, sizeof(line), "%08lu", (unsigned long)code);
+  phase_draw_lines("Factory reset", "Erase personal data", line, "Valid for 60s");
 }

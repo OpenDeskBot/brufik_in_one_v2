@@ -121,9 +121,9 @@ def resolve_profile_match(
         for p in profiles:
             if int(p["id"]) == int(locked_profile_id):
                 sim = descriptor_cosine_similarity(descriptor, p["descriptor"])
-                if sim >= keep_threshold:
+                if sim >= keep_threshold and (best_sim < match_threshold or sim >= best_sim):
                     return p, sim
-                return None, best_sim
+                break
     if best is not None and best_sim >= match_threshold:
         return best, best_sim
     return None, best_sim
@@ -178,15 +178,9 @@ def delete_face_profile(profile_id: int, *, device_id: str | None = None) -> boo
         return False
     if pid <= 0:
         return False
-    row = mapper.get_by_id(pid, device_id)
-    if row is None:
-        return False
-    if str(row.device_id) != device_id:
-        return False
-    deleted = mapper.delete_by_id(pid, device_id) > 0
-    if deleted:
-        _bump_version()
-    return deleted
+    from deskbot_server.service.people_service import manage_sample
+
+    return bool(manage_sample(device_id, "face", pid))
 
 
 def delete_device_profiles(device_id: str) -> int:
@@ -209,20 +203,6 @@ def update_face_profile_name(
     clean_name = str(name or "").strip()
     if pid <= 0 or not clean_name:
         return None
-    row = mapper.get_by_id(pid, device_id)
-    if row is None:
-        return None
-    if str(row.device_id) != device_id:
-        return None
-    if not mapper.update_name(pid, clean_name, device_id):
-        return None
-    from deskbot_server.service.memory_service import ensure_person
+    from deskbot_server.service.people_service import manage_sample
 
-    ensure_person(device_id, clean_name, identity="face:" + str(pid), rename=True)
-    _bump_version()
-    return {
-        "id": int(row.id),
-        "person_id": int(row.id),
-        "name": clean_name,
-        "descriptor_kind": str(row.descriptor_kind or ""),
-    }
+    return manage_sample(device_id, "face", pid, new_name=clean_name)

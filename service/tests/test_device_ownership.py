@@ -1,4 +1,5 @@
 """设备归属：隔离、换绑、数据库约束及旧库迁移。"""
+import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
@@ -46,29 +47,29 @@ def _accounts():
     return svc, owner, other
 
 
-def test_unbind_and_rebind_only_change_owner():
+def test_offline_release_clears_private_data_and_keeps_hardware():
+    from deskbot_server.service.device_ws_service import DeviceWsService
     svc, owner, other = _accounts()
     original = svc.get_device(DID)
     device_mapper.update_volume(DID, 33)
     data = _seed(DID)
     memory.add_memory("另一台设备的记忆", device_id=OTHER)
-    assert not svc.unbind_device(other.id, DID)
-    assert svc.unbind_device(owner.id, DID)
+    DeviceWsService()._devices.pop(DID)
+    assert not asyncio.run(svc.unbind_device(other.id, DID))
+    assert asyncio.run(svc.unbind_device(owner.id, DID))
     unbound = svc.get_device(DID)
-    assert unbound.id == original.id and unbound.owner_user_id is None
-    assert not svc.user_owns_device(owner.id, DID)
+    assert unbound.id == original.id and unbound.owner_user_id is None and unbound.volume == 80
+    assert unbound.conversation_param is None
     assert [d.device_id for d in svc.list_devices(owner.id)] == [OTHER]
-    bind_device_online(other.id, DID)
-    rebound = svc.get_device(DID)
-    assert rebound.id == original.id and rebound.volume == 33
-    assert svc.user_owns_device(other.id, DID)
-    assert not svc.user_owns_device(owner.id, DID)
-    assert memory.get_memory(data["memory"]["id"], device_id=DID)["text"] == "喜欢猫"
-    assert face.list_face_profiles_summary(device_id=DID)[0]["id"] == data["face"]["id"]
-    assert voice.list_voice_profiles_summary(device_id=DID)[0]["id"] == data["voice"]["id"]
-    assert sessions.load_session(DID, data["session"]["session_id"])["messages"]
-    assert reminder.get_scheduled_task(data["task"]["id"], device_id=DID)
-    assert (safe_device_data_dir(DID) / "user_info_小明.txt").read_text() == "设备认识的小明"
+    with pytest.raises(ValueError, match="绑定码"):
+        bind_device_online(other.id, DID)
+    assert memory.get_memory(data["memory"]["id"], device_id=DID) is None
+    assert memory.list_memory_for_device(OTHER)
+    assert not face.list_face_profiles_summary(device_id=DID)
+    assert not voice.list_voice_profiles_summary(device_id=DID)
+    assert not sessions.load_session(DID, data["session"]["session_id"])
+    assert not reminder.get_scheduled_task(data["task"]["id"], device_id=DID)
+    assert not (safe_device_data_dir(DID) / "user_info_小明.txt").exists()
     with init_engine().connect() as conn:
         assert not conn.exec_driver_sql("PRAGMA foreign_key_check").all()
 
@@ -147,23 +148,21 @@ def test_database_rejects_reminder_from_another_devices_session():
         conn.execute(text("UPDATE scheduled_tasks SET session_id=:sid WHERE id=:tid"), dict(sid=other_session["session_id"], tid=data["task"]["id"]))
 
 
-def test_reset_id_cascades_all_device_data_and_moves_files():
-    svc, _, _ = _accounts()
-    data = _seed(DID)
+def test_failed_cleanup_retains_ownership(monkeypatch):
+    from deskbot_server.service import device_data_service
+    svc, owner, _ = _accounts()
     legacy = legacy_device_data_dir(DID)
-    legacy.mkdir(parents=True)
-    (legacy / "sample.txt").write_text("legacy")
-    new_id = svc.reset_device_id(DID)
-    assert new_id != DID and svc.get_device(DID) is None
-    with init_engine().connect() as conn:
-        for table in DEVICE_DATA_TABLES:
-            assert conn.execute(text(f"SELECT COUNT(*) FROM {table} WHERE device_id=:did"), dict(did=DID)).scalar() == 0
-            assert conn.execute(text(f"SELECT COUNT(*) FROM {table} WHERE device_id=:did"), dict(did=new_id)).scalar() == (0 if table == "device_memory" else 1)
-        assert not conn.exec_driver_sql("PRAGMA foreign_key_check").all()
-    assert reminder.get_scheduled_task(data["task"]["id"], device_id=new_id)["session_id"] == data["session"]["session_id"]
-    assert (safe_device_data_dir(new_id) / "user_info_小明.txt").exists()
-    assert (legacy_device_data_dir(new_id) / "sample.txt").read_text() == "legacy"
-    assert memory.get_memory(data["memory"]["id"], device_id=new_id)["text"] == "喜欢猫"
+    legacy.mkdir(parents=True, exist_ok=True)
+    (legacy / "sample.txt").write_text("private")
+    def fail(_):
+        raise OSError("unavailable")
+    with monkeypatch.context() as ctx:
+        ctx.setattr(device_data_service, "_wipe_files", fail)
+        with pytest.raises(OSError):
+            asyncio.run(svc.unbind_device(owner.id, DID))
+    assert svc.user_owns_device(owner.id, DID)
+    assert asyncio.run(svc.unbind_device(owner.id, DID))
+    assert not legacy.exists()
 
 
 def _legacy_engine(tmp_path):
@@ -238,7 +237,7 @@ def test_open_subscriber_loses_access_after_unbinding():
                               client=None, headers={}, send_text=AsyncMock(), close=AsyncMock(), client_state=None)
         socket = _DeviceSubscriberSocket(raw, DID)
         await socket.send("before")
-        assert svc.unbind_device(owner.id, DID)
+        assert await svc.unbind_device(owner.id, DID)
         with pytest.raises(ConnectionClosedError):
             await socket.send("after")
         raw.send_text.assert_awaited_once_with("before")
@@ -277,12 +276,20 @@ def test_console_access_follows_device_after_rebinding():
         assert old_client.get(f"/app/api/{name}?device_id={DID}").status_code == 200
         assert new_client.get(f"/app/api/{name}?device_id={DID}").status_code == 403
     # Even a developer can only access devices currently bound to that account.
-    assert old_client.delete(f"/app/api/devices/{DID}").status_code == 200
-    assert new_client.post("/app/api/devices", json=dict(device_id=DID)).status_code == 200
+    assert old_client.delete(f"/app/api/devices/{DID}").status_code == 400
+    assert old_client.delete(f"/app/api/devices/{DID}?transfer=1").status_code == 200
+    from deskbot_server.service.device_ws_service import DeviceWsService
+    from tests.device_bind_helpers import mark_device_online
+    mark_device_online(DID)
+    entry = DeviceWsService()._devices[DID]
+    entry.link = SimpleNamespace(claim_code=12345678, verify_claim=lambda c: c=="12345678", refresh=lambda: None)
+    assert new_client.post("/app/api/devices", json=dict(device_id=DID)).status_code == 400
+    assert new_client.post("/app/api/devices", json=dict(device_id=DID, claim_code="12345678")).status_code == 200
+    entry.link = None
     for name in endpoints:
         assert old_client.get(f"/app/api/{name}?device_id={DID}").status_code == 403
         assert new_client.get(f"/app/api/{name}?device_id={DID}").status_code == 200
-    assert new_client.get(f"/app/api/memories/{data['memory']['id']}?device_id={DID}").get_json()["memory"]["text"] == "喜欢猫"
+    assert new_client.get(f"/app/api/memories/{data['memory']['id']}?device_id={DID}").status_code == 404
     assert old_client.get(f"/app/api/memories/{data['memory']['id']}?device_id={OTHER}").status_code == 404
 
 
@@ -326,7 +333,8 @@ def test_legacy_json_import_registers_device_without_claiming_a_user(tmp_path, m
     init_database()
     init_database()
     assert device_mapper.get_by_device_id(DID).owner_user_id is None
-    assert [entry["text"] for entry in memory.list_memory_for_device(DID)] == ["旧设备记忆"]
+    assert memory.list_memory_for_device(DID) == []
+    assert json.loads((device_dir/"user_memory.json").read_text())["entries"][0]["text"]=="旧设备记忆"
     assert [profile["name"] for profile in face.list_face_profiles_summary(device_id=DID)] == ["小明"]
     with init_engine().connect() as conn:
         assert not conn.exec_driver_sql("PRAGMA foreign_key_check").all()
@@ -334,6 +342,7 @@ def test_legacy_json_import_registers_device_without_claiming_a_user(tmp_path, m
 
 def test_database_upgrade_removes_only_retired_usage_tables(tmp_path, monkeypatch):
     from sqlalchemy import inspect
+
     from deskbot_server.db import init_database
     from deskbot_server.utils import paths
 

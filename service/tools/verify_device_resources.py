@@ -44,10 +44,10 @@ async def verify(runtime, device_id: str, output: str, delay: float):
         async with asyncio.timeout(180):
             while True:
                 entry = hub._devices.get(device_id)
-                if entry is not None and {"pb_stream_v1", "local_face_pack_v1", "local_idle_v1"} <= entry.capabilities:
+                if entry is not None and entry.link:
                     break
                 await asyncio.sleep(.2)
-        report.update(version=entry.anim_version, capabilities=sorted(entry.capabilities))
+        report.update(version=entry.anim_version, profile=2)
         await asyncio.sleep(delay)
         print("RESOURCE_CHECK begin", flush=True)
         seq = PbService().get_scene_pb_seq("curious", device_id=device_id, level=3)

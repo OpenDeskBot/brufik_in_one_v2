@@ -3,13 +3,9 @@ import json
 import pytest
 
 from deskbot_server.pb.media_wire import (
-    ACK,
     ACK_HEADER,
     ACK_TYPES,
-    AUDIO,
     AUDIO_HEADER,
-    CAPABILITIES,
-    COMPACT,
     MediaWire,
 )
 from deskbot_server.service.application.asr_chat_uplink import pack_ws_downlink_frame
@@ -36,9 +32,8 @@ def block(kind="pb_start", idx=0, req="request", epoch=7, **extra):
 
 def test_binary_continuation_and_independent_optional_controls():
     w = MediaWire()
-    w.capabilities = set(CAPABILITIES)
-    first, raw = w.downlink(block(voice_key="voice-a"), [b"abc"])
-    assert raw is None and first["voice_key"] == "voice-a"
+    first, raw = w.downlink(block(), [b"abc"])
+    assert raw is None and first["fmt"] == "opus"
     p, raw = w.downlink(block("pb_chunk", 1), [b"abc"])
     assert AUDIO_HEADER.unpack_from(raw) == (b"DB", 1, 1, 7, 1, 80, 80, 4, 3)
     assert raw[24:] == b"abc"
@@ -53,47 +48,37 @@ def test_binary_continuation_and_independent_optional_controls():
     assert w.downlink(changed, [b"abc"])[0]["sr"] == 24000
 
 
-@pytest.mark.parametrize("caps", [set(), {COMPACT}, {AUDIO}, {ACK}, set(CAPABILITIES)])
-def test_fallback_and_capabilities_are_independent(caps):
+def test_binary_only_microphone_requires_active_epoch_and_exact_batch():
     w = MediaWire()
-    w.capabilities = caps
-    w.downlink(block(), [b"abc"])
-    p, raw = w.downlink(block("pb_chunk", 1), [b"abc"])
-    assert (raw is not None) == (AUDIO in caps)
-    if raw is None:
-        assert ("sr" not in p) == (COMPACT in caps)
-    legacy = pack_ws_downlink_frame(json.dumps(dict(type="device_hello")))
-    assert w.uplink(legacy).doc["type"] == "device_hello"
-
-
-def test_uplink_bounds_replay_preview_and_version():
-    w = MediaWire()
-    raw = AUDIO_HEADER.pack(b"DB", 1, 2, 0, 0, 0, 40, 2, 3) + b"abc"
-    assert w.uplink(raw) is None
-    w.capabilities = {AUDIO}
-    p = w.uplink(raw)
-    assert p.bin == b"abc" and p.doc["frames"] == 2 and p.doc["sr"] == 16000
-    assert w.uplink(raw) is None
+    for kind in ("device_hello", "audio", "camera_frame"):
+        assert w.uplink(pack_ws_downlink_frame(json.dumps(dict(type=kind)))) is None
+    assert w.uplink(pack_ws_downlink_frame(json.dumps(dict(type="pb_ack", epoch=1)))) is None
+    opus = b"\0\1x" * 2
+    def packet(kind=2, epoch=1, idx=0, frames=2, media=opus):
+        return AUDIO_HEADER.pack(b"DB", 1, kind, epoch, idx, idx*40, frames*20, frames, len(media)) + media
+    assert w.uplink(packet()) is None
+    w.mic = 1
     for n in range(24):
-        assert w.uplink(raw[:n]) is None
-    for header in [
-        (b"DB", 2, 2, 0, 1, 40, 40, 2, 3),
-        (b"DB", 1, 2, 1, 1, 40, 40, 2, 3),
-        (b"DB", 1, 2, 0, 1, 40, 41, 2, 3),
-        (b"DB", 1, 2, 0, 1, 40, 40, 2, 4),
-    ]:
-        assert w.uplink(AUDIO_HEADER.pack(*header) + b"abc") is None
-    preview = AUDIO_HEADER.pack(b"DB", 1, 2, 0, 1, 40, 40, 2, 3) + b"abc" + bytes(640)
-    assert w.uplink(preview).doc["raw_bytes"] == 640
-    assert w.uplink(AUDIO_HEADER.pack(b"DB", 1, 2, 0, 2, 80, 40, 2, 3) + b"abc" + bytes(2)) is None
+        assert w.uplink(packet()[:n]) is None
+    assert w.uplink(packet()).bin == opus
+    assert w.uplink(packet()) is None
+    assert w.uplink(packet(idx=1, media=opus+bytes(640))) is None
+    assert w.uplink(packet(idx=1, media=opus[:-1])) is None
+    assert w.uplink(packet(idx=1, frames=3)) is None
+    assert w.uplink(packet(4, idx=1, media=bytes(640))) is None
+    w.barge_pcm = True
+    assert w.uplink(packet(4, idx=1, media=bytes(639))) is None
+    assert w.uplink(packet(4, idx=1, media=bytes(640))).doc["sr"] == 8000
+    w.mic = 2
+    assert w.uplink(packet(idx=2)) is None
+    assert w.uplink(packet(epoch=2, idx=3)).doc["sr"] == 16000
 
 
 def test_ack_identity_lifecycle_and_progress_are_not_credit():
     w = MediaWire()
-    w.capabilities = {ACK}
     w.downlink(block(), [b"abc"])
     w.downlink(block("pb_chunk", 1), [b"abc"])
-    for code, kind in enumerate(ACK_TYPES):
+    for code, kind in enumerate(ACK_TYPES[1:], start=1):
         raw = ACK_HEADER.pack(
             b"DB", 1, 3, 7, 1, 160, 80, 1234, 10, code, int(kind in ("pb_progress", "pb_started")), 20
         )
@@ -117,7 +102,6 @@ def test_epoch_map_is_bounded():
 
 def test_nonstream_window_keeps_full_metadata_and_end_can_inherit():
     w = MediaWire()
-    w.capabilities = set(CAPABILITIES)
     head = block()
     head["stream"] = False
     w.downlink(head, [b"abc"])

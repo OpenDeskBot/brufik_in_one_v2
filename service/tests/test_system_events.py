@@ -126,12 +126,12 @@ def test_short_turn_does_not_wait_for_voice_inference_that_was_not_started():
     async def run():
         voice = SimpleNamespace(finish_turn=lambda turn: None, submitted_turn=None)
         observer = SimpleNamespace(for_turn=AsyncMock(return_value="snapshot"))
-        bridge = SimpleNamespace(voiceprint=voice, perception_events=observer)
+        bridge = SimpleNamespace(voiceprint=voice, perception_events=observer,agent_preferences=SimpleNamespace(memory=False))
         assert await FlecketBridge._perception_for_turn(bridge, "short") == "snapshot"
         observer.for_turn.assert_awaited_once_with("short", wait_seconds=0)
         voice.submitted_turn = "normal"
         assert await FlecketBridge._perception_for_turn(bridge, "normal") == "snapshot"
-        observer.for_turn.assert_awaited_with("normal", wait_seconds=.8)
+        observer.for_turn.assert_awaited_with("normal", wait_seconds=.08)
 
     asyncio.run(run())
 
@@ -314,4 +314,23 @@ def test_completed_reminder_is_deduplicated_only_after_device_ack(catalog, monke
             task.cancel()
             await asyncio.gather(task, return_exceptions=True)
             await cleanup(bridge, worker)
+    asyncio.run(run())
+
+
+def test_last_voice_poll_spends_only_remaining_budget(perception, monkeypatch):
+    async def run():
+        waits = []
+
+        async def sleep(seconds):
+            waits.append(seconds)
+
+        # Simulate a pending speaker for the full first-response budget.
+        with monkeypatch.context() as patch:
+            patch.setattr(events, "time", SimpleNamespace(monotonic=lambda: round(sum(waits), 9), time=events.time.time))
+            patch.setattr(events, "asyncio", SimpleNamespace(sleep=sleep))
+            patch.setattr(events, "get_voice_snapshot", lambda _: None)
+            await events.PerceptionEvents("robot").for_turn("new", wait_seconds=.08)
+        assert sum(waits) == pytest.approx(.08)
+        assert waits[-1] == pytest.approx(.005)
+
     asyncio.run(run())

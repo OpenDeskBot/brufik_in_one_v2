@@ -54,33 +54,3 @@ def encode_pcm_s16le_to_opus_batch(pcm: bytes, sample_rate: int) -> tuple[bytes,
         nframes += 1
         offset += frame_bytes
     return b"".join(parts), nframes
-
-
-def decode_opus_batch_to_pcm_s16le(
-    decoder: opuslib_next.Decoder, payload: bytes, *, sample_rate: int, opus_frames: int | None = None
-) -> bytes:
-    """Opus batch → mono s16le PCM（供单测与调试）。"""
-    if not payload:
-        return b""
-    frame_samples = opus_frame_samples(sample_rate)
-    if opus_frames is None or opus_frames <= 0:
-        return decoder.decode(payload, frame_samples)
-    if opus_frames == 1 and (
-        len(payload) < 2 or _OPUS_LP_HDR.unpack_from(payload)[0] != len(payload) - 2
-    ):
-        # Legacy callers supplied one bare packet with opus_frames=1.
-        return decoder.decode(payload, frame_samples)
-    pcm_parts: list[bytes] = []
-    offset = 0
-    for i in range(opus_frames):
-        if offset + _OPUS_LP_HDR.size > len(payload):
-            raise ValueError(f"opus downlink frame {i}: missing length header")
-        (frame_len,) = _OPUS_LP_HDR.unpack_from(payload, offset)
-        offset += _OPUS_LP_HDR.size
-        if frame_len <= 0 or offset + frame_len > len(payload):
-            raise ValueError(f"opus downlink frame {i}: invalid length {frame_len}")
-        pcm_parts.append(decoder.decode(payload[offset : offset + frame_len], frame_samples))
-        offset += frame_len
-    if offset != len(payload):
-        raise ValueError(f"opus downlink trailing bytes: {len(payload) - offset}")
-    return b"".join(pcm_parts)

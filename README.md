@@ -94,7 +94,7 @@ cd service
 curl http://127.0.0.1:9000/health
 ```
 
-健康接口返回 `{"status":"ok"}` 表示主服务已启动。默认监听 `0.0.0.0:9000`。打开首页注册或登录，在「我的设备」绑定机器人屏幕上的设备 ID，然后在「机器人设置」选择 Flecket Realtime 或 MOSS Live，配置可访问的上游服务及密钥。语音检测、识别、对话生成和合成都由上游完成。服务端也支持 `./run.sh restart` 和 `./run.sh stop`。
+健康接口返回 `{"status":"ok"}` 表示主服务已启动。默认监听 `0.0.0.0:9000`。打开首页注册或登录，在「我的设备」输入机器人屏幕上的设备 ID 和绑定码，然后在「机器人设置」选择 Flecket Realtime 或 MOSS Live，配置可访问的上游服务及密钥。语音检测、识别、对话生成和合成都由上游完成。服务端也支持 `./run.sh restart` 和 `./run.sh stop`。
 
 ### 安装 ROM 并配网
 
@@ -111,14 +111,14 @@ curl http://127.0.0.1:9000/health
 
 ### 设备 WebSocket 协议
 
-主连接双向传输音频与控制，相机独立上行。基础消息为 **「4字节 JSON 长度 + JSON + 媒体」的一条 binary message**；音频与回执可协商紧凑二进制格式：
+主连接承载双向音频与控制，相机按需独立上行。新设备默认首次签名自动登记，旧设备和严格模式需[登记设备公钥](service/docs/esp32_pb_protocol.md#3-设备登记与升级)。握手完成后由服务端统一下发会话状态。
 
-- **上行**：`device_hello`、`audio`、`camera_frame`（独立 JPEG 通道）、`pb_ack`、`rom_result`；当前持久会话不靠 flush 触发回复
+- **上行**使用固定二进制音频和流式回执，独立相机通道直接发送 JPEG。
 - **下行**：`pb_start` / `pb_chunk` / `pb_end` / `pb_single` + 16kHz Opus/PCM；`pb_cancel` 支持抢占打断
 
 ### 记忆与提醒
 
-服务端按设备保存每日记录，人物资料单独成文并关联发言来源。Flecket 可检索原文、更新人物资料或执行遗忘。一次性及周期性提醒通过 `schedule_task` 管理。工具、设备能力要求和触发条件见 [服务说明](service/docs/SERVER.md)。
+服务端按设备保存公共记忆和人物记忆。确认本轮说话人后，Flecket 可查询、修订和遗忘其个人记忆。一次性及周期性提醒通过 `schedule_task` 管理。工具、设备能力要求和触发条件见 [服务说明](service/docs/SERVER.md)。
 
 ### 固件要点（`hardware/firmware/`）
 
@@ -130,7 +130,7 @@ curl http://127.0.0.1:9000/health
 
 ### 数据与隔离
 
-SQLite 保存用户、设备归属和提醒等业务数据。每日记录和人物资料保存在 `service/data/<device_id>/memory/`。网页管理使用登录会话，调试订阅使用签发的 `debug_token`。
+SQLite 保存用户、设备归属、记忆和提醒。记忆模块不保存逐句转写，升级时保留旧资料原样，不导入。网页管理使用登录会话，调试订阅使用签发的 `debug_token`。
 
 ---
 

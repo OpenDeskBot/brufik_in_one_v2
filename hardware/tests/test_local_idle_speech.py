@@ -59,6 +59,41 @@ int main() {
 }
 ''')
 
+    def test_motion_cooldown_and_unattended_sleep(self):
+        self.compile_run(r'''
+#include "local_idle_policy.h"
+#include <cassert>
+int main() {
+  IdleSettings settings;
+  LocalIdlePolicy idle;
+  idle.observe_speech(1,true,false);
+  assert(!idle.allow_motion(50000));
+  idle.selected=IdleMode::face;
+  assert(!idle.allow_motion(50000));
+  idle.selected=IdleMode::full;
+  settings.mode.store(IdleMode::full);
+  assert(idle.allow_motion(50000));
+  idle.moved=true;
+  idle.last_motion=50000;
+  assert(!idle.allow_motion(109999) && idle.allow_motion(110000));
+  assert(!idle.nap_due(500000,0));
+  settings.observe_empty(120000,true);
+  settings.observe_empty(170000,true);
+  assert(!idle.nap_due(299999,settings.empty_since));
+  assert(idle.nap_due(300000,settings.empty_since));
+  idle.napping=true;
+  assert(!idle.allow_motion(300000) && !idle.interrupted(settings));
+  settings.observe_empty(300001,false);
+  assert(idle.interrupted(settings));
+  idle.observe_speech(301000,true,true);
+  idle.observe_speech(301010,true,false);
+  assert(!idle.nap_due(480999,120000));
+  assert(idle.nap_due(481000,120000));
+  idle.command(481001);
+  assert(!idle.nap_due(481002,120000));
+}
+''')
+
     def test_real_runtime_stops_only_local_idle_on_speech_or_vad_failure(self):
         runtime = (FW / "pb_runtime.cpp").read_text()
         start = runtime.index("static void observe_local_speech()")
@@ -73,6 +108,7 @@ int main() {
 #include <string>
 using String=std::string;
 static LocalIdlePolicy s_idle;
+static IdleSettings s_idle_settings;
 static bool ready=true,healthy=true,speech=false;
 static unsigned stopped=0;
 uint32_t millis(){return 30000;}
@@ -92,7 +128,15 @@ void run(bool local_idle,bool expected_stop) {
   assert(stopped-before==unsigned(expected_stop));
 }
 int main() {
+  s_idle.selected=IdleMode::full;
+  s_idle_settings.mode.store(IdleMode::full);
   run(true,false);
+  s_idle_settings.mode.store(IdleMode::face);
+  run(true,true);
+  run(false,false);
+  s_idle_settings.mode.store(IdleMode::off);
+  run(true,true);
+  s_idle_settings.mode.store(IdleMode::full);
   speech=true;run(true,true);
   run(false,false); // Remote speech/music/performance keep their existing policy.
   speech=false;healthy=false;run(true,true);

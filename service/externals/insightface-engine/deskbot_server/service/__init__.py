@@ -2,7 +2,7 @@
 # 来源: src/deskbot_server/service/__init__.py
 # synced: 2026-08-30
 
-"""应用服务层：ASR / VAD / 人脸 / TTS / LLM / User / Live 等（单例）。"""
+"""应用服务层：ASR / VAD / 人脸 / TTS / LLM / User 等（单例）。"""
 
 from __future__ import annotations
 
@@ -10,7 +10,6 @@ __all__ = [
     "AsrService",
     "BusService",
     "CameraFaceService",
-    "LiveService",
     "LlmService",
     "TtsService",
     "UserService",
@@ -31,14 +30,6 @@ def __getattr__(name: str):
         from deskbot_server.service.camera_face_service import CameraFaceService
 
         return CameraFaceService
-    if name == "LiveService":
-        from deskbot_server.service.live_service import LiveService
-
-        return LiveService
-    if name == "LlmService":
-        from deskbot_server.service.llm_service import LlmService
-
-        return LlmService
     if name == "TtsService":
         from deskbot_server.service.tts_service import TtsService
 

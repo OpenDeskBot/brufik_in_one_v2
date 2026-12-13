@@ -23,9 +23,8 @@ from deskbot_server.service import device_data_paths as device_data
 SECRET = "controller-auth-test-secret"
 SETTINGS = [
     ("/api/asr_auto_reply", {"enabled": "0"}, "auto_reply", False),
-    ("/api/live_service", {"enabled": "0"}, "live_mode", False),
     ("/api/camera_servo_auto_mode", {"mode": "gaze"}, "servo_mode", "gaze"),
-    ("/api/debug_prefs", {"asr_auto_reply": "0", "live_service": "0"}, "auto_reply", False),
+    ("/api/debug_prefs", {"asr_auto_reply": "0"}, "auto_reply", False),
 ]
 
 
@@ -134,9 +133,9 @@ def test_other_users_device_settings_are_forbidden(api_client, path, updates, fi
     assert response.status_code == 403
     assert response.json()["error"] == "forbidden_device"
     after = device_mapper.get_by_device_id("device-other")
-    assert (after.auto_reply, after.live_mode, after.servo_mode) == (
+    assert (after.auto_reply, after.idle_mode, after.servo_mode) == (
         before.auto_reply,
-        before.live_mode,
+        before.idle_mode,
         before.servo_mode,
     )
 

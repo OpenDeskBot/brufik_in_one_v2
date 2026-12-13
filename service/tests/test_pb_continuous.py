@@ -27,7 +27,7 @@ def phrase(req, count=2):
 def setup(monkeypatch):
     DeviceWsService.reset_instance()
     svc = DeviceWsService()
-    entry = _DeviceEntry(device_id="physical", capabilities={"pb_stream_v1"})
+    entry = _DeviceEntry(device_id="physical", ws=object())
     svc._devices[entry.device_id] = entry
     sent = []
 
@@ -145,10 +145,10 @@ def test_device_error_unblocks_full_producer(monkeypatch):
     asyncio.run(run())
 
 
-def test_legacy_fallback(monkeypatch):
+def test_disconnected_device_rejects_new_stream(monkeypatch):
     async def run():
         svc, entry, _ = setup(monkeypatch)
-        entry.capabilities.clear()
+        entry.ws = None
         assert await svc.open_speech_stream("physical", "old", sr=16000, fmt="s16le") is None
     asyncio.run(run())
 
@@ -281,25 +281,15 @@ def test_old_producer_cleanup_cannot_cancel_newer_playback(monkeypatch):
     asyncio.run(run())
 
 
-@pytest.mark.parametrize("local_idle", [False, True])
-def test_local_idle_capability_suppresses_legacy_idle_scheduler(monkeypatch, local_idle):
-    from types import SimpleNamespace
-    from deskbot_server.service.device_ws_service import _IDLE
-
+def test_empty_playback_queue_waits_for_work_or_shutdown(monkeypatch):
     async def run():
         svc, entry, sent = setup(monkeypatch)
-        if local_idle:
-            entry.capabilities.add("local_idle_v1")
-        calls = []
-        svc.bind_live_service(SimpleNamespace(get_live_pb_seq=lambda dev: calls.append(dev)))
-        values = iter([_IDLE, None])
-
-        async def dequeue(*args, **kwargs):
-            return next(values)
-
-        monkeypatch.setattr(svc, "_dequeue", dequeue)
-        await svc._device_loop(entry.device_id)
-        assert calls == ([] if local_idle else [entry.device_id])
+        task = asyncio.create_task(svc._device_loop(entry.device_id))
+        await asyncio.sleep(.01)
+        assert not task.done() and not sent
+        entry.stopped = True
+        entry.event.set()
+        await asyncio.wait_for(task, 1)
         assert not sent
 
     asyncio.run(run())

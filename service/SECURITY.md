@@ -19,7 +19,7 @@
 - Web 控制台（`:9000`）：邮箱 + 密码注册登录；无默认账号、无邮件找回密码
 - 生产请设置随机长字符串 `DESKBOT_WEB_SECRET_KEY`
 - 启动发现、版本化表情包和官网固件下载对设备及浏览器公开。
-- **设备**连接 `:9000/asr_chat`：仅须 `device_id`（无 API Key / PIN）
+- 默认自动登记仅适合可信开发网络。公网开放前设置 `DESKBOT_DEVICE_AUTH=strict`，使用 HTTPS/WSS 并[预先登记设备公钥](docs/esp32_pb_protocol.md#3-设备登记与升级)。登记令牌仅限可信管理环境。转赠时持有实物且能读取确认码的人可以触发云端私人数据清除，请保管好设备。
 - **Web / HTTP / 调试订阅**（受保护的设备 API、`/camera_view`、`/device_pipeline` 订阅侧）：须控制台登录会话或 `debug_token`（`/api/debug/ws_token` 签发）
 - 本地联调脚本可读取 `data/.free_api_key`（若存在），不用于任何服务端鉴权
 - 设备操作、定时任务、记忆、人脸数据按账号绑定的 `device_id` 隔离（`data/{device_id}/`）

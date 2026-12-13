@@ -34,9 +34,22 @@ def create_fastapi_app(runtime: AppRuntime | None = None, *, web_only: bool = Fa
             if runtime.scheduler is not None and callable(getattr(runtime.scheduler, "start", None)):
                 runtime.scheduler.start()
             logger.info("FastAPI started ws_path=%s", runtime.ws_path)
+        async def clean_memories():
+            from deskbot_server.dao.memory_store import purge_expired
+            while True:
+                try:
+                    await asyncio.to_thread(purge_expired)
+                except Exception as exc:
+                    logger.warning("[memory] 到期清理失败 %s", type(exc).__name__)
+                await asyncio.sleep(3600)
+
+        cleanup = asyncio.create_task(clean_memories()) if runtime is not None else None
         try:
             yield
         finally:
+            if cleanup:
+                cleanup.cancel()
+                await asyncio.gather(cleanup, return_exceptions=True)
             if runtime is not None and runtime.scheduler is not None:
                 stop = getattr(runtime.scheduler, "aclose", None) or getattr(runtime.scheduler, "stop", None)
                 if callable(stop):

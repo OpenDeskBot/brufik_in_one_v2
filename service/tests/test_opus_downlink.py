@@ -4,9 +4,10 @@ from __future__ import annotations
 
 import numpy as np
 import opuslib_next
+import pytest
 
-from deskbot_server.service.pipeline.opus_downlink import decode_opus_batch_to_pcm_s16le, encode_pcm_s16le_to_opus_batch
-from deskbot_server.service.pipeline.opus_uplink import opus_frame_samples
+from deskbot_server.service.pipeline.opus_downlink import encode_pcm_s16le_to_opus_batch
+from deskbot_server.service.pipeline.opus_uplink import decode_opus_batch, opus_frame_samples
 
 
 def _tone_pcm(sample_rate: int, duration_ms: int = 200, freq: float = 440.0) -> bytes:
@@ -24,7 +25,7 @@ def test_opus_downlink_roundtrip_16k():
     assert len(batch) > 0
 
     dec = opuslib_next.Decoder(sr, 1)
-    out = decode_opus_batch_to_pcm_s16le(dec, batch, sample_rate=sr, opus_frames=nframes)
+    out = decode_opus_batch(dec, batch, sample_rate=sr, opus_frames=nframes)
     frame_samples = opus_frame_samples(sr)
     assert len(out) >= frame_samples * (nframes - 1)
 
@@ -37,5 +38,7 @@ def test_opus_downlink_single_frame():
     opus = enc.encode(pcm[: frame_samples * 2], frame_samples)
 
     dec = opuslib_next.Decoder(sr, 1)
-    out = decode_opus_batch_to_pcm_s16le(dec, opus, sample_rate=sr, opus_frames=1)
+    with pytest.raises(ValueError):
+        decode_opus_batch(dec, opus, sample_rate=sr, opus_frames=1)
+    out = decode_opus_batch(dec, len(opus).to_bytes(2, "big") + opus, sample_rate=sr, opus_frames=1)
     assert len(out) == frame_samples * 2

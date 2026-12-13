@@ -1,6 +1,6 @@
 """Public device bootstrap contains no user data, credentials or API keys."""
 
-from fastapi import APIRouter, HTTPException, Query, Request
+from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import JSONResponse, Response
 
 from deskbot_server.controller.decorators import access
@@ -12,11 +12,9 @@ router = APIRouter(route_class=SopAPIRoute, tags=["device-bootstrap"])
 
 @router.get("/api/device/bootstrap")
 @access("public")
-def bootstrap(request: Request, device_id: str | None = None, device_id_alias: str | None = Query(None, alias="deviceId")):
-    if device_id is not None and device_id_alias is not None and device_id != device_id_alias:
-        raise HTTPException(400, "conflicting device IDs")
-    if device_id is None:
-        device_id = device_id_alias
+def bootstrap(request: Request, device_id: str | None = None):
+    if set(request.query_params) - {"device_id"} or len(request.query_params.getlist("device_id")) > 1:
+        raise HTTPException(400, "expected only device_id")
     try:
         data = DeviceBootstrapService().bootstrap(device_id)
     except ValueError as exc:

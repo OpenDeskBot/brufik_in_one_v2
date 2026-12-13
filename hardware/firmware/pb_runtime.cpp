@@ -25,7 +25,6 @@
 /* ── 常量 ── */
 
 static constexpr int kAckBatchSize = 10;
-static constexpr char kAckChunk[] = "pb_chunk";
 static constexpr char kAckEnd[] = "pb_end";
 
 /* ── 状态 ── */
@@ -39,6 +38,17 @@ static bool s_ack_stream = false;
 static bool s_ack_local = false;
 static media_wire::StreamCredits s_credits;
 static LocalIdlePolicy s_idle;
+static IdleSettings s_idle_settings;
+
+void pb_runtime_set_idle(IdleMode mode, bool absent) {
+  s_idle_settings.mode.store(mode);
+  s_idle_settings.observe_empty(millis(), absent);
+}
+
+void pb_runtime_clear_presence() {
+  s_idle_settings.observe_empty(millis(), false);
+}
+
 static std::atomic<uint32_t> s_last_remote_ms{0};
 static unsigned s_idle_clip=0;
 static std::atomic<uint32_t> s_latest_epoch{0};
@@ -81,17 +91,12 @@ static bool sendAck(const char* ack_type) {
   ack["idx"] = s_ack_idx;
   if (s_ack_epoch) ack["epoch"] = s_ack_epoch;
   int32_t played = -1;
-  if (ws_transport_media_profile() && strcmp(ack_type, "pb_credit") == 0) {
+  if (s_ack_stream && strcmp(ack_type, "pb_credit") == 0) {
     played = speaker_timeline_ms(s_ack_epoch);
     if (played >= 0) ack["played_ms"] = played;
   }
   ack["buffered_ms"] = speaker_buffered_ms();
   ack["device_ms"] = millis();
-  if (!ws_transport_compact_supported()) {
-    ack["audio_space"] = SPEAKER_QUEUE_DEPTH - speaker_input_queue_depth();
-    ack["head_space"] = HEAD_MOTOR_QUEUE_DEPTH - head_motor_input_queue_depth();
-    ack["display_space"] = DESKBOT_PB_EXECUTOR_QUEUE_DEPTH - display_render_input_queue_depth();
-  }
   ack["space"] = space;
   if (!ws_transport_enqueue_ack(ack)) {
     log_error("[PB_ACK] enqueue failed type=%s req=%s", ack_type, s_ack_req.c_str());
@@ -138,7 +143,7 @@ static WireMetadata s_wire_meta;
 static bool parse_binary_audio(const uint8_t* data, size_t length, pb_model& out, const char*& err) {
   const uint32_t generation = s_wire_generation.load();
   media_wire::Audio a;
-  if (!ws_transport_binary_audio_supported() || !media_wire::audio_decode(data,length,a) ||
+  if (!media_wire::audio_decode(data,length,a) ||
       s_wire_meta.generation!=generation || !s_wire_meta.stream ||
       a.epoch!=s_wire_meta.epoch || a.idx!=(uint32_t)s_wire_meta.idx+1 ||
       a.pts<s_wire_meta.pts) { err="invalid binary audio or missing head"; return false; }
@@ -164,7 +169,7 @@ static bool parse_playback_json(PackedFrame& frame, pb_model& out, const char*& 
   const uint32_t generation = s_wire_generation.load();
   const char* type=frame.doc["type"] | "";
   const bool continuation=strcmp(type,"pb_chunk")==0 || strcmp(type,"pb_end")==0;
-  if (ws_transport_compact_supported() && continuation && frame.doc["level"].isNull()) {
+  if (continuation && frame.doc["level"].isNull()) {
     if (s_wire_meta.generation!=generation || !s_wire_meta.stream ||
         (frame.doc["epoch"] | 0u)!=s_wire_meta.epoch ||
         strcmp(frame.doc["req"] | "",s_wire_meta.req)!=0) { err="missing compact head"; return false; }
@@ -252,21 +257,33 @@ static void observe_local_speech() {
 static bool make_local_idle(pb_model& model) {
   if (usb_bench_active() || !device_bootstrap_done()) return false;
   observe_local_speech();
+  s_idle.selected=s_idle_settings.mode.load();
+  if (s_idle.selected==IdleMode::off) return false;
   auto idle=face_assets_idle();
   s_idle.last_command=s_last_remote_ms.load(std::memory_order_acquire);
   const bool busy=!speaker_task_done() || !head_task_done() || !display_task_done() ||
       uxQueueMessagesWaiting(s_model_q)>0;
+  const uint32_t empty_since=s_idle_settings.empty_since.load();
   const uint32_t now=millis();
   if (!s_idle.due(now,idle["after_ms"] | 15000u,idle["repeat_ms"] | 12000u,busy)) return false;
   auto clips=idle["clips"].as<JsonArrayConst>();
   if (!clips.size()) return false;
-  auto clip=clips[s_idle_clip++%clips.size()];
+  auto clip=clips[s_idle_clip%clips.size()];
   const char* error=nullptr;uint32_t duration=0;
-  if (!face_assets_load_idle_clip(clip["anim_id"],model.anim,model.anim_count,duration,error)) return false;
+  // A missing sleep scene in a custom pack falls back to its ordinary idle clips.
+  const bool sleepy=s_idle.nap_due(now,empty_since);
+  if (sleepy && s_idle.napping && now-s_idle.last_idle<60000u) return false;
+  s_idle.napping=sleepy && face_assets_load_idle_clip("sleep",model.anim,model.anim_count,duration,error);
+  if (!s_idle.napping) {
+    if (!face_assets_load_idle_clip(clip["anim_id"],model.anim,model.anim_count,duration,error)) return false;
+    ++s_idle_clip;
+  }
   auto steps=clip["servo"].as<JsonArrayConst>();
-  if (steps.size()) {
+  if (steps.size() && s_idle.allow_motion(now)) {
     model.servo=(pb_servo_frame*)psram_malloc(steps.size()*sizeof(pb_servo_frame));
     if (!model.servo) {pb_model_free(model);return false;}
+    s_idle.last_motion=now;
+    s_idle.moved=true;
     for (JsonObjectConst step:steps) {
       auto& dst=model.servo[model.servo_count++];
       dst.xm=step["xm"];dst.ym=step["ym"];dst.x=step["x"];dst.y=step["y"];dst.ms=step["ms"];
@@ -325,7 +342,7 @@ static void task_loop_pb_runtime(void* /*arg*/) {
     if (local_idle) {
       // Close the race between choosing an idle clip and publishing its tracks.
       observe_local_speech();
-      if (s_idle.stop_for_attention() || uxQueueMessagesWaiting(s_model_q)>0) {
+      if (s_idle.interrupted(s_idle_settings) || uxQueueMessagesWaiting(s_model_q)>0) {
         pb_model_free(incoming);continue;
       }
     }
@@ -399,7 +416,7 @@ static void task_loop_pb_runtime(void* /*arg*/) {
         vTaskDelay(pdMS_TO_TICKS(2));
       }
       if (!preempted) {
-        if (!ws_transport_media_profile()) {
+        if (usb_bench_active()) {
           sendAck("pb_credit");
         } else if (incoming_type == PB_MODEL_END || incoming_type == PB_MODEL_SINGLE) {
           s_credits.clear();  // END bypasses the sending window and has a terminal receipt.
@@ -434,7 +451,7 @@ static void task_loop_pb_runtime(void* /*arg*/) {
         vTaskDelay(pdMS_TO_TICKS(5));
       }
       if (!preempted) {
-        sendAck(kAckChunk);
+        sendAck("pb_credit");
       }
     }
 
@@ -448,10 +465,10 @@ static void task_loop_pb_runtime(void* /*arg*/) {
       while (!(speaker_task_done() && head_task_done() && display_task_done())) {
         if (local_idle) {
           observe_local_speech();
-          if (s_idle.stop_for_attention()) {
+          if (s_idle.interrupted(s_idle_settings)) {
             // Local voice detection yields before any server round trip. Keep
             // remote PB and its epochs intact: only retire this local idle work.
-            log_info("[PB] local idle stopped: %s",s_idle.user_speaking?"user speech":"VAD unavailable");
+            log_info("[PB] local idle stopped by speech, detector or state change");
             finish_cancel(String(),0,0);preempted=true;break;
           }
         }
@@ -487,7 +504,7 @@ static void task_loop_pb_runtime(void* /*arg*/) {
         vTaskDelay(pdMS_TO_TICKS(5));
       }
       if (!preempted) {
-        if (s_ack_stream && !audio_end_sent && !ws_transport_compact_supported()) sendAck("pb_audio_end");
+        if (s_ack_stream && !audio_end_sent && usb_bench_active()) sendAck("pb_audio_end");
         sendAck(kAckEnd);
       }
       if (!local_idle) s_idle.open_response=false;

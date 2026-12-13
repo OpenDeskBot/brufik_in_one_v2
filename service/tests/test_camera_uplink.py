@@ -16,6 +16,7 @@ class _Ws:
     remote_address = ("127.0.0.1", 1234)
 
     def __init__(self, messages):
+        self.device_hello = {"boot_id": 123}
         self._messages = iter(messages)
         self.sent = []
 
@@ -32,23 +33,27 @@ class _Ws:
         self.sent.append(message)
 
 
-def test_camera_uplink_accepts_packed_frame_without_claiming_asr_slot(monkeypatch):
+def test_camera_uplink_accepts_only_jpeg_without_claiming_asr_slot(monkeypatch):
     async def _run() -> None:
         DeviceWsService.reset_instance()
         svc = DeviceWsService()
         asr_ws = AsyncMock()
         await svc.register("dev1", asr_ws)
+        entry = svc._devices["dev1"]
+        entry.link = SimpleNamespace(camera_ms=500)
+        entry.boot_id = 123
 
         process = AsyncMock()
         monkeypatch.setattr("deskbot_server.service.device_ws_service.CameraFaceService.process", process)
         packed = pack_ws_downlink_frame(json.dumps({"type": "camera_frame", "codec": "jpeg"}), b"jpeg")
-        camera_ws = _Ws([packed])
+        jpeg = b"\xff\xd8image\xff\xd9"
+        camera_ws = _Ws([packed, jpeg, jpeg[:-1]])
 
         await svc.handle_camera_uplink(camera_ws, "dev1")
         await asyncio.sleep(0)
 
         assert svc._devices["dev1"].ws is asr_ws
-        assert svc.latest_camera_frame("dev1") == b"jpeg"
+        assert svc.latest_camera_frame("dev1") == jpeg
         assert json.loads(camera_ws.sent[0])["channel"] == "camera"
         process.assert_awaited_once()
 
@@ -65,6 +70,8 @@ def test_realtime_camera_reaches_preview_and_parallel_face_inference(monkeypatch
         asr_ws = AsyncMock()
         await svc.register("preview-robot", asr_ws)
         entry = svc._devices["preview-robot"]
+        entry.link = SimpleNamespace(camera_ms=500)
+        entry.boot_id = 123
         entry.conversation_provider = provider
         bridge = SimpleNamespace(offer_camera=Mock()) if bridge_ready else None
         entry.conversation_session = bridge
@@ -77,7 +84,7 @@ def test_realtime_camera_reaches_preview_and_parallel_face_inference(monkeypatch
         monkeypatch.setattr(camera, "process", inference)
         jpeg = b"\xff\xd8preview-frame\xff\xd9"
         packed = pack_ws_downlink_frame(json.dumps({"type": "camera_frame", "codec": "jpeg"}), jpeg)
-        await svc.handle_camera_uplink(_Ws([packed]), "preview-robot")
+        await svc.handle_camera_uplink(_Ws([packed, jpeg]), "preview-robot")
         await asyncio.sleep(0)
 
         viewer.assert_awaited_once()

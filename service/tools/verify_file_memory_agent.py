@@ -22,7 +22,6 @@ import httpx
 
 from deskbot_server.client.flecket_live import FlecketLiveClient
 from deskbot_server.config import configure_runtime, load_config
-from deskbot_server.dao.memory_file_store import memory_dir
 from deskbot_server.db.engine import init_engine
 from deskbot_server.model.pb_seq import PbType
 from deskbot_server.service import memory_service as memory
@@ -105,13 +104,12 @@ class Harness:
         DeviceWsService.reset_instance()
         self.hub = DeviceWsService()
         self.rom = Rom()
-        entry = _DeviceEntry(device_id=self.device, ws=self.rom, generation=1,
-                             capabilities={'pb_stream_v1', 'pb_playback_progress_v1'})
+        entry = _DeviceEntry(device_id=self.device, ws=self.rom, generation=1)
         self.hub._devices[self.device] = entry
         self.client = Client(flecket_config(self.device))
         self.bridge = FlecketBridge(self.hub, self.device, self.rom, client=self.client)
         entry.conversation_session = self.bridge
-        permitted = {'chat_search', 'chat_read', 'person_read', 'person_update', 'memory_forget',
+        permitted = {'memory_search', 'memory_save', 'memory_forget',
                      'register_voiceprint', 'recognize_voiceprint'}
         self.client.agent_tools = [t for t in self.client.agent_tools if t['name'] in permitted]
         self.client.robot_tool = None
@@ -163,7 +161,7 @@ class Harness:
         for offset in range(0, len(pcm) + 32000, 640):
             if self.rom.closed:
                 break
-            self.bridge.offer_audio({'codec': 's16le', 'sr': 16000, 'ch': 1}, pcm[offset:offset+640].ljust(640, b'\0'))
+            self.bridge.queue_pcm(pcm[offset:offset+640].ljust(640, b'\0'))
             await asyncio.sleep(.02)
         reset = False
         async with asyncio.timeout(timeout):
@@ -177,7 +175,6 @@ class Harness:
                     raise RuntimeError('upstream closed before verified response')
                 await asyncio.sleep(.05)
         await asyncio.sleep(.2)
-        await self.bridge.memory.flush()
         result = {'stage': key, 'input': [v['text'] for v in self.client.inputs[before_input:]],
                   'answers': self.client.answers[before_answer:], 'tools': self.client.calls[before_call:],
                   'context': self.client.contexts[before_context:], 'voice_state': (get_voice_snapshot(self.device) or {}).get('state'),
@@ -201,7 +198,7 @@ class Harness:
 
 
 async def verify(args):
-    for key in ('enroll', 'remember', 'episode', 'load', 'recall', 'correct', 'forget', 'after_forget'):
+    for key in ('enroll', 'remember', 'load', 'correct', 'forget', 'after_forget'):
         with wave.open(str(args.audio / (key + '.wav'))) as source:
             if source.getnframes() < 16000:
                 raise ValueError('Synthetic audio missing or incomplete: ' + key)
@@ -247,24 +244,18 @@ async def verify(args):
         result['stages'].append(remembered)
         entries = memory.list_memory_for_device(device)
         assert any('柠檬茶' in e['text'] for e in entries), 'preference was not saved'
-        original_preference_ids = {e['id'] for e in entries if '柠檬茶' in e['text']}
-        result['daily_files'] = [p.name for p in memory_dir(device).glob('chat_*.txt')]
-        result['person_files'] = [p.name for p in memory_dir(device).glob('person_*.txt')]
-        assert result['daily_files'] and result['person_files'], 'expected memory files missing'
-        result['checks']['daily_record_and_person_update'] = True
-        episode = await harness.say('episode', args.audio)
-        result['stages'].append(episode)
-        assert memory.search_chat(device, '盒')['total'] > 0, 'episode not recorded'
+        directory = safe_device_data_dir(device) / "memory"
+        assert not list(directory.glob("*.txt")), "unexpected transcript or person file"
+        result["checks"]["sqlite_without_transcripts"] = True
         async with httpx.AsyncClient(base_url=args.http_url) as http:
             assert (await http.get('/app/api/memories')).status_code == 401, 'anonymous memory access allowed'
             login = await http.post('/login', data={'email': user.email, 'password': password})
             assert login.status_code in (302, 303), 'test account HTTP login failed'
-            for endpoint in ('/app/api/memories', '/app/api/memory/chat'):
-                response = await http.get(endpoint, params={'device_id': device})
-                assert response.status_code == 200 and response.json()['total'] > 0, 'production HTTP memory read failed'
-            denied = await http.get('/app/api/memory/chat', params={'device_id': 'memory_unowned_' + stamp})
+            response = await http.get('/app/api/memories', params={'device_id': device})
+            assert response.status_code == 200 and response.json()['total'] > 0, 'production HTTP memory read failed'
+            denied = await http.get('/app/api/memories', params={'device_id': 'memory_unowned_' + stamp})
             assert denied.status_code == 403, 'cross-device HTTP access allowed'
-        result['checks']['production_http_auth_and_file_reads'] = True
+        result['checks']['production_http_auth_and_memory_reads'] = True
         await harness.connect()
         loaded = await harness.say('load', args.audio)
         result['stages'].append(loaded)
@@ -273,16 +264,11 @@ async def verify(args):
         assert '柠檬茶' in ''.join(loaded['answers']), 'new session did not recall loaded preference'
         result['checks']['recognized_profile_loaded_across_connection'] = True
         await harness.connect()
-        recalled = await harness.say('recall', args.audio)
-        result['stages'].append(recalled)
-        assert any(c['name'] in {'chat_search', 'chat_read'} and c['output'].get('ok') for c in recalled['tools']), 'history tool not executed'
-        assert '绿' in ''.join(recalled['answers']) and '盒' in ''.join(recalled['answers']), 'wrong historical answer'
-        result['checks']['history_search'] = True
         corrected = await harness.say('correct', args.audio)
         result['stages'].append(corrected)
         active = memory.list_memory_for_device(device)
         assert any('桂花茶' in e['text'] for e in active), 'new preference missing'
-        assert original_preference_ids.isdisjoint(e['id'] for e in active), 'old positive preference still active'
+        assert all('柠檬茶' not in e['text'] for e in active), 'old positive preference still active'
         await harness.connect()
         updated = await harness.say('load', args.audio)
         result['stages'].append({**updated, 'stage': 'load_after_correction'})
@@ -291,12 +277,8 @@ async def verify(args):
         forgotten = await harness.say('forget', args.audio)
         result['stages'].append(forgotten)
         assert any(c['name'] == 'memory_forget' and c['output'].get('ok') for c in forgotten['tools']), 'forget tool not executed'
-        assert memory.search_chat(device, '柠檬茶')['total'] == 0, 'old preference remains in searchable records'
-        assert memory.search_chat(device, '桂花茶')['total'] == 0, 'corrected preference remains in searchable records'
-        for path in memory_dir(device).iterdir():
-            if path.is_file():
-                assert not any(word in path.read_text() for word in ('柠檬茶', '桂花茶')), 'forgotten plaintext remains on disk'
-        assert memory.search_chat(device, '绿色盒子')['total'] > 0, 'independent historical input was erased'
+        assert not any(word in e["text"] for e in memory.list_memory_for_device(device)
+                       for word in ("柠檬茶", "桂花茶")), "forgotten preference still accessible"
         await harness.connect()
         after = await harness.say('after_forget', args.audio)
         result['stages'].append(after)

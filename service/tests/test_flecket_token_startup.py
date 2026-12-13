@@ -25,10 +25,9 @@ def test_generated_startup_token_authenticates_after_restart(dotenv, monkeypatch
         assert dotenv.read_text() == f"{name}={value}\n"
         if os.name != "nt":
             assert dotenv.stat().st_mode & 0o077 == 0
-        # 404 for this missing device confirms the credential passed authorization.
-        response = client.put("/api/internal/devices/missing/flecket", headers={"Authorization": f"Bearer {value}"},
+        response = client.put("/api/internal/devices/new-device/flecket", headers={"Authorization": f"Bearer {value}"},
                               json={"model": "a", "api_key": "unused", "voice": ""})
-        assert response.status_code == 404
+        assert response.status_code == 200 and response.json()["device_id"] == "new-device"
     monkeypatch.delenv(name)
     before = dotenv.stat().st_mtime_ns
     with TestClient(create_fastapi_app()):

@@ -28,4 +28,17 @@ def test_wifi_provision_http_api_exposes_status_and_captive_fallback():
     assert '\\"ap_ip\\"' in src
     assert '\\"device_id\\"' in src
     assert "server.onNotFound" in src
-    assert 'sendHeader("Location", "http://" + WiFi.softAPIP().toString() + "/"' in src
+    assert 'sendHeader("Location", "http://" + WiFi.softAPIP().toString() + "/welcome"' in src
+
+
+def test_transfer_requires_local_confirmation_and_never_replaces_identity():
+    portal = WIFI_PORTAL_CPP.read_text()
+    html = WIFI_PORTAL_HTML.read_text()
+    assert "reset-device-id" not in html + portal
+    assert "重置设备 ID" not in html
+    assert 'g_wifi_server.on("/device-config/reset-confirm", HTTP_POST' in portal
+    assert "boot_guide_confirm_reset(" in portal
+    handler = portal.split('on("/device-config/factory-reset"', 1)[1].split("});", 1)[0]
+    assert handler.index("reset_confirmation.consume(") < handler.index("device_request_reset()")
+    assert "device_identity_rotate" not in handler
+    assert "reset_confirmation" not in html

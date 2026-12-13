@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import asyncio
 import json
 from dataclasses import asdict
 from urllib.parse import urlencode, urlsplit
@@ -9,6 +10,8 @@ from urllib.parse import urlencode, urlsplit
 from deskbot_server.client.flecket_live import is_cloud_endpoint, realtime_url
 from deskbot_server.config import get_config, read_secret
 from deskbot_server.dao.conversation_mapper import get_conversation, update_conversation
+from deskbot_server.db.models import DevicePolicy
+from deskbot_server.db.transaction import transaction
 from deskbot_server.model.errors import DataAccessError
 from deskbot_server.model.realtime import (
     AGENT_TOOL_GROUPS,
@@ -24,6 +27,7 @@ from deskbot_server.model.realtime import (
     FlecketConfig,
     MossLiveConfig,
 )
+from deskbot_server.service.device_identity_service import ensure_device_identity
 from deskbot_server.utils.async_helpers import run_blocking
 
 
@@ -63,7 +67,7 @@ def _agent_preferences(params: dict) -> AgentPreferences:
     return AgentPreferences(
         persona=persona,
         face_greeting_prompt=greeting,
-        **{key: saved[key] for key in (*AGENT_TOOL_GROUPS, "face_greeting") if key in saved},
+        **{key: saved[key] for key in (*AGENT_TOOL_GROUPS, "face_greeting", "memory_auto", "memory_sensitive", "memory_care") if key in saved},
     )
 
 
@@ -73,7 +77,7 @@ async def save_agent_preferences(device_id: str, changes: dict) -> dict:
     if isinstance(changes, dict):
         # Cached settings pages may still send the retired clock flag with the persona.
         changes = {key: value for key, value in changes.items() if key != "include_time"}
-    if not isinstance(changes, dict) or not changes or changes.keys() - {"persona", "face_greeting", "face_greeting_prompt", *AGENT_TOOL_GROUPS}:
+    if not isinstance(changes, dict) or not changes or changes.keys() - {"persona", "face_greeting", "face_greeting_prompt", "memory_auto", "memory_sensitive", "memory_care", *AGENT_TOOL_GROUPS}:
         raise ValueError("无效的 Agent 设置")
     params = _params(row)
     saved = dict(params.get("agent") or {})
@@ -94,6 +98,9 @@ async def save_agent_preferences(device_id: str, changes: dict) -> dict:
     if not update_conversation(device_id, row["conversation_provider"], json.dumps(params, ensure_ascii=False),
                                row["conversation_param"], row["conversation_provider"]):
         raise ValueError("设备设置已更新，请刷新后重试")
+    if any(changes.get(key) is False for key in ("memory", "memory_auto", "memory_sensitive")):
+        from deskbot_server.service.memory_service import invalidate_pending
+        await asyncio.to_thread(invalidate_pending, device_id)
     await reconnect_conversation(device_id)
     return asdict(_agent_preferences(params))
 
@@ -187,22 +194,34 @@ async def provision_flecket(device_id: str, model: str, api_key: str, voice: str
     _validate_key(api_key)
     if voice and (len(voice) > 128 or not voice.isprintable() or voice != voice.strip()):
         raise ValueError("Flecket 音色无效")
-    row = await run_blocking(get_conversation, device_id)
-    if row is None:
-        raise KeyError(device_id)
-    params = _params(row)
-    current = params.get("flecket") or {}
-    updated = {**current, "url": _model_url(FLECKET_CLOUD_URL, model), "cloud_api_key": api_key, "voice": voice}
-    updated.pop("api_key", None)  # Retire the credential tied to the previous endpoint.
-    if current == updated:
-        return
-    params["flecket"] = updated
-    saved = await run_blocking(update_conversation, device_id, row["conversation_provider"],
-                               json.dumps(params, ensure_ascii=False), row["conversation_param"], row["conversation_provider"])
-    if not saved:
-        raise DataAccessError("conflict")
-    if _provider(row) == "flecket":
+    if device_id != device_id.strip():
+        raise ValueError("设备 ID 不能包含首尾空白")
+    if await run_blocking(_store_flecket_provisioning, device_id, model, api_key, voice):
         await reconnect_conversation(device_id)
+
+
+def _store_flecket_provisioning(device_id: str, model: str, api_key: str, voice: str) -> bool:
+    """Commit identity and settings together. Return whether the active provider changed settings."""
+    with transaction() as tx:
+        ensure_device_identity(device_id, transaction=tx)
+        row = get_conversation(device_id, transaction=tx)
+        params = _params(row)
+        current = params.get("flecket") or {}
+        grant = {"url": _model_url(FLECKET_CLOUD_URL, model), "cloud_api_key": api_key, "voice": voice}
+        policy = tx.get(DevicePolicy, device_id)
+        if policy is None:
+            policy = DevicePolicy(device_id=device_id)
+            tx.add(policy)
+        policy.factory_flecket = json.dumps(grant, ensure_ascii=False)
+        updated = {**current, **grant}
+        updated.pop("api_key", None)  # Retire the credential tied to the previous endpoint.
+        if current == updated:
+            return False
+        params["flecket"] = updated
+        if not update_conversation(device_id, row["conversation_provider"], json.dumps(params, ensure_ascii=False),
+                                   row["conversation_param"], row["conversation_provider"], transaction=tx):
+            raise DataAccessError("conflict")
+        return _provider(row) == "flecket"
 
 
 async def save_conversation(device_id: str, body: dict, *, key_only: bool = False) -> dict:
@@ -282,12 +301,9 @@ async def save_conversation(device_id: str, body: dict, *, key_only: bool = Fals
 
 
 async def reconnect_conversation(device_id: str) -> None:
-    # A reconnect gives each upstream session one ROM connection generation.
     from deskbot_server.service.device_ws_service import DeviceWsService
 
     hub = DeviceWsService.instance()
-    if hub:
-        await hub.interrupt_current_playback(device_id, reason="conversation_switch")
-        ws = hub._get_ws(device_id)
-        if ws:
-            await hub._close_old_connection(device_id, ws)
+    entry = hub._devices.get(device_id) if hub else None
+    if entry and entry.link:
+        entry.link.refresh()

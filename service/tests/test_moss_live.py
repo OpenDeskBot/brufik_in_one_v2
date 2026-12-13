@@ -70,7 +70,7 @@ async def setup(monkeypatch, camera=False, prefill_ms=0, *, client_override=None
     DeviceWsService.reset_instance()
     hub = DeviceWsService()
     rom = FakeRom()
-    entry = _DeviceEntry(device_id="robot", ws=rom, generation=1, capabilities={"pb_stream_v1"})
+    entry = _DeviceEntry(device_id="robot", ws=rom, generation=1)
     hub._devices["robot"] = entry
     sent = []
     client = client_override or FakeClient(camera)
@@ -110,11 +110,11 @@ def test_receipts_follow_dma_not_credit_and_epoch_is_checked(monkeypatch):
             r = bridge.runs[("r", "t")]
             assert not client.sent
             assert all(not b.anim and not b.servo and not kw.get("voice_key") for b, kw in sent)
-            from deskbot_server.service.pipeline.opus_downlink import decode_opus_batch_to_pcm_s16le
+            from deskbot_server.service.pipeline.opus_uplink import decode_opus_batch
 
             decoder = opuslib_next.Decoder(16000, 1)
             decoded = b"".join(
-                decode_opus_batch_to_pcm_s16le(decoder, b.binaries[0], sample_rate=16000, opus_frames=b.audio.frames)
+                decode_opus_batch(decoder, b.binaries[0], sample_rate=16000, opus_frames=b.audio.frames)
                 for b, _ in sent
                 if b.audio
             )
@@ -179,20 +179,19 @@ def test_interrupt_late_audio_and_next_run(monkeypatch):
     asyncio.run(run())
 
 
-def test_uplink_opus_pcm_and_flush(monkeypatch):
+def test_uplink_opus_only(monkeypatch):
     async def run():
         _, _, bridge, client, _, worker = await setup(monkeypatch)
         try:
             encoder = opuslib_next.Encoder(16000, 1, opuslib_next.APPLICATION_AUDIO)
             packets = [encoder.encode(b"\x00" * 640, 320) for _ in range(2)]
             bridge.offer_audio(
-                {"codec": "opus", "sr": 16000, "ch": 1, "opus_frames": 2},
+                {"codec": "opus", "sr": 16000, "ch": 1, "frames": 2},
                 b"".join(struct.pack("!H", len(p)) + p for p in packets),
             )
-            for _ in range(2):
-                bridge.offer_audio({"codec": "s16le", "sr": 16000, "ch": 1}, b"\x00" * 320)
-            bridge.offer_audio({"flush": 1}, b"")
-            await until(lambda: len(client.uploaded) == 3)
+            await until(lambda: len(client.uploaded) == 2)
+            with pytest.raises(ValueError):
+                bridge.offer_audio({"flush": 1}, b"")
             assert all(len(x) == 640 for x in client.uploaded)
             with pytest.raises(ValueError):
                 bridge.offer_audio({"sr": 48000}, b"1234")
@@ -218,13 +217,13 @@ def test_camera_optional_latest_only(monkeypatch, enabled):
     asyncio.run(run())
 
 
-def test_bounded_failure_closes_session(monkeypatch):
+def test_bounded_failure_notifies_supervisor_without_closing_rom(monkeypatch):
     async def run():
         _, _, bridge, client, _, worker = await setup(monkeypatch)
         try:
             client.emit("audio", {"run_id": "r", "turn_id": "t", "chunk_id": 1}, b"\x00" * (512 * 1024 + 2))
-            await until(lambda: bridge.websocket.closed)
-            assert bridge.failed
+            await until(lambda: bridge.failed)
+            assert not bridge.websocket.closed and not bridge.ready
         finally:
             await cleanup(bridge, worker)
 
@@ -358,12 +357,10 @@ def test_client_connection_failure_redacts_upstream_detail(monkeypatch):
 
 @pytest.mark.parametrize("provider", ["moss-live", "flecket"])
 @pytest.mark.parametrize("delayed_handshake", [False, True])
-@pytest.mark.parametrize("mode", ["legacy_json", "legacy_binary", "profile"])
-def test_moss_route_uses_packed_frames_without_local_pipeline(monkeypatch, delayed_handshake, mode, provider):
-    binary = mode != "legacy_json"
+def test_moss_route_uses_packed_frames_without_local_pipeline(monkeypatch, delayed_handshake, provider):
     from deskbot_server.dao import device_mapper, user_mapper
     from deskbot_server.dao.conversation_mapper import set_conversation
-    from deskbot_server.pb.media_wire import ACK_HEADER, ACK_TYPES, AUDIO_HEADER, CAPABILITIES
+    from deskbot_server.pb.media_wire import ACK_HEADER, ACK_TYPES, AUDIO_HEADER
     from deskbot_server.service.application.asr_chat_uplink import parse_packed_frame
 
     async def run():
@@ -420,66 +417,57 @@ def test_moss_route_uses_packed_frames_without_local_pipeline(monkeypatch, delay
                 ack = {"type": "pb_ack", "req": d["req"], "epoch": d["epoch"], "idx": d["idx"]}
                 if d["type"] == "pb_end":
                     self.put({**ack, "ack_type": "pb_end"})
-                elif mode == "profile":
+                else:
                     if d["type"] != "pb_cancel" and d["idx"] % 2 == 1:
                         self.put({**ack, "ack_type": "pb_credit", "played_ms": d["pts_ms"]})
-                elif d["type"] != "pb_cancel":
-                    self.put({**ack, "ack_type": "pb_credit"})
-                    self.put({**ack, "ack_type": "pb_progress", "played_ms": d.get("pts_ms", 0) + d.get("chunk_ms", 0)})
 
-            def put(self, doc, media=b""):
-                if binary and doc.get("type") == "audio":
-                    encoded = self.encoder.encode(media, 320)
-                    self.incoming.put_nowait(AUDIO_HEADER.pack(b"DB",1,2,0,self.audio_index,
-                                             self.audio_index*20,20,1,len(encoded))+encoded)
+            def put(self, doc):
+                if doc["type"] == "audio":
+                    encoded = self.encoder.encode(bytes(640), 320)
+                    payload = (struct.pack("!H", len(encoded)) + encoded)*2
+                    self.incoming.put_nowait(AUDIO_HEADER.pack(b"DB",1,2,1,self.audio_index,
+                                             self.audio_index*40,40,2,len(payload))+payload)
                     self.audio_index += 1
-                    return
-                if binary and doc.get("type") == "pb_ack":
+                else:
                     self.incoming.put_nowait(ACK_HEADER.pack(b"DB",1,3,doc["epoch"],doc["idx"],
                         doc.get("played_ms",0),0,1,10,ACK_TYPES.index(doc["ack_type"]),
                         int("played_ms" in doc),0))
-                    return
-                if media:
-                    doc = {**doc, "next_bin_len": len(media)}
-                raw = json.dumps(doc).encode()
-                self.incoming.put_nowait(struct.pack("!I", len(raw)) + raw + media)
 
             async def close(self, **kw):
                 self.closed = True
                 self.incoming.put_nowait(None)
 
         rom = Rom()
+        rom.device_hello = {"boot_id":1234, "anim_version":"test"}
         DeviceWsService.reset_instance()
         hub = DeviceWsService()
         handler = asyncio.create_task(hub.handle_asr_chat(rom, "robot"))
         try:
             await until(lambda: bool(rom.sent))
-            offer = json.loads(rom.sent[0])
-            assert offer["media_profile"] == 1 and set(CAPABILITIES) <= set(offer["capabilities"])
-            hello = ({"media_profile": offer["media_profile"], "boot_id": 1234} if mode == "profile" else
-                     {"capabilities": ["pb_stream_v1", "pb_playback_progress_v1", *(CAPABILITIES if binary else [])]})
-            rom.put({"type": "device_hello", **hello, "anim_version": "test"})
+            state = json.loads(rom.sent[0])
+            assert state["conversation"] == "connecting" and not state["mic"]
             await until(lambda: hub._devices.get("robot") and hub._devices["robot"].conversation_session is not None)
             bridge = hub._devices["robot"].conversation_session
             assert bridge.provider == provider
-            assert hub._devices["robot"].boot_id == (1234 if mode == "profile" else None)
+            assert hub._devices["robot"].boot_id == 1234
             if delayed_handshake:
                 for _ in range(120):
-                    rom.put({"type": "audio", "codec": "s16le", "sr": 16000, "ch": 1}, b"\x00" * 640)
-                await until(lambda: bridge.startup_audio_skipped == 120)
+                    rom.put({"type": "audio"})
+                await until(lambda: rom.incoming.empty())
+                assert bridge.startup_audio_skipped == 0
                 assert not rom.closed and not client.uploaded
                 handshake_gate.set()
-            await until(lambda: bridge.ready)
+            await until(lambda: hub._devices["robot"].media_wire.mic == 1)
             # Buffered ROM messages must yield to the uploader even when every
             # socket read/touch operation completes without suspension.
-            for _ in range(120):
-                rom.put({"type": "audio", "codec": "s16le", "sr": 16000, "ch": 1}, b"\x00" * 640)
+            for _ in range(60):
+                rom.put({"type": "audio"})
             await until(lambda: len(client.uploaded) == 120)
             assert not rom.closed and bridge.audio_queue.empty()
             client.emit("audio", {"run_id": "r", "turn_id": "t", "chunk_id": 1}, pcm(720))
             client.emit("response.audio.done", {"run_id": "r", "turn_id": "t"})
             await until(lambda: any(x["action"] == "playback.completed" for x in client.sent))
-            assert (rom.binary_downlinks > 0) == binary
+            assert rom.binary_downlinks > 0
             assert not hasattr(hub, "_pipeline")  # No local ASR/LLM/TTS dependency.
             assert any(isinstance(x, bytes) for x in rom.sent)
         finally:
@@ -561,10 +549,10 @@ def test_slow_uplink_retains_fresh_pcm_without_resetting_connection(monkeypatch)
 
         monkeypatch.setattr(client, "send_audio", send_audio)
         try:
-            bridge.offer_audio({"codec": "s16le"}, bytes(640))
+            bridge.audio_queue.put_nowait(bytes(640))
             await blocked.wait()
             for i in range(200):
-                bridge.offer_audio({"codec": "s16le"}, struct.pack("<h", i + 1) * 320)
+                bridge.queue_pcm(struct.pack("<h", i + 1) * 320)
             assert bridge.audio_queue.qsize() == 40
             assert bridge.uplink_dropped_frames == 160
             assert not bridge.failed and not bridge.websocket.closed

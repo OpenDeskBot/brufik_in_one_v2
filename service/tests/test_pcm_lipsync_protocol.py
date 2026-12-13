@@ -74,7 +74,7 @@ def test_mixed_expression_audio_round_trip():
     wire = block.to_wire(sr=16000, ch=1, fmt='s16le')
     assert PbBlock.from_wire(wire) == block
     assert wire['anim'] == [{'anim_id': 'happy', 'frame': 2, 'ms': 80}]
-    for change in ({'elements': {'mouth': []}}, {'frame': 64}, {'ms': 0}, {'phoneme_id': 'a'}):
+    for change in ({'elements': {'mouth': []}}, {'frame': 64}, {'ms': 0}, {'phoneme': 'a'}):
         with pytest.raises(ValueError):
             replace(block.anim[0], **change).to_wire()
 
@@ -84,15 +84,12 @@ def test_unknown_animation_requires_compiled_asset():
         build('a', anims=['unknown-animation'])
 
 
-@pytest.mark.parametrize('caps,version,accepted', [
-    (set(), 'release', False), ({'anim_frame_id_v1'}, 'old', False),
-    ({'anim_frame_id_v1', 'pcm_lipsync_v1'}, 'release', True),
-])
-def test_audio_animation_capability_and_version_gate(monkeypatch, caps, version, accepted):
+@pytest.mark.parametrize('version,accepted', [('old', False), ('release', True)])
+def test_audio_animation_version_gate(monkeypatch, version, accepted):
     async def run():
         DeviceWsService.reset_instance()
         svc = DeviceWsService()
-        entry = _DeviceEntry(device_id='pcm-mouth', ws=object(), capabilities=caps, anim_version=version)
+        entry = _DeviceEntry(device_id='pcm-mouth', ws=object(), anim_version=version)
         svc._devices[entry.device_id] = entry
         sent = []
         async def enqueue(entry, wire, binaries, **kwargs):
@@ -141,7 +138,7 @@ def test_short_opus_payload_keeps_batch_framing_and_declared_content_duration():
 
     import opuslib_next
 
-    from deskbot_server.service.pipeline.opus_downlink import decode_opus_batch_to_pcm_s16le
+    from deskbot_server.service.pipeline.opus_uplink import decode_opus_batch
 
     pcm = struct.pack('<160h', *(int(10000 * math.sin(i * .2)) for i in range(160)))
     pairs, _, _, _ = build_pb_wire_pairs(
@@ -149,7 +146,7 @@ def test_short_opus_payload_keeps_batch_framing_and_declared_content_duration():
     )
     wire, binaries = pairs[0]
     assert wire['audio']['frames'] == 1 and wire['chunk_ms'] == 10
-    decoded = decode_opus_batch_to_pcm_s16le(
+    decoded = decode_opus_batch(
         opuslib_next.Decoder(16000, 1), binaries[0], sample_rate=16000, opus_frames=1,
     )
     # Codec fills a 20 ms frame; firmware plays only the declared 10 ms content.

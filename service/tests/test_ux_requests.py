@@ -38,7 +38,7 @@ def test_concurrent_memory_retries_are_one_insert(api_client):
 
 def test_unbind_bound_device_does_not_recheck_removed_ownership(api_client):
     _login(api_client, current_device_id="device-owner")
-    response = api_client.delete("/app/api/devices/device-owner", headers={"X-Deskbot-Device": "device-owner"})
+    response = api_client.delete("/app/api/devices/device-owner?transfer=1", headers={"X-Deskbot-Device": "device-owner"})
     assert response.status_code == 200
     listing = api_client.get("/app/api/devices").json()
     assert listing["current_device_id"] is None

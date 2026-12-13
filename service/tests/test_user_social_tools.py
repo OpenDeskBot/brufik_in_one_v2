@@ -18,14 +18,11 @@ def data_dir(monkeypatch, tmp_path):
 
 
 def test_schemas_registered_without_touching_batch1():
-    from deskbot_server.service.llm_tools_schema import (
-        NATIVE_TOOL_NAMES_BATCH1,
-        build_native_tool_schemas,
-    )
+    from deskbot_server.service.llm_tools_schema import NATIVE_TOOL_NAMES_BATCH1, build_native_tool_schemas
 
     schemas = build_native_tool_schemas(device_id=None)
     names = [s["function"]["name"] for s in schemas]
-    assert names[:6] == NATIVE_TOOL_NAMES_BATCH1  # batch1 顺序与集合不受影响
+    assert names[:len(NATIVE_TOOL_NAMES_BATCH1)] == NATIVE_TOOL_NAMES_BATCH1  # batch1 顺序与集合不受影响
     assert "update_user_info" in names and "update_daily_task" in names
     # include_batch2=False（batch1 专用视图）不带社交工具
     names1 = [s["function"]["name"] for s in build_native_tool_schemas(include_batch2=False)]

@@ -10,9 +10,8 @@ from pathlib import Path
 import numpy as np
 import opuslib_next
 
-from deskbot_server.service.application.asr_chat_uplink import coerce_audio_flush
 from deskbot_server.service.pipeline.audio import AudioConfig, ConnectionSession
-from deskbot_server.service.pipeline.opus_uplink import decode_opus_uplink
+from deskbot_server.service.pipeline.opus_uplink import decode_opus_batch
 from deskbot_server.service.pipeline.silero_vad import SileroVadConfig, SileroVadStream
 
 
@@ -87,8 +86,8 @@ def test_rom_uplink_opus_decode_roundtrip():
     async def _run() -> None:
         session = _session()
         pcm = _pcm_tone(200) + (b"\x00\x00" * 640)
-        opus = opuslib_next.Encoder(16000, 1, opuslib_next.APPLICATION_VOIP).encode(pcm[:640], 320)
-        utt, started, _ = await session.feed_audio(opus, "opus")
+        batch, count = _encode_opus_batch([pcm[:640], pcm[640:1280]])
+        utt, started, _ = await session.feed_audio(batch, "opus", opus_frames=count)
         assert utt is None
         assert started is True
 
@@ -98,7 +97,7 @@ def test_rom_uplink_opus_decode_roundtrip():
 def test_rom_uplink_opus_batch_decode():
     async def _run() -> None:
         session = _session()
-        chunks = [b"\x00\x00" * 640 for _ in range(5)]
+        chunks = [bytes(640) for _ in range(2)]
         payload, n = _encode_opus_batch(chunks)
         _, started, _ = await session.feed_audio(payload, "opus", opus_frames=n)
         assert started is True
@@ -115,26 +114,19 @@ def test_opus_uplink_batch_roundtrip():
         opus = enc.encode(pcm_in, 320)
         parts.append(struct.pack("!H", len(opus)) + opus)
     payload = b"".join(parts)
-    pcm_out = decode_opus_uplink(dec, payload, sample_rate=16000, opus_frames=2)
+    pcm_out = decode_opus_batch(dec, payload, sample_rate=16000, opus_frames=2)
     assert len(pcm_out) == 1280
 
 
 def test_rom_uplink_flush_discards_silence():
     async def _run() -> None:
         session = _session()
-        enc = opuslib_next.Encoder(16000, 1, opuslib_next.APPLICATION_VOIP)
-        silence = b"\x00\x00" * 3200
-        for i in range(0, len(silence), 640):
-            opus = enc.encode(silence[i : i + 640], 320)
-            await session.feed_audio(opus, "opus")
+        for _ in range(5):
+            batch, count = _encode_opus_batch([bytes(640), bytes(640)])
+            await session.feed_audio(batch, "opus", opus_frames=count)
         assert session.flush() is None
 
     asyncio.run(_run())
-
-
-def test_flush_only_audio_metadata_is_recognized_without_binary():
-    assert coerce_audio_flush({"type": "audio", "next_bin_len": 0, "frames": 0, "flush": 1}) is True
-    assert coerce_audio_flush({"type": "audio", "next_bin_len": 0}) is False
 
 
 def test_post_flush_accepts_new_audio():

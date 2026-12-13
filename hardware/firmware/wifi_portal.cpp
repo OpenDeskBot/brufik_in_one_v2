@@ -3,6 +3,9 @@
 #include <DNSServer.h>
 
 #include "boot_guide.h"
+#include "device_identity.h"
+#include "reset_confirmation.h"
+#include <esp_random.h>
 #include "device_bootstrap.h"
 #include "utils/html.h"
 #include "utils/nvs_config_utils.h"
@@ -11,6 +14,7 @@
 namespace {
 
 DNSServer s_portal_dns;
+ResetConfirmation reset_confirmation;
 
 void redirect_to_portal() {
   g_wifi_server.sendHeader("Cache-Control", "no-store");
@@ -301,11 +305,6 @@ static void register_portal_routes_once() {
     send_ok_body("\"ap_offer_sec\":" + String(nvs_get_ap_offer_timeout_sec()));
   });
 
-  g_wifi_server.on("/device-config/reset-device-id", HTTP_POST, []() {
-    nvs_reset_device_suffix();
-    send_ok_body("\"device_id\":\"" + json_escape(String(get_device_id())) + "\"");
-  });
-
   g_wifi_server.on("/device-config/delete-wifi", HTTP_POST, []() {
     if (!nvs_wifi_delete(g_wifi_server.arg("ssid").c_str())) {
       send_err(404, "未找到该 Wi‑Fi");
@@ -338,6 +337,7 @@ static void register_portal_routes_once() {
   });
 
   g_wifi_server.on("/device-config/ws-servers", HTTP_POST, []() {
+    if (device_reset_pending()) return send_err(409, "请先联网完成重置");
     String url;
     if (!read_valid_ws_url(url)) {
       return;
@@ -351,6 +351,7 @@ static void register_portal_routes_once() {
   });
 
   g_wifi_server.on("/device-config/ws-servers/update", HTTP_POST, []() {
+    if (device_reset_pending()) return send_err(409, "请先联网完成重置");
     String id = g_wifi_server.arg("id");
     id.trim();
     if (id.length() == 0 || id == "builtin") {
@@ -369,6 +370,7 @@ static void register_portal_routes_once() {
   });
 
   g_wifi_server.on("/device-config/ws-servers/select", HTTP_POST, []() {
+    if (device_reset_pending()) return send_err(409, "请先联网完成重置");
     if (!nvs_ws_set_active_id(g_wifi_server.arg("id").c_str())) {
       send_err(400, "无效的服务器");
       return;
@@ -377,6 +379,7 @@ static void register_portal_routes_once() {
   });
 
   g_wifi_server.on("/device-config/ws-servers/delete", HTTP_POST, []() {
+    if (device_reset_pending()) return send_err(409, "请先联网完成重置");
     if (!nvs_ws_delete_custom(g_wifi_server.arg("id").c_str())) {
       send_err(404, "未找到该服务器");
       return;
@@ -384,10 +387,16 @@ static void register_portal_routes_once() {
     send_ok();
   });
 
+  g_wifi_server.on("/device-config/reset-confirm", HTTP_POST, []() {
+    if (device_reset_pending()) return send_err(409, "请先联网完成上次重置");
+    boot_guide_confirm_reset(reset_confirmation.begin(millis(), esp_random()));
+    send_ok();
+  });
   g_wifi_server.on("/device-config/factory-reset", HTTP_POST, []() {
-    nvs_wifi_clear();
-    nvs_device_factory_reset();
-    nvs_ws_factory_reset();
+    if (!reset_confirmation.consume(millis(), g_wifi_server.arg("code").c_str())) {
+      return send_err(403, "请重新核对屏幕上的确认码");
+    }
+    if (!device_request_reset()) return send_err(503, "无法保存重置请求，请检查服务器设置");
     send_ok_body("\"message\":\"factory reset\"");
     delay(500);
     ESP.restart();
@@ -465,7 +474,8 @@ bool wifi_provision_ap_offer(unsigned timeout_ms) {
     }
 
     const int display_key = paused ? -1 : (int)((remaining_ms + 999UL) / 1000UL);
-    if (display_key != last_display_key) {
+    if (reset_confirmation.active(millis())) last_display_key = -2;
+    else if (display_key != last_display_key) {
       last_display_key = display_key;
       boot_guide_provision_show(g_wifi_ap_ssid, portal_url, display_key);
       if (!paused) {
@@ -499,7 +509,8 @@ void wifi_provision_config_portal() {
       break;
     }
     const int seconds = has_client ? -1 : (int)((kUnattendedRetryMs - elapsed + 999) / 1000);
-    if (seconds != last_seconds) {
+    if (reset_confirmation.active(millis())) last_seconds = -2;
+    else if (seconds != last_seconds) {
       boot_guide_provision_show(g_wifi_ap_ssid, url, seconds);
       last_seconds = seconds;
     }

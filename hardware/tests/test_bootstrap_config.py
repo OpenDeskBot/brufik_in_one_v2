@@ -45,6 +45,7 @@ class BootstrapConfigTest(unittest.TestCase):
         case("absolute_media", lambda d: d["data"]["realtime"].update(url="wss://voice.example:9443/custom/audio?region=cn"), "ready", camera=True)
         case("absolute_camera", lambda d: d["data"]["camera"].update(url="wss://camera.example:9444/live/upload"), "ready", camera=True)
         case("absolute_resource", lambda d: d["data"]["face_pack"].update(url="https://cdn.example:9445/assets/face.bin"), "ready", camera=True)
+        case("old_wire", lambda d: d["data"]["realtime"].update(protocol="deskbot.pb.v2"), "invalid_configuration", False)
         case("old_schema", lambda d: d["data"].update(schema=1), "invalid_configuration", False)
         case("no_camera", lambda d: d["data"].pop("camera"), "ready")
         case(

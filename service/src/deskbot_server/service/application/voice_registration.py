@@ -39,10 +39,7 @@ def register_voice_for_device(
 
     svc = VoiceprintService()
     if not svc.enabled():
-        raise ValueError(
-            "声纹识别未开启：请先在「机器人设置」中开启声纹识别（vpr），"
-            "并确保 wespeaker 独立服务已启动"
-        )
+        raise ValueError("声纹识别未开启：请先在「机器人设置」中开启声纹识别（vpr），并确保 wespeaker 独立服务已启动")
     try:
         cap = float(max_age_s) if max_age_s is not None else svc.runtime.sample_max_age_s
     except (TypeError, ValueError):
@@ -50,18 +47,23 @@ def register_voice_for_device(
 
     embedding = take_voice_sample(device_id, max_age_s=cap, request_id=request_id)
     if embedding is None:
-        raise ValueError(
-            "还没有可用的声音样本：请先对机器人说一句完整的话（半秒以上），"
-            "再说“记住我的声音，我叫……”"
-        )
+        raise ValueError("还没有可用的声音样本：请先对机器人说一句完整的话（2～3 秒），再说“记住我的声音，我叫……”")
 
-    profile = svc.register_voice_embedding(name, embedding, device_id=device_id)
-    if link_memory:
+    profile = svc.register_voice_embedding(
+        name, embedding, device_id=device_id, person_id=person_id, expected_epoch=memory_epoch, link_memory=link_memory
+    )
+    if link_memory and "memory_status" not in profile:
         from deskbot_server.service.memory_service import ensure_person
 
         try:
-            person = ensure_person(device_id, name, identity="voice:" + str(profile["id"]), person_id=person_id,
-                                   rename=True, expected_epoch=memory_epoch)
+            person = ensure_person(
+                device_id,
+                name,
+                identity="voice:" + str(profile["id"]),
+                person_id=person_id,
+                rename=True,
+                expected_epoch=memory_epoch,
+            )
             profile["memory_person_id"] = person["id"]
             profile["memory_status"] = "linked"
         except (ValueError, OSError):

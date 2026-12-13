@@ -111,14 +111,14 @@ curl http://127.0.0.1:9000/health
 
 ### 设备 WebSocket 协议
 
-主连接双向传输音频与控制，相机独立上行。基础消息为 **「4字节 JSON 长度 + JSON + 媒体」的一条 binary message**；音频与回执可协商紧凑二进制格式：
+主连接承载双向音频与控制，相机按需独立上行。新版 ROM 需要[登记设备公钥](service/docs/esp32_pb_protocol.md#3-设备登记与升级)。握手完成后由服务端统一下发会话状态。
 
-- **上行**：`device_hello`、`audio`、`camera_frame`（独立 JPEG 通道）、`pb_ack`、`rom_result`；当前持久会话不靠 flush 触发回复
+- **上行**使用固定二进制音频和流式回执，独立相机通道直接发送 JPEG。
 - **下行**：`pb_start` / `pb_chunk` / `pb_end` / `pb_single` + 16kHz Opus/PCM；`pb_cancel` 支持抢占打断
 
 ### 记忆与提醒
 
-服务端按设备保存每日记录，人物资料单独成文并关联发言来源。Flecket 可检索原文、更新人物资料或执行遗忘。一次性及周期性提醒通过 `schedule_task` 管理。工具、设备能力要求和触发条件见 [服务说明](service/docs/SERVER.md)。
+服务端按设备保存公共记忆和人物记忆。确认本轮说话人后，Flecket 可查询、修订和遗忘其个人记忆。一次性及周期性提醒通过 `schedule_task` 管理。工具、设备能力要求和触发条件见 [服务说明](service/docs/SERVER.md)。
 
 ### 固件要点（`hardware/firmware/`）
 
@@ -130,7 +130,7 @@ curl http://127.0.0.1:9000/health
 
 ### 数据与隔离
 
-SQLite 保存用户、设备归属和提醒等业务数据。每日记录和人物资料保存在 `service/data/<device_id>/memory/`。网页管理使用登录会话，调试订阅使用签发的 `debug_token`。
+SQLite 保存用户、设备归属、记忆和提醒。记忆模块不保存逐句转写，升级时保留旧资料原样，不导入。网页管理使用登录会话，调试订阅使用签发的 `debug_token`。
 
 ---
 

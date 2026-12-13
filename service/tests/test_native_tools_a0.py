@@ -4,18 +4,13 @@ from __future__ import annotations
 
 import asyncio
 
-import pytest
-
 from deskbot_server.client.llm.runtime import (
     _build_completion_payload,
     _messages_to_ark_input,
     _tool_calls_from_ark_response,
     _tool_calls_from_openai_response,
 )
-from deskbot_server.service.llm_tools_schema import (
-    NATIVE_TOOL_NAMES_BATCH1,
-    build_native_tool_schemas,
-)
+from deskbot_server.service.llm_tools_schema import NATIVE_TOOL_NAMES_BATCH1, build_native_tool_schemas
 
 
 class _Cfg:
@@ -177,7 +172,7 @@ def test_adapter_tool_round_message_assembly(monkeypatch):
 def test_schema_batch1_keys_match_runner():
     schemas = build_native_tool_schemas(include_batch2=False)
     names = [s["function"]["name"] for s in schemas]
-    assert names == ["memory_add", "memory_delete", "schedule_task", "webfetch", "websearch", "session"]
+    assert names == ["schedule_task", "webfetch", "websearch", "session"]
     for s in schemas:
         assert s["function"]["parameters"]["type"] == "object"
     sch = next(s for s in schemas if s["function"]["name"] == "schedule_task")
@@ -186,13 +181,13 @@ def test_schema_batch1_keys_match_runner():
     assert sch["function"]["parameters"]["required"] == ["action"]
     # 触发规则承载在 description
     assert "禁止仅口头答应" in sch["function"]["description"]
-    assert NATIVE_TOOL_NAMES_BATCH1 == names
+    assert names == NATIVE_TOOL_NAMES_BATCH1
 
 
 def test_schema_batch2_registration_tools():
     """batch2 默认提供注册工具。"""
     schemas = build_native_tool_schemas(device_id=None)
     names = [s["function"]["name"] for s in schemas]
-    assert names[:6] == NATIVE_TOOL_NAMES_BATCH1
+    assert names[:len(NATIVE_TOOL_NAMES_BATCH1)] == NATIVE_TOOL_NAMES_BATCH1
     assert "register_face" in names and "register_voiceprint" in names
     assert "complete_task" not in names

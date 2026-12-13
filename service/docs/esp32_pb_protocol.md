@@ -1,6 +1,6 @@
 # ROM 与服务端通信协议
 
-本文描述当前 ROM 与主服务的实际通信契约，更新于 2026-12-11。启动发现为 **schema 2**，播放协议为 **PB v2**，紧凑媒体头版本为 **1**；这三个版本属于不同层。PB 是项目自定义的播放消息格式。
+本文描述当前 ROM 与主服务的实际通信契约，更新于 2026-12-13。启动发现为 **schema 2**，播放协议为 **PB v2**，紧凑媒体头版本为 **1**；这三个版本属于不同层。PB 是项目自定义的播放消息格式。
 
 本文不定义主服务到 ASR、TTS 或外部 Agent 的协议；这些服务由主服务适配，ROM 不直接连接。
 
@@ -21,7 +21,7 @@ ROM 在独立 bootstrap 任务中直接请求该地址，仅追加设备参数�
 GET /robot/bootstrap?device_id=deskbot_1234
 ```
 
-服务端内置启动接口是 `GET /api/device/bootstrap`，自定义公网路径由反向代理映射到它。设备参数接受 `device_id` 和 `deviceId`。省略设备 ID 时返回通用配置和默认表情包；ROM 自动附带 `device_id` 以获取分配给该设备的资源。返回 `code/message/data`：
+服务端内置启动接口是 `GET /api/device/bootstrap`，自定义公网路径由反向代理映射到它。设备参数只接受 `device_id`。省略设备 ID 时返回通用配置和默认表情包；ROM 自动附带 `device_id` 以获取分配给该设备的资源。返回 `code/message/data`：
 
 ```json
 {
@@ -31,7 +31,7 @@ GET /robot/bootstrap?device_id=deskbot_1234
     "schema": 2,
     "device_id": "deskbot_1234",
     "realtime": {
-      "protocol": "deskbot.pb.v2",
+      "protocol": "deskbot.pb.v2.auth2",
       "url": "wss://voice.example.com:9443/media/audio?region=cn"
     },
     "camera": {
@@ -44,9 +44,7 @@ GET /robot/bootstrap?device_id=deskbot_1234
       "url": "https://cdn.example.com/faces/0123456789abcdef",
       "size": 62865,
       "sha256": "64 个小写十六进制字符"
-    },
-    "audio": {"input_codec": "opus", "output_codec": "opus", "sample_rate": 16000, "channels": 1},
-    "capabilities": ["local_face_pack_v1", "pcm_lipsync_v1", "local_idle_v1"]
+    }
   }
 }
 ```
@@ -87,83 +85,60 @@ server:
 
 - 独立动画：`pb_single` 携带 `anim_id`，不能同时带音频、舵机或 `anim[]`。
 - 同步表情：`anim:[{"anim_id":"happy","frame":0,"ms":200}]`，`frame` 为从 0 开始的关键帧索引，`ms` 为插值时长。
-- 当前口型使用实际输出 PCM 的 RMS 音量，在 ROM 本地控制开闭嘴；普通口播不传音素，也不做 MFCC／元音分类。旧 `voice_key` 被忽略。
-- `local_idle_v1` 由 ROM 播放包内待机程序，服务端不再周期下发待机序列。远程指令抢占本地待机，待机不向服务端伪造完成回执。
+- 当前口型使用实际输出 PCM 的 RMS 音量，在 ROM 本地控制开闭嘴；普通口播不传音素，也不做 MFCC／元音分类。
+- ROM 读取主连接 `state` 中的 `idle_mode`（`off` 关闭、`face` 仅表情、`full` 表情和动作）和布尔值 `absent`（近期检测无人脸）。相机关闭或待机关闭时 `absent` 必须为 `false`。服务端只同步状态变化，ROM 根据本地静默时间播放待机片段。远程指令抢占待机，待机不产生 PB 回执。详见[待机动作](../../hardware/FACE_ASSETS.md#待机动作)。
 
-历史 `phoneme_id` 与部分 inline `elements` 图元解析仍保留，但不作为当前普通语音的生成方式。inline 解析支持 rect、circle、line、ellipse、round_rect 及相应轮廓和 text；旧文档列出的全部绘图别名并非固件契约。素材制作及格式见 [FACE_ASSETS.md](../../hardware/FACE_ASSETS.md)。
+口型不接收 `phoneme_id` 轨道。素材制作及格式见 [FACE_ASSETS.md](../../hardware/FACE_ASSETS.md)。
 
-## 3. 通道与设备身份
+## 3. 设备登记与升级
 
-| 通道 | 默认路径 | 用途／当前访问条件 |
-|---|---|---|
-| HTTP 启动发现 | `/api/device/bootstrap` | 公开，只返回非敏感配置与共享资源信息 |
-| HTTP 表情资源 | `/api/device/face-pack/{version}` | 公开共享素材 |
-| 主 WebSocket | `/asr_chat` | 双向音频、PB、回执与 ROM 工具；当前只要求 device_id |
-| 相机 WebSocket | `/camera_uplink` | 独立 JPEG 上行；当前只要求 device_id |
-| Web 画面订阅 | `/camera_view` | 登录用户的 debug token，并校验设备归属 |
-| Web 流水线订阅 | `/device_pipeline` | 订阅侧 debug token＋归属；生产侧仍仅要求 device_id |
+**服务端与 ROM 必须同步升级。** 新版 ROM 只连接启动接口标记为 `deskbot.pb.v2.auth2` 的服务。旧版 ROM 无法通过新版签名握手。部署前先用测试设备验证登记和重连，保留可配套回滚的旧服务和固件。
 
-设备主连接缺少 ID 时关闭码为 1008、reason 为 `device_id_required`。相同 ID 的新主连接会替换旧连接，相机连接不接管主连接。
+ROM 首次启动在 NVS 保存固定设备 ID 和 P-256 私钥。重启、重新配网、恢复出厂、解绑和正常升级都保留两者。整片擦除或擦除 NVS 会破坏设备身份。
 
-**当前没有设备凭证校验。** device_id 是公开标识，并不能证明设备身份；TLS 也不解决冒用已知 ID 的问题。设备认证是待实施改进，本文不宣称已经有设备密钥、签名握手或防冒用能力。公开 bootstrap 不下发用户资料、服务密钥或设备凭证。
+- 开源自用默认 `server.device_auth: auto`。新设备首次在可信局域网通过主连接签名验证后，服务端自动记录公钥。相机和流水线无法登记。已有设备记录、已吊销或已预配置的 ID 不接受自动补录。
+- 公网或商用部署应在首次开放前设置 `DESKBOT_DEVICE_AUTH=strict`，启用 HTTPS/WSS 并通过可信渠道预登记公钥。自动登记无法判断第一个提交者是否为原厂设备。
+- 新自动登记设备和转赠后的设备须在「我的设备」中输入设备 ID 和屏幕上的 8 位绑定码。等待期间关闭上游会话、麦克风和相机。绑定码每次重连、满 5 分钟或输错 5 次后更新，绑定成功即失效。
 
-## 4. 主连接握手与能力
+严格模式及旧设备首次补登记时，关闭占用串口的监视器，在仓库根目录运行以下命令。串口只输出设备 ID 和公钥。
 
-主连接先由服务端发出 TEXT `ready`。当前服务端同时列出兼容旧 ROM 的紧凑能力。
+```bash
+hardware/.venv/bin/python hardware/scripts/enroll_device.py --port /dev/cu.usbmodem101
+```
+
+- 默认连接本机 `http://127.0.0.1:9000`，优先读环境变量 `DESKBOT_FLECKET_PROVISIONING_TOKEN`，本机也可读 `service/.env`。使用 `--server https://服务域名` 时必须显式设置环境变量。工具不跟随重定向。
+- 工具以 115200 波特率发送 `device_key`。若还在配网，可在工具等待读取期间按复位键，开机时会输出 `DESKBOT_KEY <device_id> <public_key>`。
+- 受信任的登记程序用 Bearer 凭证请求 `PUT /api/internal/devices/{device_id}/key`，JSON 仅传 `public_key`，内容为 `04` 加 X、Y 两个各 64 位小写十六进制坐标。首次登记不绑定账号，不覆盖设备资料，不配置模型密钥。相同公钥重复登记不打断连接。
+- 使用 `--revoke DEVICE_ID` 调用对应的 DELETE 接口。吊销或替换公钥会关闭当前进程中的设备连接。物理串口命令 `device_key_rotate` 会删除本机密钥并重启，之后要重新登记。普通升级请保留 NVS，擦除后设备 ID 和密钥都可能变化。
+- 生产使用 HTTPS/WSS。签名用于证明设备持有私钥，传输加密和服务端身份验证由 TLS 提供。私钥存放在 NVS，量产时应单独评估 Flash 加密和物理访问保护。多进程部署还需跨进程广播吊销事件。
+
+### 离线解绑与转赠
+
+原主人可在「我的设备」选择「解绑并转赠」，机器人离线也可操作。此操作清除云端私人数据，离线设备上的 Wi-Fi 仍须在本机清除。
+
+接收人也可直接在开机配网页选择「恢复出厂设置」，输入机身屏幕上的 8 位确认码（60 秒有效，最多试 5 次）。设备先保存随机请求编号和原启动地址，重启后清除 Wi-Fi、本地表情缓存和其他服务器地址，再等待配网。断电后继续处理。原服务不可达时保持等待，不能切换目标发送重置。
+
+配网后主连接的 `hello` 携带 32 位小写十六进制 `reset_id`，参与签名。服务端验证后停止旧连接，清除私人数据、解除归属，事务提交后回复 `{"type":"reset_done","id":"…"}`。同一设备和编号重复请求只重发回执。ROM 收到匹配回执才删除请求、重启并显示新绑定码。普通配网和重启不会发起解绑。
+
+## 4. 建连与会话状态
+
+主连接 `/asr_chat`、相机 `/camera_uplink` 和流水线设备生产者 `/device_pipeline` 分别使用通道名 `main`、`camera`、`pipeline`。设备 URL 附带 `device_id`。浏览器预览和流水线订阅沿用用户凭证与归属检查。
+
+1. 服务端每次建连先发 TEXT `{"type":"challenge","profile":2,"nonce":"…"}`。nonce 是 32 个随机字节的小写十六进制。
+2. 设备在 8 秒内以 TEXT 返回 `{"type":"hello","boot_id":11,"anim_version":"abc","public_key":"04…","signature":"…"}`。签名原文为 UTF-8 的 `deskbot/2|通道名|设备ID|nonce|十进制boot_id|anim_version|reset_id`，无换行。普通握手省略 JSON 中的 `reset_id`，签名原文末尾保留最后一个竖线。签名采用 ECDSA P-256 与 SHA-256。r、s 各自补齐 32 字节大端整数后拼成 128 位小写十六进制。boot_id 为每次开机生成的 uint32。
+3. 不满足登记策略、公钥不匹配、签名无效或超时关闭连接，关闭码 1008。只有校验通过的主连接可以替换同 ID 的旧主连接。相机收到独立的 TEXT `ready` 后才发送 JPEG。主连接直接收到 TEXT `state`，后续仅在字段变化时推送。
 
 ```json
-{"type":"ready","media_profile":1,"capabilities":["pb_compact_v1","audio_bin_v1","ack_bin_v1"]}
+{"type":"state","conversation":"ready","mic":1,"barge_pcm":true,"camera_ms":500,"idle_mode":"full","absent":false}
 ```
 
-新版 ROM 用基础打包 BIN 回复。下例的 `capabilities` 仅列出这台设备提供的可选能力。
+- `conversation` 取 `connecting`、`ready`、`disabled` 或 `error`。仅 ready 时 `mic` 为非零的上行会话编号，每次进入 ready 递增。其他状态停止上行音频，后台仍可下发播放和设备命令。
+- 上游故障仅重建模型会话。重试基准 1、2、4、8、16、30 秒，附加 ±10% 抖动，稳定 30 秒后重置。切换配置可立即重试。Flecket 和 MOSS Live 默认分别预缓冲 160 和 240 毫秒音频。
+- `camera_ms` 为零时停止采集与相机连接。预览、抓拍、跟随或视觉输入通常请求 500 毫秒，仅主动招呼时可用 1000 毫秒。拥塞时 ROM 降帧并只保留最新帧。相机连接每条 BIN 直接传一张 JPEG，服务端校验同一开机编号和当前需求。
 
-```json
-{"type":"device_hello","media_profile":1,"boot_id":8765,"anim_version":"0123456789abcdef","capabilities":["raw_preview_pcm_v1","anim_id_v1","phoneme_id_v1","anim_frame_id_v1","pcm_lipsync_v1","local_face_pack_v1","face_pack_restart_v1","local_idle_v1","rom_tools_v1","image_rgb565_v1"]}
-```
+## 5. 帧封装
 
-`media_profile: 1` 约定六项基础能力，即流式播放、轮次、播放进度、紧凑 JSON、二进制音频和二进制回执。可选的 `raw_preview_pcm_v1` 需要双方均声明。设备每次启动生成随机的 32 位 `boot_id`，本次开机期间的重连沿用它，服务端在设备快照中提供该值。
-
-只有服务端提出且 ROM 选用版本 1 时才启用合并回执。旧 ROM 继续在 hello 中逐项列举能力。新版 ROM 收到旧版 ready 或未知版本时也发送完整能力清单。如果建连 1 秒后仍未收到 ready，ROM 主动发送旧式 hello。旧式握手仍要求设备支持流式播放和播放进度，并逐项协商以下媒体格式。
-
-| 能力 | 效果 |
-|---|---|
-| `pb_compact_v1` | 连续链后续 JSON 可以继承重复元数据，进度约 200ms 限频，精简回执 |
-| `audio_bin_v1` | Opus 上行、纯音频续包使用 24 字节头 |
-| `ack_bin_v1` | 已知非零 epoch 的回执使用 32 字节头 |
-
-未协商紧凑格式时使用完整基础封装；这项回退不等于支持缺少流式能力的旧固件。每次主连接换代清除能力、音频元数据、旧队列和 epoch 映射。
-
-`ready` 当前只表示传输接入，不表示外部对话服务已经可用；上游启动期间的音频会被丢弃，尚无 `conversation_ready` 状态通知。
-
-## 5. 基础消息封装与上行
-
-每条基础 WebSocket binary message 自包含：
-
-```text
-u32be(JSON UTF-8 字节数) + JSON UTF-8 + 可选媒体字节
-```
-
-JSON 上限 64KiB；ROM 主连接整条入站消息上限 256KiB。多条消息不共享媒体尾部。服务端发送串行化；ROM 的回执／控制发送队列优先于音频队列。`ready` 保留 TEXT，其他设备主通道消息使用 BIN；当前接收循环**不接受 TEXT+独立 BIN 或裸音频兼容接入**。
-
-音频基础上行示例：
-
-```json
-{"type":"audio","codec":"opus","sr":16000,"ch":1,"frames":2,"next_bin_len":80,"opus_bytes":80,"raw_bytes":0,"flush":0}
-```
-
-尾部紧随 80 字节音频。多帧 Opus 为 `u16be(帧长)+Opus帧` 串联，每帧 20ms；当前 ROM 常规每包 2 帧／40ms。可选 raw preview 为 8kHz 单声道 PCM16，与 Opus 同包，长度为时长×16 字节，仅用于协商支持的预览链路。
-
-ROM 收尾可发送 `audio.flush=1`，包括空媒体包；当前持久对话桥接不把它视为结束上游会话，不承诺触发“ASR→LLM→TTS”的独立轮次。
-
-相机上行（独立连接）为基础封装：
-
-```json
-{"type":"camera_frame","codec":"jpeg","next_bin_len":12345,"seq":42}
-```
-
-尾部为 JPEG。ROM 使用单个最新帧槽，发送拥塞时从约 2fps 降到 0.25fps，再逐步恢复；没有实现下行 `cam_fps` 控制。
-
-当前主接收循环处理的类型是 `device_hello`、`audio`、`camera_frame`、`pb_ack`、`rom_result`。没有应用层 `ping/pong`、`user_text` 或独立 `flush` 命令处理。新版 ROM 在 hello 内传递启动标识。旧版单独发来的 `boot_connect` 会被忽略。WebSocket 控制帧 ping/pong 与这些 JSON 消息不同。
+首包、带动作或表情的 PB、工具命令、工具结果和无 epoch 的回执均在单条 BIN 中传输，依次为 4 字节大端 JSON 长度、UTF-8 JSON 和可选媒体。JSON 上限 64 KiB，ROM 主连接入站消息上限 256 KiB。ROM 发送控制与回执优先于音频。上行音频和流式回执固定使用下面定义的二进制头。
 
 ## 6. PB 播放下行
 
@@ -181,9 +156,9 @@ ROM 收尾可发送 `audio.flush=1`，包括空媒体包；当前持久对话桥
 {"type":"pb_start","pb_ver":2,"req":"talk-1","epoch":42,"stream":true,"idx":0,"pts_ms":0,"chunk_ms":200,"level":1,"sr":16000,"fmt":"s16le","ch":1,"audio":{"next_bin_len":6400},"anim_version":"0123456789abcdef","anim":[{"anim_id":"happy","frame":0,"ms":200}],"servo":[{"xm":1,"ym":2,"x":5,"y":0,"ms":200}]}
 ```
 
-音频与可选动画、动作的媒体仍在**同一条消息**内，不拆成异步消息。音频为单声道 16kHz，支持 Opus 或 s16le。`audio.next_bin_len` 声明音频尾部字节数，Opus 使用 `audio.frames`；发送方应确保尾部精确等长，PCM 字节数为 `chunk_ms × sr / 1000 × 2`。
+音频与可选动画、动作的媒体仍在**同一条消息**内，不拆成异步消息。音频为单声道 16kHz，支持 Opus 或 s16le。`audio.next_bin_len` 声明音频尾部字节数，Opus 使用 `audio.frames`，单帧和多帧均逐帧附加 u16be 长度前缀；发送方应确保尾部精确等长，PCM 字节数为 `chunk_ms × sr / 1000 × 2`。
 
-`req` 长度为 1～36 字符；`epoch` 标识本连接内的轮次，连续流必须非零。`idx` 逐块递增；`pts_ms` 是轮内内容时间轴，不能直接和服务端／设备的墙钟比较。`chunk_ms` 为本块时长。带音频的首包声明 `sr/fmt/ch`，协商紧凑模式后续包可继承。更换媒体格式应开启新链。
+`req` 长度为 1～36 字符；`epoch` 标识本连接内的轮次，连续流必须非零。`idx` 逐块递增；`pts_ms` 是轮内内容时间轴，不能直接和服务端／设备的墙钟比较。`chunk_ms` 为本块时长。带音频的首包声明 `sr/fmt/ch`，后续包可继承。更换媒体格式应开启新链。
 
 `volume` 为可选的 0～100 音量；`level` 为 0～3。`replace/append/default` 是**服务端序列调度策略**，由服务端排队、发出取消实现；ROM 当前没有实现独立的 action 优先级调度，不能靠在任意 JSON 包里加 action 来抢占。
 
@@ -197,46 +172,41 @@ ROM 收尾可发送 `audio.flush=1`，包括空媒体包；当前持久对话桥
 |---|---:|---|
 | 0 | 2 | ASCII `DB` |
 | 2 | 1 | 版本 1 |
-| 3 | 1 | 类型：1 下行纯音频续包，2 上行 Opus |
-| 4 | 4 | epoch；上行为 0，下行非零 |
+| 3 | 1 | 类型：1 下行纯音频续包，2 上行 Opus，4 上行打断 PCM |
+| 4 | 4 | 上行为当前 mic 编号，下行为非零播放 epoch |
 | 8 | 4 | idx；下行共用 PB 序号，上行连接内递增且允许跳号 |
 | 12 | 4 | pts_ms |
 | 16 | 2 | 时长 ms，非零 |
-| 18 | 2 | Opus 帧数；PCM 为 0 |
-| 20 | 4 | 下行媒体字节数／上行 Opus 部分字节数 |
+| 18 | 2 | 上行固定 2，下行为 Opus 帧数或 PCM 的 0 |
+| 20 | 4 | 媒体总字节数 |
 
 下行只能用于已经登记首包的纯音频 `pb_chunk`，编码由首包继承，需匹配 epoch、连续 idx 和非倒退时间戳，媒体尾部必须精确等长。带表情、舵机、音量等额外控制的包仍走基础格式。`pb_end/pb_single/pb_cancel` 不使用此头。
 
-上行固定 Opus 16kHz 单声道，每包 1～50 帧，时长＝frames×20ms；允许尾部追加已协商的 raw preview，必须正好为时长×16 字节。媒体上限 `256KiB−24`；常规 ROM 上行队列另限每包媒体 4KiB。flush 使用基础格式。
+每个上行包固定 2 帧，共 40ms，单声道。常规使用 16kHz Opus，每帧前加 u16be 字节长度。仅 Flecket 启用打断且 `barge_pcm=true` 时，在播放及回声尾段改用 8kHz s16le，每包 640 字节。两种编码互斥，不能附加第二份音频。上行 idx 在同一主连接内递增，允许跳号。过期 mic 编号、重复序号、尺寸错误或旧 JSON 音频直接丢弃。
 
 ## 8. 执行回执、流控与取消
 
-基础回执示例：
+无 epoch 的回执使用基础封装，例如 `{"type":"pb_ack","ack_type":"pb_end","req":"action-1","idx":0}`。有 epoch 的回执只接受 32 字节二进制格式。代码 0 保留。
 
-```json
-{"type":"pb_ack","ack_type":"pb_credit","req":"talk-1","epoch":42,"idx":3,"buffered_ms":320,"device_ms":12345,"space":10}
-```
-
-| ack_type | 语义 |
-|---|---|
-| `pb_chunk` | 非连续旧窗口流控确认；服务端仍保留此播放辅助路径 |
-| `pb_credit` | `idx` 确认累计接收到的分块，可选 `played_ms` 独立报告本轮 DMA 播放位置 |
-| `pb_started` | 首个对应 DMA 周期已完成输出 |
-| `pb_progress` | 实际 DMA 输出进度，带 played_ms |
-| `pb_audio_end` | 音频执行结束，动画／动作可能仍在继续 |
-| `pb_end` | 音频、动画、舵机均结束 |
-| `pb_cancelled` | 执行器已处理取消边界 |
-| `pb_error` | 执行失败 |
+| 代码 | ack_type | 含义 |
+|---|---|---|
+| 1 | `pb_end` | 所有执行器完成 |
+| 2 | `pb_credit` | 已累计接收至 idx，可附带独立的播放进度 |
+| 3 | `pb_audio_end` | 音频完成，动作仍可能继续 |
+| 4 | `pb_started` | 首个对应 DMA 周期完成 |
+| 5 | `pb_progress` | 实际 DMA 输出位置 |
+| 6 | `pb_cancelled` | 取消生效 |
+| 7 | `pb_error` | 执行失败 |
 
 服务端连续流首块立即发出，随后控制在最多 4 块、累计约 1000ms 的在途窗口中；累计 credit 释放窗口。结束包可绕过普通窗口容量限制。ROM 根据音频缓存／执行队列发送 credit，不以动作尾段阻塞音频接收。
 
-版本 1 通常每两个可放行的音频块发一次累计 credit。只有一块时，ROM 在等待下一块满 100 ms 后也会尝试发送，避免大分块或低频生产者卡住窗口。播放已开始时，credit 可附带当前轮次的 `played_ms`。若 credit 已报告近期播放位置，扬声器可略过重复的常规 progress。尾包直接等待终态；开始、取消、错误及最终进度独立发送。
+流式播放通常每两个可放行的音频块发一次累计 credit。只有一块时，ROM 在等待下一块满 100 ms 后也会尝试发送，避免大分块或低频生产者卡住窗口。播放已开始时，credit 可附带当前轮次的 `played_ms`。若 credit 已报告近期播放位置，扬声器可略过重复的常规 progress。尾包直接等待终态；开始、取消、错误及最终进度独立发送。
 
 `pb_progress` 在紧凑模式约每 200ms 报告，结束／取消强制报告最终进度；服务端不能用 credit 或下发字节推算“播完”。音频与全部执行器同刻结束时，紧凑模式可省略重复的 `pb_audio_end`。这些进度不是麦克风到扬声器的声学端到端测量。
 
 取消包为 `{"type":"pb_cancel","req":"talk-1","epoch":42}`。ROM 优先处理取消，丢弃旧链积压，保留取消标记之后的新链；等待各执行器跨过取消边界后确认。旧 epoch 与已取消轮次的后续媒体不能复活。重连丢弃旧 TX 队列、旧 PB 状态，不重放旧语音。
 
-已协商 `ack_bin_v1`、epoch 非零且无扩展错误详情时可使用 32 字节回执：
+32 字节回执布局如下。
 
 | 偏移 | 字节 | 字段 |
 |---|---:|---|
@@ -247,15 +217,15 @@ ROM 收尾可发送 `audio.flush=1`，包括空媒体包；当前持久对话桥
 | 16 | 4 | buffered_ms，无信息为0 |
 | 20 | 4 | device_ms |
 | 24 | 2 | 最小执行器可用 space |
-| 26 | 1 | 回执代码：按上表从0到7 |
+| 26 | 1 | 回执代码：按上表从1到7 |
 | 27 | 1 | flags，bit0 表示有效进度，其余位必须为0 |
 | 28 | 4 | queue_wait_ms，普通播放进度按 bit0 解释；累计 credit 忽略此字段 |
 
-服务端连接内最多保留 64 个 epoch→req 映射；未知 epoch、超前 idx、未知代码／版本／flags、非32字节消息丢弃。扩展错误详情、无 epoch 的回执使用基础 JSON。计数器为32位毫秒值，会回绕，不跨设备比较。
+服务端连接内最多保留 64 个 epoch→req 映射；未知 epoch、超前 idx、未知代码／版本／flags、非32字节消息丢弃。计数器为32位毫秒值，会回绕，不跨设备比较。
 
 ## 9. ROM 工具命令
 
-需要 `rom_tools_v1`；图片另需 `image_rgb565_v1`。使用主连接基础封装，与 PB 共用串行发送队列：
+使用主连接基础封装，与 PB 共用串行发送队列：
 
 ```json
 {"type":"rom_command","id":"0123456789abcdef0123456789abcdef","op":"volume","arguments":{"action":"adjust","value":10},"next_bin_len":0}
@@ -266,16 +236,6 @@ ROM 收尾可发送 `audio.flush=1`，包括空媒体包；当前持久对话桥
 | `volume` | action=get/set/adjust；set 0～100、adjust −100～100 | status=completed，返回实际 volume |
 | `image` | width=284、height=240、duration_ms=1000～30000；尾部精确136320字节 RGB565 小端像素 | 绘制后 status=displayed |
 | `stop_image` | 无媒体 | status=completed |
+| `reload_face_pack` | version 为 16 位小写十六进制 | status=completed，版本不同时安排重启，安装结果看下次 hello |
 
 回执 `{"type":"rom_result","id":"同请求","ok":true,"status":"completed","volume":60}`；失败 `ok=false` 并带 error。请求 ID 为32位十六进制，服务端只接受正在等待的 ID，最多8个并行等待；ROM 缓存近期8个请求，重复同 ID／同内容不重复执行相对音量调整。图片由显示任务执行；displayed 只证明已显示，不证明展示时长已经结束。该通道不改变 PB 的 epoch 或音频元数据。
-
-## 10. 当前边界与后续整改
-
-以下是已知实现限制，不是已完成能力：
-
-1. 设备接入尚无独立身份凭证；必须在认证成功后才允许抢占主连接，且相机／生产者也需认证。
-2. 普通 JSON 路径未和紧凑路径统一强制校验完整序列、pb_ver、精确媒体长度；解析失败通常只记录日志，服务端可能等待超时。发送方仍应遵守本文的序列和长度约束。
-3. ready 尚未区分传输就绪与对话上游就绪；启动音频可能丢失。
-4. 发现配置是本次启动快照，尚无运行中自动刷新与热切换。
-
-设备侧 USB 音频和回声消除测试见 [USB 测试手册](../../hardware/USB_AUDIO_TEST.md)。schema 2 的历史联调数据见[启动发现报告](device-discovery-2026-11-18.json)与[固件发布记录](rom-latency-release-2026-11-18.json)。

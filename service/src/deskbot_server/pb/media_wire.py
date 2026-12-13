@@ -1,4 +1,4 @@
-"""Negotiated, connection-scoped PB media encoding (network byte order).
+"""Fixed, connection-scoped PB media encoding (network byte order).
 
 Control and first audio remain PB JSON; only pure continuation audio uses the
 24-byte envelope. ACKs use 32 bytes. Neither receipt nor playback is inferred
@@ -12,16 +12,12 @@ from collections import OrderedDict
 
 from deskbot_server.service.application.asr_chat_uplink import PackedFrame, parse_packed_frame
 
-COMPACT = "pb_compact_v1"
-AUDIO = "audio_bin_v1"
-ACK = "ack_bin_v1"
-CAPABILITIES = [COMPACT, AUDIO, ACK]
-MEDIA_PROFILE = 1
-PROFILE_CAPABILITIES = frozenset((*CAPABILITIES, "pb_stream_v1", "pb_epoch_v1", "pb_playback_progress_v1"))
+MEDIA_PROFILE = 2
+MIC_FRAMES = 2
 MAGIC = b"DB\x01"
 AUDIO_HEADER = struct.Struct("!2sBBIIIHHI")
 ACK_HEADER = struct.Struct("!2sBBIIIIIHBBI")
-ACK_TYPES = ("pb_chunk", "pb_end", "pb_credit", "pb_audio_end", "pb_started", "pb_progress", "pb_cancelled", "pb_error")
+ACK_TYPES = (None, "pb_end", "pb_credit", "pb_audio_end", "pb_started", "pb_progress", "pb_cancelled", "pb_error")
 MAX_MEDIA = 256 * 1024 - AUDIO_HEADER.size
 META_KEYS = ("pb_ver", "level", "stream", "sr", "fmt", "ch")
 
@@ -30,7 +26,8 @@ class MediaWire:
     """One instance per main WS generation; maps bounded epochs to request IDs."""
 
     def __init__(self):
-        self.capabilities: set[str] = set()
+        self.mic = 0
+        self.barge_pcm = False
         self.epochs: OrderedDict[int, tuple[str, int]] = OrderedDict()
         self.meta: tuple | None = None
         self.uplink_idx = -1
@@ -56,15 +53,13 @@ class MediaWire:
         )
         audio = p.get("audio") or {}
         if (
-            AUDIO in self.capabilities
-            and continuation
+            continuation
             and p.get("type") == "pb_chunk"
             and p.get("stream")
             and len(binaries) == 1
             and not p.get("anim")
             and not p.get("servo")
             and "volume" not in p
-            and not p.get("voice_key")
             and not p.get("anim_version")
             and 0 < len(binaries[0]) <= MAX_MEDIA
             and len(binaries[0]) == audio.get("next_bin_len")
@@ -74,7 +69,7 @@ class MediaWire:
             return p, AUDIO_HEADER.pack(
                 b"DB", 1, 1, epoch, idx, p["pts_ms"], p["chunk_ms"], audio.get("frames", 0), len(binaries[0])
             ) + binaries[0]
-        if COMPACT in self.capabilities and continuation:
+        if continuation:
             for key in META_KEYS:
                 p.pop(key, None)
         # Only a full head establishes metadata; no inheritance across requests.
@@ -84,47 +79,44 @@ class MediaWire:
 
     def uplink(self, raw: bytes) -> PackedFrame | None:
         if raw[:2] != b"DB":
-            return parse_packed_frame(raw)
+            frame = parse_packed_frame(raw)
+            if not frame or frame.bin:
+                return None
+            kind = frame.doc.get("type")
+            if kind == "rom_result" or (kind == "pb_ack" and not frame.doc.get("epoch")):
+                return frame
+            return None
         if raw[:3] != MAGIC or len(raw) < 4:
             return None
-        if raw[3] == 2 and AUDIO in self.capabilities:
-            if len(raw) < AUDIO_HEADER.size:
+        if raw[3] in (2, 4):
+            if not self.mic or not AUDIO_HEADER.size < len(raw) <= AUDIO_HEADER.size + 4096:
                 return None
-            _, _, _, epoch, idx, pts, duration, frames, opus_bytes = AUDIO_HEADER.unpack_from(raw)
-            media = raw[AUDIO_HEADER.size :]
-            if (
-                epoch
-                or idx <= self.uplink_idx
-                or not 1 <= frames <= 50
-                or duration != frames * 20
-                or not 0 < opus_bytes <= len(media) <= MAX_MEDIA
-            ):
+            _, _, _, epoch, idx, pts, duration, frames, size = AUDIO_HEADER.unpack_from(raw)
+            media = raw[AUDIO_HEADER.size:]
+            if (epoch != self.mic or idx <= self.uplink_idx or frames != MIC_FRAMES
+                    or duration != frames * 20 or size != len(media)):
                 return None
-            raw_bytes = len(media) - opus_bytes
-            # Optional raw preview is exactly 8kHz mono PCM16 over this duration.
-            if raw_bytes not in (0, duration * 16):
-                return None
+            pcm = raw[3] == 4
+            if pcm:
+                if not self.barge_pcm or size != duration * 16:
+                    return None
+            else:
+                pos = 0
+                for _ in range(frames):
+                    n = int.from_bytes(media[pos:pos+2], "big")
+                    pos += 2 + n
+                    if not 1 <= n <= 256 or pos > size:
+                        return None
+                if pos != size:
+                    return None
             self.uplink_idx = idx
-            return PackedFrame(
-                dict(
-                    type="audio",
-                    codec="opus",
-                    sr=16000,
-                    ch=1,
-                    frames=frames,
-                    next_bin_len=len(media),
-                    opus_bytes=opus_bytes,
-                    raw_bytes=raw_bytes,
-                    raw_sr=8000,
-                    pts_ms=pts,
-                ),
-                len(media),
-                media,
-            )
-        if raw[3] == 3 and ACK in self.capabilities and len(raw) == ACK_HEADER.size:
+            return PackedFrame(dict(type="audio", codec="s16le" if pcm else "opus",
+                                    sr=8000 if pcm else 16000, ch=1, frames=frames,
+                                    pts_ms=pts), size, media)
+        if raw[3] == 3 and len(raw) == ACK_HEADER.size:
             _, _, _, epoch, idx, played, buffered, device, space, code, flags, wait = ACK_HEADER.unpack(raw)
             stream = self.epochs.get(epoch)
-            if not stream or code >= len(ACK_TYPES) or flags & ~1 or idx > stream[1] or idx > 0x7FFFFFFF:
+            if not stream or not code or code >= len(ACK_TYPES) or flags & ~1 or idx > stream[1] or idx > 0x7FFFFFFF:
                 return None
             p = dict(
                 type="pb_ack",

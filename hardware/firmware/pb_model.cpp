@@ -87,24 +87,7 @@ bool parse_anim_frames(JsonVariantConst value, pb_model& out) {
       heap_caps_free(local);  // Selected element ownership moved to out.anim.
       continue;
     }
-    if (!item["phoneme_id"].isNull()) {
-      int duration = 0;
-      if (!item["phoneme_id"].is<const char*>() || !item["elements"].isNull() ||
-          !parse_nonnegative_int(item["ms"], duration)) return false;
-      pb_anim_frame* mouth = nullptr;
-      size_t mouth_count = 0;
-      const char* error = nullptr;
-      if (!face_assets_load_phoneme(item["phoneme_id"].as<const char*>(), duration,
-                                    mouth, mouth_count, error)) return false;
-      if (out.anim_count + mouth_count > PB_ANIM_FRAME_CAPACITY) {
-        pb_anim_frames_free(mouth, mouth_count);
-        return false;
-      }
-      memcpy(out.anim + out.anim_count, mouth, mouth_count * sizeof(pb_anim_frame));
-      out.anim_count += mouth_count;
-      heap_caps_free(mouth);  // Element ownership moved into out.anim.
-      continue;
-    }
+    if (!item["phoneme_id"].isNull()) return false;
     if (out.anim_count == PB_ANIM_FRAME_CAPACITY) return false;
     pb_anim_frame& frame = out.anim[out.anim_count++];
     if (!parse_nonnegative_int(item["ms"], frame.ms)) return false;
@@ -294,7 +277,6 @@ bool pb_model_from_json(const JsonDocument& doc, const uint8_t* media, size_t me
         return false;
       }
       memset(out.audio, 0, sizeof(pb_audio));
-      // Legacy voice_key metadata is ignored; mouth movement only uses PCM volume.
       out.audio->sr = out.sr;
       out.audio->ch = out.ch;
       if (out.fmt[0] != '\0') {
@@ -312,7 +294,7 @@ bool pb_model_from_json(const JsonDocument& doc, const uint8_t* media, size_t me
         return false;
       }
       if (out.audio->next_bin_len > 0) {
-        if (!media || media_len < (size_t)out.audio->next_bin_len) {
+        if (!media || media_len != (size_t)out.audio->next_bin_len) {
           err = "audio binary missing or short";
           pb_model_free(out);
           return false;

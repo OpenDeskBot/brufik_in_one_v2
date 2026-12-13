@@ -8,14 +8,17 @@ class DevicePreferenceUpdate:
     values: dict[str, bool | str]
 
     @classmethod
-    def from_values(cls, *, asr_auto_reply=None, live_service=None, camera_servo_auto_mode=None):
+    def from_values(cls, *, asr_auto_reply=None, idle_mode=None, camera_servo_auto_mode=None):
         values = {}
-        for field, raw in (("asr_auto_reply", asr_auto_reply), ("live_service", live_service)):
-            if raw is not None:
-                word = str(raw).strip().lower()
-                if word not in ("1", "true", "yes", "on", "0", "false", "no", "off"):
-                    raise ValueError(f"invalid {field}")
-                values[field] = word in ("1", "true", "yes", "on")
+        if asr_auto_reply is not None:
+            word = str(asr_auto_reply).strip().lower()
+            if word not in ("1", "true", "yes", "on", "0", "false", "no", "off"):
+                raise ValueError("invalid asr_auto_reply")
+            values["asr_auto_reply"] = word in ("1", "true", "yes", "on")
+        if idle_mode is not None:
+            if idle_mode not in ("off", "face", "full"):
+                raise ValueError("invalid idle_mode")
+            values["idle_mode"] = idle_mode
         if camera_servo_auto_mode is not None:
             mode = str(camera_servo_auto_mode).strip().lower()
             if mode not in ("", "off", "none", "follow", "follow_frontal", "gaze"):

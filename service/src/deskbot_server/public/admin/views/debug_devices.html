@@ -44,18 +44,9 @@
                      @change="cvOnVoiceAutoReplyChange($event)" />
               <span>自动应答（关=不触发 LLM/TTS 及任何自动下发）</span>
             </label>
-            <label class="cv-voice-auto-lbl dv-config-opt">
-              <input type="checkbox"
-                     :checked="cvLiveMode"
-                     :disabled="cvLiveModeSaving"
-                     @change="cvOnLiveModeChange($event)" />
-              <span>活体模式（关=禁止自动下发 wander/sleep/gaze 指令）</span>
-            </label>
           </div>
           <p v-if="cvVoiceAutoReplySaving" class="muted sm dv-config-saving">保存中…</p>
           <p v-if="cvVoiceAutoReplyErr" class="dv-err">{{ cvVoiceAutoReplyErr }}</p>
-          <p v-if="cvLiveModeSaving" class="muted sm dv-config-saving">保存中…</p>
-          <p v-if="cvLiveModeErr" class="dv-err">{{ cvLiveModeErr }}</p>
           <p class="muted sm dv-config-status">
             订阅：<span :class="['dv-status', debugEnabled && dpConnected ? 'ok' : 'bad']">{{ debugEnabled ? dpStatus : '未开始' }}</span>
             <span v-if="debugEnabled"> · 画面 {{ cvConnected ? '已连接' : cvStatus }}</span>
@@ -1836,9 +1827,6 @@
           cvVoiceAutoReply: true,
           cvVoiceAutoReplySaving: false,
           cvVoiceAutoReplyErr: "",
-          cvLiveMode: true,
-          cvLiveModeSaving: false,
-          cvLiveModeErr: "",
           _cvServoStatusTimer: null,
           _cvFpsTimer: null,
           _cvLastFpsSample: { ts: 0, count: 0 },
@@ -2511,45 +2499,6 @@
             this.cvVoiceAutoReplySaving = false;
           }
         },
-        async cvFetchLiveMode() {
-          this.cvLiveModeErr = "";
-          try {
-            const res = await deskbotFetch(this.httpBase + "/api/live_service?device_id=" + encodeURIComponent(this.selected), { cache: "no-store" });
-            const d = await res.json().catch(() => ({}));
-            if (!res.ok) throw new Error(d.error || ("HTTP " + res.status));
-            const en = d && d.ok ? this._cvCoerceAutoReplyEnabled(d.enabled) : null;
-            if (en !== null) this.cvLiveMode = en;
-          } catch (e) {
-            this.cvLiveModeErr = "读取活体模式开关失败：" + (e && e.message ? e.message : e);
-          }
-        },
-        async cvOnLiveModeChange(ev) {
-          const el = ev && ev.target;
-          const want = !!(el && el.checked);
-          const prev = this.cvLiveMode;
-          this.cvLiveMode = want;
-          this.cvLiveModeSaving = true;
-          this.cvLiveModeErr = "";
-          try {
-            const q = want ? "1" : "0";
-            const res = await deskbotFetch(this.httpBase + "/api/live_service?enabled=" + q + "&device_id=" + encodeURIComponent(this.selected), { cache: "no-store" });
-            const d = await res.json().catch(() => ({}));
-            if (!res.ok) throw new Error(d.error || ("HTTP " + res.status));
-            if (!d || !d.ok) throw new Error((d && d.error) || "bad response");
-            const en = this._cvCoerceAutoReplyEnabled(d.enabled);
-            if (en !== null) {
-              this.cvLiveMode = en;
-              if (el) el.checked = en;
-            }
-          } catch (e) {
-            this.cvLiveMode = prev;
-            if (el) el.checked = prev;
-            this.cvLiveModeErr = "保存活体模式开关失败：" + (e && e.message ? e.message : e);
-          } finally {
-            this.cvLiveModeSaving = false;
-          }
-        },
-
         ownedDeviceRows() {
           return Array.isArray(window.__OWNED_DEVICES__) ? window.__OWNED_DEVICES__ : [];
         },
@@ -5276,7 +5225,6 @@
         void this.cvFetchSavedProfiles();
         // 人脸跟随舵机由服务端 /asr_chat camera_frame + debug.camera_servo_auto_mode 下发
         void this.cvFetchVoiceAutoReply();
-        void this.cvFetchLiveMode();
         void this.cvFetchServoAutoMode();
         void this.exprScenesLoadForPreview();
         await this.spLoadFromFile();

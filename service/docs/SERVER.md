@@ -27,7 +27,7 @@
 |------|------|
 | `/robot-settings` | 机器人配置：选择外部 Agent、设置密钥、音色和机器人行为 |
 | `/home`、`/my/devices` | 工作台、绑定或切换设备 |
-| `/my/reminders`、`/my/memories` | 提醒列表、每日记录和人物资料 |
+| `/my/reminders`、`/my/memories` | 提醒列表、公共记忆和人物记忆 |
 | `/my/people`、`/my/media` | 人物档案和设备媒体库 |
 | `/expr`、`/flash` | 设计与安装表情包、选择和烧录已发布的 ROM |
 | `/advanced` | 账户设置 |
@@ -41,14 +41,14 @@
 
 | 路径 | 说明 |
 |------|------|
-| `/asr_chat?device_id=` | **生产设备**：语音、控制、回执与 PB 下行（当前只检查 `device_id`，尚无设备凭证校验） |
-| `/camera_uplink?device_id=` | 独立 JPEG 上行，不抢占主连接；当前只检查 device_id |
+| `/asr_chat?device_id=` | **生产设备**：语音、控制、回执与 PB 下行（校验设备签名） |
+| `/camera_uplink?device_id=` | 独立 JPEG 上行，不抢占主连接；独立签名握手 |
 | `/camera_view?device_id=&debug_token=` | 调试：JPEG 预览（控制台签发 debug_token + 设备归属） |
-| `/device_pipeline?role=subscriber&device_id=&debug_token=` | 调试：流水线事件（订阅侧 debug_token；生产者仅 `device_id`） |
+| `/device_pipeline?role=subscriber&device_id=&debug_token=` | 调试：流水线事件（订阅侧 debug_token；生产者使用设备签名） |
 
 ROM 可配置 HTTP/HTTPS 服务器地址（默认路径 `/api/device/bootstrap`）或自定义启动接口；对外主连接、相机和资源地址在 `server.device_bootstrap` 中配置，返回给 ROM。见设备协议中的 schema 2 示例。
 
-`device_id` 别名：`device` / `deviceid` / `id`。协议：[../docs/esp32_pb_protocol.md](../docs/esp32_pb_protocol.md)。
+设备参数使用 `device_id`。协议：[../docs/esp32_pb_protocol.md](../docs/esp32_pb_protocol.md)。
 
 默认 **`asr_chat_device_pb_only: true`**：语音播放采用 PB + Opus/PCM，控制和能力握手走同一主通道。
 
@@ -61,7 +61,7 @@ ROM 可配置 HTTP/HTTPS 服务器地址（默认路径 `/api/device/bootstrap`�
 | `/health` | 健康检查（免 Key） |
 | `/api/devices` | 在线设备列表 |
 
-**ESP32 设备 WS 仅需 `device_id`**；启动发现和表情包下载公开。受保护的设备 HTTP 接口走有效用户的 Web 会话或 `debug_token`，未认证返回 `401`，访问他人设备返回 `403`。
+**ESP32 设备 WS 需登记公钥和签名认证**；启动发现和表情包下载公开。受保护的设备 HTTP 接口走有效用户的 Web 会话或 `debug_token`，未认证返回 `401`，访问他人设备返回 `403`。
 
 ---
 
@@ -80,11 +80,9 @@ Flecket 保存的 Agent 管理基础人设、工具定义和音色。连接时�
 | `recognize_voiceprint` | 服务端 | 查询本轮声音的识别结果，不沿用上一轮姓名 |
 | `register_face` | 服务端 | 使用新鲜画面登记姓名；多人时必须指定 face_id |
 | `register_voiceprint` | 服务端 | 使用本轮声音样本登记姓名；无本轮样本时拒绝注册 |
-| `chat_search` | 服务端 | 按日期、人物、关键词查每日记录，支持完整分页 |
-| `chat_read` | 服务端 | 按真实事件 ID 读取原文和前后文 |
-| `person_read` | 服务端 | 列出人物或读取指定人物、分块和版本 |
-| `person_update` | 服务端 | 按用户发言来源整理或纠正资料，检查版本；临时状态带失效时间 |
-| `memory_forget` | 服务端 | 联动遗忘条目、来源及同轮记录，阻止重新整理恢复，重建对话连接 |
+| `memory_search` | 服务端 | 按关键词或分类查询本人有效条目，每页最多五条 |
+| `memory_save` | 服务端 | 按本人明确要求保存、修订或完成，修订时携带条目编号和人物版本 |
+| `memory_forget` | 服务端 | 按本人明确要求删除条目并重置会话 |
 | `schedule_task` | 服务端 | 一次性、周期性提醒 CRUD；创建和修改支持相对秒／分钟或五段 cron；列表支持 limit/offset 和 total/has_more |
 | `rom_volume` | ROM | get/set/adjust 实际扬声器音量，确认后同步设备设置 |
 | `media_list` | 服务端 | 查询本设备上传的音乐与图片 |
@@ -119,38 +117,35 @@ MOSS Live 继续提供直接语音桥接，以上 Agent 工具和主动提醒目
 | 文件 / 目录 | 说明 |
 |-------------|------|
 | `data/global/llm_system.txt` | 全局 LLM 人设模板 |
-| `memory/chat_YYYYMMDD.txt` | 按北京时间分日的发言、操作结果和播放回执 |
-| `memory/person_{name}.txt` | 基本信息、爱好、偏好、近期关注、任务、项目、健康与情绪；同名增加人物编号后缀 |
-| `memory/_memory_state.json` | 人物与识别档案映射、版本、处理进度、请求防重和遗忘标记 |
-| `memory/.pending.json` | 事务中断恢复文件；正常提交后删除 |
 | `tmp/` | LLM `read` / `write` 沙箱目录 |
 
 全局 SQLite：`data/opendesk.db`（用户、设备绑定、`scheduled_tasks`等表）。
 
-## 文件记忆
+## 记忆管理
 
-记忆运行时只读写设备文件。每日记录由服务端自动保存，独立于可能丢帧的网页转写订阅；最终转写保留原始轮次与条目标识，身份晚到时最多等待本轮结果，未知身份不归给镜头中的人。机器人生成文本标记为播放未确认，实际完成／中断另有回执记录；媒体安排成功与设备开始执行分别记录。
+升级时自动建表，新记忆从空白开始。旧 `device_memory`、JSON 和文本资料保留原样，不导入，不参与召回。已登记的人脸和声纹仍可用于识别。首次连接为每个未关联的识别档案建立空人物，不按姓名猜测归属。在 `/my/memories` 可把声纹或人脸关联到选定人物。改关联不搬运条目。
 
-每行是可读文字及 `\t# ` 后的机器元数据，事件 ID 可作为人物条目的来源。正文换行和制表符转义，防止伪造记录。通过管理页和工具修订；直接改可读部分不会替代机器元数据中的正文。
+设备主人可以管理人物记忆与公共记忆，查看已完成或到期项目，编辑有效期、重要性、内容，标记完成或删除。公开给同一设备所有人的信息才适合放入公共记忆。只有本轮声纹确认后才读取私人资料，单独看到人脸不会把该人的个人记忆当作说话人的背景。仅在开启见面问候和记忆关怀、间隔超过 30 分钟且只识别到一人时，允许根据该人此前的项目或最近关注跟进。每项至多一次，每设备每天至多两次。
 
-人物 ID 不随姓名变化，人脸和声纹档案关联该 ID。更名时更新人物文件名和别名；同名人物独立保存，登记工具可显式指定 `person_id`。本轮说话人可加载有效资料；仅被看见的人默认只加载基本信息。文件缺失、身份未知、过期状态不冒充确定事实，超预算的大条目不会阻断后续小条目。Flecket 在本轮和工具续答前重新读取资料；MOSS Live 经 `session.update` 更新背景，是否影响已经开始生成的本轮响应取决于上游时序。
+| 信息 | 默认有效期 | 到期处理 |
+| --- | --- | --- |
+| 基本信息、偏好、爱好、经历 | 长期 | 可手动指定期限 |
+| 情绪、健康、最近关注 | 1 天、7 天、14 天 | 立即停止召回，按小时清理 |
+| 任务、项目 | 30 天、90 天 | 停止召回，保留供主人复核 |
 
-后台规则保守提取明确的第一人称信息，跳过问题、假设和引述；复杂整理由 Agent 使用带来源的 `person_update` 完成，不另起本地模型管线。简单的同一事实纠正替代旧条目，迟到的旧来源不覆盖较新的修订。同一人尚未回答完的多段语音共同关联到修订来源，避免一句纠正被语音检测拆成两轮后只引用后半句；回答落盘后按对应轮次清除待关联片段，不清除后来到达的发言。来源扩展不改变工具请求的防重指纹。每项提取有请求防重与进度，重启可从每日记录恢复。任务和项目的记录只表示状态，不替代提醒工具的真实调度。
+任务记忆不触发提醒，需要提醒时使用 `schedule_task`。遗忘删除新系统中的指定记忆并使旧会话失效，不撤销身份登记，不清理旧资料、备份或上游服务历史。
 
-近期关注默认 14 天、任务／项目 30 天、健康 7 天、情绪 1 天后退出当前有效资料；这表示需要复核，不表示事情已完成或疾病已痊愈。健康与情绪保存为用户自述。
+默认开启自动整理，默认关闭健康与情绪记忆。用户转写仅在进程内短暂保留，最多 20 条、10 分钟。跳过过短、疑似凭证、问题和转述，按说话人积累 5 条、空闲约 35 秒或断开时在后台整理。明确记忆请求会提前触发。默认使用本地规则。可选设置 `DESKBOT_MEMORY_EXTRACTOR=system` 并配置系统文本模型 `llm`，此时会把候选发言和本人的部分已有条目交给所配模型，在启用前请确认数据使用范围。模型失败或等待超过 10 秒后回退到规则。
 
-写入按设备串行，跨进程文件锁保护单次文件事务；人物文件原子替换，恢复日志先落盘，读取前完成未提交事务。设备整体清空与文件操作在本项目单进程部署中互斥。保存结果与在线会话通知分离；通知失败不会把已经保存的资料报告成未保存。
+实时回复使用进程内快照，最多注入 300 字，不等待记忆提取。Flecket 本轮声纹等待上限 80 毫秒，迟到时可在后台补充归属。MOSS Live 通过 `session.update` 更新背景，已经生成的内容可能不受影响。请使用单进程服务。验证可运行以下命令。
 
-遗忘清理人物条目、被替代版本、对应原始记录及可关联的同轮回复，保留不含正文的排除标记。人物资料注入和历史工具读取会登记来源，后续回答继承当前连接已读过的来源；遗忘递归清理这些回答和播放记录，即使后续轮次的身份未知也不会留下可检索的副本。来源关联按回答保守处理，可能连同该回答的其他内容一起清理，但不据此删除后续独立的用户发言。旧会话和后台任务使用的记忆代次立即失效；客户端停止旧播放、清除人物上下文并请求重连，不向新会话重放旧记录。新版本之前没有来源关联的记录无法自动推断全部引用关系，可显式选择记录或遗忘整个人物。遗忘人物资料不等于撤销人脸／声纹登记；日志备份和上游服务自己的持久历史需要遵循各自的删除策略。
+```bash
+PYTHONPATH=src python -m pytest -q tests/test_file_memory.py
+PYTHONPATH=src python tools/benchmark_memory.py
+python tools/run_file_memory_browser.py
+```
 
-启动执行一次性旧数据迁移：SQLite `device_memory` 和旧 `user_memory.json` 导入“未归属”的人物文件，文件提交成功后删除旧来源，不双写，也不猜人物归属。迁移中断可重复；`device_memory` 表仅保留旧结构兼容用途。升级前备份数据库和设备目录，回退旧服务时应使用同一批备份，不能仅回退代码。
-
-管理页 `/my/memories` 提供人物和每日记录两个只读标签。选择姓名、人物 ID 或日期后，页面通过 `/app/api/memory/documents/{kind}` 读取当前绑定设备的文件原文。
-
-本地验证：`pytest -q tests/test_file_memory.py`；浏览器验证运行 `python tools/run_file_memory_browser.py`，需要 Node、Playwright 和 Chrome，可通过 `PLAYWRIGHT_MODULE` / `CHROME_PATH` 指定安装路径。测试使用临时数据和本机端口，不连接真实设备。
-
-服务器真实 Agent 验证使用 `PYTHONPATH=src .venv/bin/python tools/verify_file_memory_agent.py --audio /path/to/synthetic-wavs --report /tmp/file-memory-agent.json`。需提前准备 `enroll/remember/episode/load/recall/correct/forget/after_forget.wav` 八份单声道 16kHz PCM16 合成语音，并在具有既有 Agent、ASR 和声纹服务配置的服务目录执行。脚本创建隔离测试账号和设备，使用真实模型、实际记忆工具和正式 HTTP 登录接口；模拟 ROM 播放回执，不使用真实麦克风、摄像头或执行器。声纹依赖就绪后才开始，默认清理测试数据；`--keep-fixture` 仅供诊断，之后必须清理。该脚本通过独立校验进程调用部署代码，不覆盖设备 WebSocket 接入及物理播放验收。
-
+浏览器测试需要 Node、Playwright 和 Chrome，使用临时数据与本地端口。可选联调脚本 `tools/verify_file_memory_agent.py` 需要已配置的 Flecket、ASR、声纹服务和六段 16 kHz 单声道合成语音，使用独立测试设备，模拟 ROM 回执。
 
 ---
 

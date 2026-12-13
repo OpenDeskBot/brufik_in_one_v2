@@ -28,11 +28,8 @@ bool s_suffix_ready = false;
 char s_ws_active_id[8] = "builtin";
 bool s_ws_active_cached = false;
 
-void device_suffix_generate_and_persist(uint32_t previous_suffix = 0) {
+void device_suffix_generate_and_persist() {
   s_device_suffix = (uint32_t)(esp_random() % 9000u + 1000u);
-  if (s_device_suffix == previous_suffix) {
-    s_device_suffix = 1000u + (s_device_suffix - 1000u + 1u) % 9000u;
-  }
   Preferences prefs;
   if (prefs.begin(kDevPrefsNs, false)) {
     prefs.putUInt(kDeviceSuffixKey, s_device_suffix);
@@ -177,11 +174,6 @@ uint32_t nvs_get_device_suffix() {
   return s_device_suffix;
 }
 
-uint32_t nvs_reset_device_suffix() {
-  const uint32_t previous_suffix = nvs_get_device_suffix();
-  device_suffix_generate_and_persist(previous_suffix);
-  return s_device_suffix;
-}
 
 unsigned nvs_get_ap_offer_timeout_min_sec() { return kApOfferSecMin; }
 
@@ -217,12 +209,9 @@ bool nvs_set_ap_offer_timeout_sec(unsigned sec) {
 void nvs_device_factory_reset() {
   Preferences prefs;
   if (prefs.begin(kDevPrefsNs, false)) {
-    prefs.remove(kDeviceSuffixKey);
     prefs.putUChar(kApOfferSecKey, (uint8_t)kApOfferSecDefault);
     prefs.end();
   }
-  s_suffix_ready = false;
-  (void)nvs_get_device_suffix();
 }
 
 const char* nvs_ws_get_active_id() {

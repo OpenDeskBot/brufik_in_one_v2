@@ -5,14 +5,8 @@ from __future__ import annotations
 from fastapi import APIRouter, Request
 
 from deskbot_server.controller.decorators import access
-from deskbot_server.dao.device_mapper import (
-    get_auto_reply,
-    get_by_device_id,
-    get_camera_servo_auto_mode,
-    normalize_camera_servo_auto_mode,
-    set_auto_reply,
-    set_camera_servo_auto_mode,
-)
+from deskbot_server.dao.device_mapper import get_by_device_id
+from deskbot_server.service.device_preferences import preferences, update_preferences
 from deskbot_server.service.device_ws_service import DeviceWsService
 from deskbot_server.service.robot_capability import CapabilityError, RobotCapabilityService
 from deskbot_server.web.deps import RequireUser
@@ -40,11 +34,7 @@ def api_robot_settings_status(request: Request, user: RequireUser):
     try:
         device_id = get_current_device_id(request)
         status = _svc().get_external_status(device_id)
-        # 行为开关（设备级，落 devices 表）：自动回复 auto_reply / 人脸跟随 servo_mode
-        status["behavior"] = {
-            "auto_reply": get_auto_reply(device_id),
-            "follow_mode": get_camera_servo_auto_mode(device_id),
-        }
+        status["behavior"] = _behavior(preferences(device_id))
         from deskbot_server.service.conversation_service import conversation_status
         status["conversation"] = conversation_status(device_id)
         return jsonify({"ok": True, **status})
@@ -62,56 +52,47 @@ def api_speaker_status(request: Request, user: RequireUser):
     online = bool(entry and entry.ws is not None and not entry.stopped)
     return jsonify({
         "online": online,
-        "ready": online and "rom_tools_v1" in entry.capabilities,
+        "ready": online and entry.link is not None,
         "volume": device.volume if device else None,
     })
+
+
+def _behavior(settings):
+    return {
+        "auto_reply": settings["asr_auto_reply"],
+        "follow_mode": settings["camera_servo_auto_mode"],
+        "idle_mode": settings["idle_mode"],
+    }
 
 
 @router.post("/api/robot-settings/behavior")
 @access('user')
 async def api_robot_settings_behavior(request: Request, user: RequireUser):
-    """行为开关（机器人配置页顶部控制面板）：写 device 表 auto_reply / servo_mode，保存即生效。
-
-    body: {"auto_reply": bool?, "follow_mode": "follow"|"follow_frontal"|"gaze"|""?}，至少一项。
-    关闭 auto_reply 会连带清空 follow_mode（与设备调试页一致）；响应回传写后规范态。
-    """
+    """原子保存行为设置，待机和跟随变化无需重建语音会话。"""
     body = get_json(request) or {}
     device_id = get_current_device_id(request)
     if not device_id:
         return jsonify({"ok": False, "error": "请先在顶栏选择设备"}), 400
-    has_ar = body.get("auto_reply") is not None
-    has_fm = body.get("follow_mode") is not None
-    if not has_ar and not has_fm:
-        return jsonify({"ok": False, "error": "缺少 auto_reply / follow_mode 参数"}), 400
-    if has_ar:
-        raw = body.get("auto_reply")
-        if not isinstance(raw, bool):
-            return jsonify({"ok": False, "error": "invalid auto_reply; use true/false"}), 400
-        set_auto_reply(device_id, raw)  # False 会连带清空 servo_mode
-        from deskbot_server.service.conversation_service import conversation_provider
-        if conversation_provider(device_id) in {"moss-live", "flecket"}:
-            # Same reconnect boundary as provider switching; disabled means no
-            # upstream microphone or automatically generated MOSS audio.
-            hub = DeviceWsService.instance()
-            if hub and (ws := hub._get_ws(device_id)):
-                await hub._close_old_connection(device_id, ws)
-    if has_fm:
-        raw = str(body.get("follow_mode") or "").strip()
-        norm = normalize_camera_servo_auto_mode(raw)
-        if raw and not norm:
-            return jsonify(
-                {"ok": False, "error": "invalid follow_mode; use follow, follow_frontal, gaze or empty"}
-            ), 400
-        set_camera_servo_auto_mode(device_id, norm)
-    return jsonify(
-        {
-            "ok": True,
-            "behavior": {
-                "auto_reply": get_auto_reply(device_id),
-                "follow_mode": get_camera_servo_auto_mode(device_id),
-            },
-        }
-    )
+    if not isinstance(body, dict) or not body or body.keys() - {"auto_reply", "follow_mode", "idle_mode"}:
+        return jsonify({"ok": False, "error": "请指定 auto_reply、follow_mode 或 idle_mode"}), 400
+    if "auto_reply" in body and not isinstance(body["auto_reply"], bool):
+        return jsonify({"ok": False, "error": "invalid auto_reply"}), 400
+    if "follow_mode" in body and body["follow_mode"] not in ("", "follow", "follow_frontal", "gaze"):
+        return jsonify({"ok": False, "error": "invalid follow_mode"}), 400
+    if "idle_mode" in body and body["idle_mode"] is None:
+        return jsonify({"ok": False, "error": "invalid idle_mode"}), 400
+    try:
+        settings = update_preferences(device_id, asr_auto_reply=body.get("auto_reply"),
+                                      camera_servo_auto_mode=body.get("follow_mode"), idle_mode=body.get("idle_mode"))
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    hub = DeviceWsService.instance()
+    entry = hub._devices.get(device_id) if hub else None
+    if entry and entry.link:
+        entry.link.follow = bool(settings["camera_servo_auto_mode"])
+        entry.link.idle_mode = settings["idle_mode"]
+        entry.link.refresh(restart="auto_reply" in body)
+    return jsonify({"ok": True, "behavior": _behavior(settings)})
 
 
 @router.post("/api/robot-settings/conversation")

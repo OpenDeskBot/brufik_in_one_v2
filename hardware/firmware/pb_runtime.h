@@ -2,6 +2,10 @@
 
 #include <Arduino.h>
 #include "pb_model.h"
+#include "local_idle_policy.h"
+
+void pb_runtime_set_idle(IdleMode mode, bool absent);
+void pb_runtime_clear_presence();
 
 /**
  * pb v2 下行：解析帧队列 → 直接分发到 speaker/display/head → ack 泵。

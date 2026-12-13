@@ -46,7 +46,7 @@ def _round(content: str = "", tool_calls: list | None = None, raw: dict | None =
 
 
 def test_complete_llm_with_tool_loop_two_rounds(temp_db):
-    """原生双轮：工具轮（tool_calls=memory_add）执行后回灌，收尾轮 content 即最终 envelope。"""
+    """原生双轮：工具轮（tool_calls=schedule_task）执行后回灌，收尾轮 content 即最终 envelope。"""
     from deskbot_server.service.application.chat_flow import complete_llm_with_tool_loop
 
     round1_raw = {
@@ -55,29 +55,29 @@ def test_complete_llm_with_tool_loop_two_rounds(temp_db):
                 "role": "assistant",
                 "content": "",
                 "tool_calls": [{"id": "c1", "type": "function",
-                                "function": {"name": "memory_add", "arguments": json.dumps({"text": "喜欢猫"})}}],
+                                "function": {"name": "schedule_task", "arguments": json.dumps({"action": "list"})}}],
             }
         }]
     }
-    answer2 = _env("已记住你喜欢猫")
+    answer2 = _env("没有提醒")
     round2_raw = {"choices": [{"message": {"role": "assistant", "content": answer2}}]}
 
     chat = AsyncMock()
     chat.llm_tool_round = AsyncMock(
         side_effect=[
-            _round(tool_calls=[{"id": "c1", "name": "memory_add", "arguments": json.dumps({"text": "喜欢猫"})}],
+            _round(tool_calls=[{"id": "c1", "name": "schedule_task", "arguments": json.dumps({"action": "list"})}],
                    raw=round1_raw),
             _round(content=answer2, raw=round2_raw),
         ]
     )
 
     async def _run():
-        return await complete_llm_with_tool_loop(chat, "记住我喜欢猫", device_id="deskbot_a", request_id="req1")
+        return await complete_llm_with_tool_loop(chat, "我的提醒有哪些", device_id="deskbot_a", request_id="req1")
 
     turn = asyncio.run(_run())
-    assert turn.parsed["reply"] == "已记住你喜欢猫"
+    assert turn.parsed["reply"] == "没有提醒"
     assert len(turn.tools) == 1
-    assert turn.tools[0]["tool"] == "memory_add"
+    assert turn.tools[0]["tool"] == "schedule_task"
     assert len(turn.tool_results) == 1
     assert turn.tool_results[0]["ok"] is True
     assert chat.llm_tool_round.call_count == 2
@@ -86,7 +86,7 @@ def test_complete_llm_with_tool_loop_two_rounds(temp_db):
     # 逐次 LLM 调用明细：两次调用都要记录模型/耗时/结果
     assert len(turn.llm_calls) == 2
     assert [c["n"] for c in turn.llm_calls] == [1, 2]
-    assert turn.llm_calls[0]["text"] == "[tool_calls: memory_add]"  # 工具轮 content 空 → 摘要占位
+    assert turn.llm_calls[0]["text"] == "[tool_calls: schedule_task]"  # 工具轮 content 空 → 摘要占位
     assert turn.llm_calls[1]["text"] == answer2
     for call in turn.llm_calls:
         assert call["ms"] >= 0

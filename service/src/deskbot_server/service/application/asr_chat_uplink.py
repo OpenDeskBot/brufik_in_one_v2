@@ -1,7 +1,7 @@
 """``/asr_chat`` 打包帧：``u32be(json_len) + json_utf8 + optional_binary``。
 
 与固件 ``PackedFrame`` / ``parse_packed_frame`` / ``send_packed_bin`` 对称。
-服务端仍兼容旧上行：裸 audio / TEXT+BIN。
+用于控制消息和带轨道的 PB 数据。
 """
 
 from __future__ import annotations
@@ -39,7 +39,7 @@ def pack_ws_downlink_frame(text: str, media: bytes | Sequence[bytes] | None = No
 
 
 def parse_packed_frame(data: bytes) -> PackedFrame | None:
-    """解析打包 BIN 为 PackedFrame；失败返回 None（不打日志，便于走旧路径）。"""
+    """解析打包 BIN 为 PackedFrame；失败返回 None。"""
     if data is None or len(data) < 4:
         return None
     json_len = int.from_bytes(data[0:4], "big", signed=False)
@@ -58,14 +58,3 @@ def parse_packed_frame(data: bytes) -> PackedFrame | None:
         return None
     media = data[4 + json_len :]
     return PackedFrame(doc=doc, bin_len=len(media), bin=media)
-
-
-def coerce_audio_flush(data: dict[str, Any]) -> bool:
-    """audio JSON 上的 ``flush:1``：本包喂完后做 Silero flush。"""
-    raw = data.get("flush")
-    if raw in (1, True, "1"):
-        return True
-    try:
-        return int(raw) == 1
-    except (TypeError, ValueError):
-        return False

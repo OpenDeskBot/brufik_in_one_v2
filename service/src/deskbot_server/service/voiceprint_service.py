@@ -22,18 +22,13 @@ from typing import Any
 
 from deskbot_server.client.voice.vpr_http_client import VprHttpClient, VprHttpError
 from deskbot_server.service.application import voice_snapshot_cache as snap
-from deskbot_server.service.voice_profile_service import (
-    VOICE_DESCRIPTOR_KIND,
-    find_voice_by_similarity,
-    load_voice_profiles,
-    upsert_voice_profile,
-)
+from deskbot_server.service.voice_profile_service import find_voice_by_similarity, load_voice_profiles
 from deskbot_server.utils.singleton import SingletonMeta
 
 logger = logging.getLogger("deskbot-server")
 
-# _run_asr_turn 等待单句识别的预算：超时本轮不带名字（快照稍后补写，供下轮/展示）
-VOICEPRINT_WAIT_BUDGET_S = 3.0
+# 实时回复只短暂等本轮识别。延迟结果不可作为下一轮的身份。
+VOICEPRINT_WAIT_BUDGET_S = 0.08
 # 引擎降级日志节流：同一设备 60s 内至多打一条 info（防引擎长时间停机刷屏）
 _DEGRADED_LOG_INTERVAL_S = 60.0
 _KNOWN_SOFT_ERROR_CODES = ("AUDIO_TOO_SHORT", "INVALID_AUDIO")
@@ -74,7 +69,11 @@ def build_voiceprint_runtime(config: dict[str, Any]) -> VoiceprintRuntime:
 
     logger.info(
         "[vpr] mode=%s external_url=%s timeout_s=%.1f identity_threshold=%.2f sample_max_age_s=%.0f",
-        mode, external_url, external_timeout_s, ist, sample_max_age_s,
+        mode,
+        external_url,
+        external_timeout_s,
+        ist,
+        sample_max_age_s,
     )
     return VoiceprintRuntime(
         mode=mode,
@@ -140,6 +139,7 @@ class VoiceprintService(metaclass=SingletonMeta):
         pcm_bytes: bytes,
         sample_rate: int = 16000,
         request_id: str | None = None,
+        voiced_ms: int | None = None,
     ) -> None:
         """VAD 出句后识别说话人并写快照终态。永不抛异常（不进对话链路）。
 
@@ -157,18 +157,21 @@ class VoiceprintService(metaclass=SingletonMeta):
             self._inflight[dev] = current  # 强引用，防 GC
         try:
             async with lock:
-                await self._identify_locked(dev, pcm_bytes=pcm_bytes, sample_rate=sample_rate, request_id=request_id)
+                from deskbot_server.service.recognition_stats import record
+
+                await self._identify_locked(
+                    dev, pcm_bytes=pcm_bytes, sample_rate=sample_rate, request_id=request_id, voiced_ms=voiced_ms
+                )
+                result = snap.get_voice_snapshot(dev)
+                if result and result.get("state") in ("found", "unknown"):
+                    sid = result.get("profile_id")
+                    record(dev, "voice", [sid] if sid else [], result.get("elapsed_ms") or 0)
         finally:
             if current is not None and self._inflight.get(dev) is current:
                 self._inflight.pop(dev, None)
 
     async def _identify_locked(
-        self,
-        device_id: str,
-        *,
-        pcm_bytes: bytes,
-        sample_rate: int,
-        request_id: str | None,
+        self, device_id: str, *, pcm_bytes: bytes, sample_rate: int, request_id: str | None, voiced_ms: int | None
     ) -> None:
         client = self._client
         runtime = self._runtime
@@ -192,24 +195,37 @@ class VoiceprintService(metaclass=SingletonMeta):
             return
 
         # embedding 抽出成功（无论是否匹配）都入样本槽，供 register_voiceprint 建档
-        snap.store_voice_sample(device_id, req, embedding)
+        snap.store_voice_sample(device_id, req, embedding, voiced_ms=voiced_ms)
         try:
-            profiles = load_voice_profiles(device_id=device_id)
+            profiles = await asyncio.to_thread(load_voice_profiles, device_id=device_id)
         except Exception:  # noqa: BLE001 - 档案读取失败按未匹配处理
             profiles = []
-        best, sim = find_voice_by_similarity(
-            profiles, embedding, threshold=runtime.identity_similarity_threshold
-        )
+        best, sim = find_voice_by_similarity(profiles, embedding, threshold=runtime.identity_similarity_threshold)
+        if best is not None:
+            from deskbot_server.dao.memory_store import cached
+            from deskbot_server.service.voice_profile_service import voice_cosine_similarity
+
+            snapshot = cached(device_id)
+
+            def owner(row):
+                key = "voice:" + str(row["id"])
+                return snapshot.identities.get(key, key) if snapshot else key
+
+            ambiguous = any(
+                owner(row) != owner(best) and voice_cosine_similarity(embedding, row["descriptor"]) >= sim - 0.05
+                for row in profiles
+            )
+            if ambiguous or (voiced_ms is not None and voiced_ms < 1000 and sim < 0.65):
+                best = None
         if best is None:
             snap.finish_identification(device_id, seq, state=snap.STATE_UNKNOWN)
             logger.debug("[vpr] 未匹配已知声纹 device_id=%s req=%s best_sim=%.3f", device_id, req, sim)
             return
         name = str(best.get("name") or "").strip() or "未知"
-        snap.finish_identification(device_id, seq, state=snap.STATE_FOUND, name=name, score=sim, profile_id=best.get("id"))
-        logger.info(
-            "[vpr] 说话人识别 device_id=%s req=%s name=%s sim=%.3f",
-            device_id, req, name, sim,
+        snap.finish_identification(
+            device_id, seq, state=snap.STATE_FOUND, name=name, score=sim, profile_id=best.get("id")
         )
+        logger.info("[vpr] 说话人识别 device_id=%s req=%s name=%s sim=%.3f", device_id, req, name, sim)
 
     def _log_degraded(self, device_id: str, message: str) -> None:
         """引擎降级日志节流：同设备 60s 内只打一条（防长时间停机刷屏）。"""
@@ -224,19 +240,24 @@ class VoiceprintService(metaclass=SingletonMeta):
     # ----- 档案 -----
 
     def register_voice_embedding(
-        self, name: str, embedding: list[float], *, device_id: str | None = None
+        self,
+        name: str,
+        embedding: list[float],
+        *,
+        device_id: str | None = None,
+        person_id=None,
+        expected_epoch=None,
+        link_memory=True,
     ) -> dict[str, Any]:
-        """将说话人 embedding 写入声纹档案（device 维度），返回 profile dict。"""
-        dev = str(device_id or "").strip()
-        if not dev:
-            raise ValueError("device_id required")
-        name = str(name or "").strip()
-        if not name:
-            raise ValueError("name required")
-        if not isinstance(embedding, list) or len(embedding) < 64:
-            raise ValueError("embedding required (256 维声纹向量)")
-        rt = self._runtime
-        merge_threshold = 0.85 if rt is None else max(0.85, rt.identity_similarity_threshold)
-        profile = upsert_voice_profile(dev, name=name, descriptor=list(embedding), merge_threshold=merge_threshold)
-        logger.info("[vpr] 声纹档案写入 device_id=%s name=%s id=%s kind=%s", dev, name, profile.get("id"), VOICE_DESCRIPTOR_KIND)
-        return profile
+        from deskbot_server.service.people_service import enroll
+
+        return enroll(
+            str(device_id or "").strip(),
+            "voice",
+            name,
+            embedding,
+            self.runtime.identity_similarity_threshold,
+            person_id=person_id,
+            expected_epoch=expected_epoch,
+            link_memory=link_memory,
+        )

@@ -167,35 +167,19 @@ class CameraFaceService(metaclass=SingletonMeta):
     # ----- 档案：embedding 查 / 写 -----
 
     def register_face_embedding(
-        self, name: str, embedding: list[float], *, device_id: str | None = None
+        self, name: str, embedding: list[float], *, device_id: str | None = None,
+        person_id=None, expected_epoch=None, link_memory=True,
     ) -> dict[str, Any]:
-        """将 embedding 写入 ``face_profiles``，并刷新 tracker。"""
-        from deskbot_server.dao.camera_face_config_store import load_camera_face_cfg_file
-        from deskbot_server.service.application.face_tracker import reload_all_trackers
-        from deskbot_server.service.face_profile_service import upsert_profile
+        from deskbot_server.service.people_service import enroll
 
-        name = str(name or "").strip()
-        if not name:
-            raise ValueError("name required")
-        if not isinstance(embedding, list) or len(embedding) < 4:
-            raise ValueError("embedding required")
-        try:
-            vec = [float(x) for x in embedding]
-        except (TypeError, ValueError) as exc:
-            raise ValueError("embedding must be float vector") from exc
-
-        cfg = load_camera_face_cfg_file(device_id=device_id) or {}
-        merge_thr = float(cfg.get("identity_similarity_threshold", self.runtime.identity_similarity_threshold))
-        profile = upsert_profile(str(device_id or ""), name=name, descriptor=vec, merge_threshold=merge_thr)
-        reload_all_trackers()
-        return {
-            "id": int(profile["id"]),
-            "person_id": int(profile["id"]),
-            "name": str(profile["name"]),
-            "descriptor_kind": str(profile.get("descriptor_kind") or ""),
-        }
+        return enroll(str(device_id or "").strip(), "face", name, embedding,
+                      self.runtime.identity_similarity_threshold, person_id=person_id,
+                      expected_epoch=expected_epoch, link_memory=link_memory)
 
     # ----- 视频流订阅 / 抓拍 -----
+
+    def has_viewers(self, device_id: str) -> bool:
+        return any(not target or target == device_id for target, _ in self._video_subs.values())
 
     async def subscribe_video_stream(
         self, conn_id: str, callback: VideoStreamCallback, *, device_id: str | None = None
@@ -452,6 +436,9 @@ class CameraFaceService(metaclass=SingletonMeta):
             tagged = tracker.assign_ids(list(faces or []))
             # 随帧记录识别耗时（实验台「视觉」气泡展示；含无人脸帧）
             update_device_faces(device_id, tagged, detect_ms=int(round(infer_ms)) if infer_ms > 0 else None)
+            if tagged:
+                from deskbot_server.service.recognition_stats import record
+                record(device_id, "face", [face["id"] for face in tagged if face.get("id")], infer_ms)
             detect = analyze_face_detections(tagged)
         except Exception as exc:
             logger.warning("[%s] 人脸后处理失败 device_id=%s: %s", log_channel, device_id, exc)
@@ -460,30 +447,14 @@ class CameraFaceService(metaclass=SingletonMeta):
 
         if not detect or not detect.get("landmarks"):
             clear_face_analysis(device_id)
-            try:
-                from deskbot_server.service.live_service import LiveService
-
-                LiveService().on_face_lost(device_id)
-            except Exception:
-                pass
             await self.try_emit_video_frame(device_id, frame_bytes, meta=self._preview_meta(frame_source=frame_source))
             return
 
         note_face_analysis(device_id, detect)
         try:
             from deskbot_server.controller.runtime import get_runtime
-            from deskbot_server.service.live_service import LiveService
 
-            runtime = get_runtime()
-            live = LiveService()
-            from deskbot_server.dao.device_mapper import get_auto_reply, get_camera_servo_auto_mode
-            mode = get_camera_servo_auto_mode(device_id)
-            if mode == "gaze" and get_auto_reply(device_id):
-                await live.on_face_tick(device_id, detect)
-            else:
-                live.on_face_lost(device_id)
-            if mode and not live.owns_face_tracking(device_id):
-                await camera_servo_follower_tick(runtime.device_ws, device_id, detect)
+            await camera_servo_follower_tick(get_runtime().device_ws, device_id, detect)
         except RuntimeError:
             # 独立的人脸配置/测试路径没有完整应用运行时，跳过设备下发。
             pass
@@ -506,7 +477,7 @@ async def capture_camera_for_device_async(
     device_ws: Any = None,
     wait_timeout_s: float = _DEFAULT_WAIT_TIMEOUT_S,
 ) -> dict[str, Any]:
-    """异步抓拍：临时订阅视频流取一帧后取消订阅（相机恒按默认帧率上行，无 fps 提升）。"""
+    """异步抓拍：临时订阅触发相机按需上行，取一帧后取消订阅。"""
     dev = str(device_id or "").strip()
     if not dev:
         return {"ok": False, "error": "缺少 device_id"}

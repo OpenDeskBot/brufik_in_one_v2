@@ -4,8 +4,8 @@ from __future__ import annotations
 
 import asyncio
 
-from deskbot_server.service.llm_tools_schema import NATIVE_TOOL_NAMES_BATCH1, build_native_tool_schemas
 from deskbot_server.service.application.llm_tool_runner import execute_llm_tools
+from deskbot_server.service.llm_tools_schema import NATIVE_TOOL_NAMES_BATCH1, build_native_tool_schemas
 
 
 def _names(**kw: object) -> list[str]:
@@ -21,10 +21,10 @@ def test_say_only_on_first_tool_round():
 
 def test_say_appended_keeps_batch1_prefix_and_export():
     first = _names(is_tool_round=True)
-    assert first[:6] == NATIVE_TOOL_NAMES_BATCH1
+    assert first[:len(NATIVE_TOOL_NAMES_BATCH1)] == NATIVE_TOOL_NAMES_BATCH1
     assert first[-1] == "say"  # 附在末尾，不改既有顺序
     assert NATIVE_TOOL_NAMES_BATCH1 == [
-        "memory_add", "memory_delete", "schedule_task", "webfetch", "websearch", "session",
+        "schedule_task", "webfetch", "websearch", "session",
     ]
 
 
@@ -38,8 +38,9 @@ def test_say_schema_contract():
     assert "单独调用" in fn["description"]
 
 
-def test_runner_say_returns_text_without_side_effect():
+def test_runner_say_returns_text_without_side_effect(monkeypatch):
     """与真工具同时调用：say 立即回哨兵（文本回传调用方），不阻塞、不下发。"""
+    monkeypatch.setattr("deskbot_server.service.application.llm_tool_runner.websearch", lambda *a, **kw: {"ok": True})
     results = asyncio.run(
         execute_llm_tools(
             [{"tool": "say", "text": "我帮你查一下"}, {"tool": "websearch", "query": "天气"}],

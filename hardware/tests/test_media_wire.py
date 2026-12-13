@@ -1,6 +1,5 @@
 """Cross-language envelope vectors and strict C++ bounds checks."""
 
-import json
 import struct
 import subprocess
 import tempfile
@@ -13,20 +12,63 @@ FW = Path(__file__).resolve().parents[1] / "firmware"
 class MediaWireTest(unittest.TestCase):
     @unittest.skipUnless((FW.parent / ".pio/libdeps/seeed_xiao_esp32s3/ArduinoJson/src").is_dir(),
                          "host ArduinoJson unavailable")
-    def test_device_hello_for_new_and_legacy_offers(self):
+    def test_state_requires_an_unambiguous_mic_gate(self):
         code = r"""
 #include "media_handshake.h"
-#include <iostream>
+#include "reset_confirmation.h"
+#include <cassert>
 int main() {
-  for (const char* offer : {R"({"type":"ready","media_profile":1})", R"({"type":"ready"})",
-                            R"({"type":"ready","media_profile":2})"}) {
-    JsonDocument ready, hello;
-    if (deserializeJson(ready, offer)) return 1;
-    media_wire::device_hello(hello, media_wire::offers_profile(ready.as<JsonObjectConst>()), 8765, "face123");
-    std::string json;
-    serializeJson(hello, json);
-    std::cout << json << std::endl;
-  }
+  ResetConfirmation confirm;
+  assert(!confirm.consume(0, "10000000"));
+  assert(confirm.begin(1, 0)==10000000);
+  assert(!confirm.consume(60001, "10000000"));
+  assert(confirm.begin(0xfffffff0, 1234)==10001234);
+  assert(!confirm.consume(1, "10001234X"));
+  assert(confirm.consume(2, "10001234"));
+  assert(!confirm.consume(3, "10001234"));
+  confirm.begin(100, 0);
+  for(int i=0;i<5;++i) assert(!confirm.consume(101, ""));
+  assert(!confirm.consume(102, "10000000"));
+  JsonDocument doc;
+  media_wire::State state;
+  auto decode = [&]() { return media_wire::decode_state(doc.as<JsonObjectConst>(), state); };
+  doc["type"]="ready";
+  assert(!decode());
+  doc["type"]="state";
+  doc["conversation"]="disabled"; doc["mic"]=0; doc["camera_ms"]=0; doc["barge_pcm"]=false;
+  assert(!decode());
+  doc["absent"]=false;
+  doc["idle_mode"]="invalid";
+  assert(!decode());
+  doc["idle_mode"]="off";
+  assert(decode() && !state.mic && !state.camera_ms && state.idle_mode==IdleMode::off);
+  doc["claim_code"]=88888888;
+  assert(decode() && state.claim_code==88888888);
+  doc["claim_code"]=123;
+  assert(!decode());
+  doc["claim_code"]=88888888; doc["camera_ms"]=500;
+  assert(!decode());
+  doc["camera_ms"]=0; doc.remove("claim_code");
+  doc["idle_mode"]="face";
+  assert(decode() && state.idle_mode==IdleMode::face);
+  doc["absent"]=true;
+  assert(!decode());
+  doc["absent"]=false;
+  doc["mic"]=2;
+  assert(!decode());
+  doc["conversation"]="ready"; doc["barge_pcm"]=true; doc["camera_ms"]=500;
+  assert(decode() && state.mic==2 && state.raw && state.camera_ms==500);
+  doc["absent"]=true; doc["idle_mode"]="full";
+  assert(decode() && state.absent && state.idle_mode==IdleMode::full);
+  doc["absent"]=false;
+  doc["camera_ms"]=1;
+  assert(!decode());
+  doc["mic"]=0; doc["camera_ms"]=0;
+  assert(!decode());
+  doc["conversation"]="error";
+  assert(!decode());
+  doc["barge_pcm"]=false;
+  assert(decode() && !state.mic && !state.raw);
 }
 """
         with tempfile.TemporaryDirectory() as tmp:
@@ -34,17 +76,7 @@ int main() {
             includes = FW.parent / ".pio/libdeps/seeed_xiao_esp32s3/ArduinoJson/src"
             subprocess.run(["c++", "-std=c++17", "-I" + str(FW), "-I" + str(includes),
                             "-x", "c++", "-", "-o", str(binary)], input=code, text=True, check=True)
-            modern, legacy, unknown = [
-                json.loads(line) for line in subprocess.check_output([str(binary)], text=True).splitlines()
-            ]
-        core = {"pb_stream_v1", "pb_epoch_v1", "pb_playback_progress_v1",
-                "pb_compact_v1", "audio_bin_v1", "ack_bin_v1"}
-        assert modern["media_profile"] == 1 and "media_profile" not in legacy
-        assert core.isdisjoint(modern["capabilities"])
-        assert set(legacy["capabilities"]) == core.union(modern["capabilities"])
-        assert legacy == unknown
-        assert modern["boot_id"] == legacy["boot_id"] == 8765
-        assert modern["anim_version"] == legacy["anim_version"] == "face123"
+            subprocess.run([str(binary)], check=True)
 
     def test_cpp_matches_python_vectors_and_rejects_bad_headers(self):
         audio = (

@@ -45,8 +45,8 @@ def owned_by_active_user(device_id: str, user_id: str) -> bool:
 
 @db_insert(
     """
-    INSERT INTO devices (id, device_id, owner_user_id, display_name, volume, fps, version, auto_reply, servo_mode, live_mode, asr_provider, tts_provider, decision_llm_provider, conversation_provider, claimed_at, created_at)
-    VALUES (:uid, :device_id, :user_id, :display_name, :volume, :fps, :version, 1, '', 1, '', '', '', 'flecket', datetime('now'), datetime('now'))
+    INSERT INTO devices (id, device_id, owner_user_id, display_name, volume, fps, version, auto_reply, servo_mode, idle_mode, asr_provider, tts_provider, decision_llm_provider, conversation_provider, claimed_at, created_at)
+    VALUES (:uid, :device_id, :user_id, :display_name, :volume, :fps, :version, 1, '', 'full', '', '', '', 'flecket', datetime('now'), datetime('now'))
     """,
     id_param="uid",
 )
@@ -64,9 +64,9 @@ def insert(
 
 @db_insert(
     """INSERT INTO devices
-    (id, device_id, display_name, volume, fps, auto_reply, servo_mode, live_mode,
+    (id, device_id, display_name, volume, fps, auto_reply, servo_mode, idle_mode,
      asr_provider, tts_provider, decision_llm_provider, conversation_provider, created_at)
-    VALUES (:uid, :device_id, :device_id, 80, 10, 1, '', 1, '', '', '', 'flecket', datetime('now'))
+    VALUES (:uid, :device_id, :device_id, 80, 10, 1, '', 'full', '', '', '', 'flecket', datetime('now'))
     ON CONFLICT(device_id) DO NOTHING""",
     id_param="uid",
 )
@@ -96,11 +96,6 @@ def update_volume(device_id: str, volume: int) -> int:
     """更新设备音量。"""
 
 
-@db_update("UPDATE devices SET device_id = :new_device_id WHERE device_id = :old_device_id")
-def update_device_id(old_device_id: str, new_device_id: str) -> int:
-    """重置设备 ID（随机后缀变更）。"""
-
-
 @db_update("UPDATE devices SET auto_reply = :auto_reply WHERE device_id = :device_id")
 def update_auto_reply(device_id: str, auto_reply: bool) -> int:
     """更新自动应答开关。"""
@@ -111,9 +106,9 @@ def update_servo_mode(device_id: str, servo_mode: str) -> int:
     """更新舵机跟随模式。"""
 
 
-@db_update("UPDATE devices SET live_mode = :live_mode WHERE device_id = :device_id")
-def update_live_mode(device_id: str, live_mode: bool) -> int:
-    """更新活体模式开关。"""
+@db_update("UPDATE devices SET idle_mode = :idle_mode WHERE device_id = :device_id")
+def update_idle_mode(device_id: str, idle_mode: str) -> int:
+    """更新本地待机模式。"""
 
 
 @db_update("UPDATE devices SET asr_provider = :asr_provider WHERE device_id = :device_id")
@@ -244,11 +239,6 @@ def get_llm_param(device_id: str) -> dict:
     return parsed if isinstance(parsed, dict) else {}
 
 
-@db_update("UPDATE devices SET owner_user_id=NULL, claimed_at=NULL WHERE device_id=:device_id AND owner_user_id=:user_id")
-def release_owner(device_id: str, user_id: str) -> int:
-    """删除设备绑定。"""
-
-
 # ────────────────────────── 调试偏好（原 debug_prefs_store）──────────────────────────
 
 _VALID_SERVO_AUTO_MODES = frozenset({"", "follow", "follow_frontal", "gaze"})
@@ -281,12 +271,3 @@ def set_camera_servo_auto_mode(device_id: str, mode: object) -> str:
     norm = normalize_camera_servo_auto_mode(mode)
     update_servo_mode(device_id, norm)
     return norm
-
-
-def get_live_mode(device_id: str) -> bool:
-    dev = get_by_device_id(device_id)
-    return bool(dev.live_mode) if dev else True
-
-
-def set_live_mode(device_id: str, enabled: bool) -> None:
-    update_live_mode(device_id, bool(enabled))

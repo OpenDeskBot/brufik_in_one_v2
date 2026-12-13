@@ -6,26 +6,6 @@ from types import SimpleNamespace
 
 import pytest
 
-from deskbot_server.service.application.uplink_preview import split_uplink_preview
-
-
-def test_processed_opus_is_unchanged_by_raw_trailer():
-    opus = b'\x03\x00abc\x04\x00defg'
-    raw = b'\x0a\x00' * 320
-    assert split_uplink_preview({'raw_bytes': 640, 'opus_bytes': len(opus), 'raw_sr': 8000}, opus + raw) == (opus, raw)
-    assert split_uplink_preview({}, opus) == (opus, b'')
-
-
-@pytest.mark.parametrize('change', [
-    {'raw_bytes': 642}, {'raw_bytes': 3}, {'raw_sr': 16000}, {'opus_bytes': 0}, {'opus_bytes': 10},
-])
-def test_corrupt_trailer_cannot_be_mistaken_for_opus(change):
-    header = {'raw_bytes': 640, 'opus_bytes': 4, 'raw_sr': 8000}
-    header.update(change)
-    with pytest.raises(ValueError):
-        split_uplink_preview(header, b'opus' + b'\0' * 640)
-
-
 def test_confirmed_interruption_retains_raw_followup_instead_of_processed_echo():
     from deskbot_server.service.pipeline.audio import ConnectionSession
     class Vad:

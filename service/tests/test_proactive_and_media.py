@@ -16,7 +16,6 @@ from tests.test_robot_performance import catalog as catalog
 def test_speech_on_rom_with_device_tools_stops_media_without_reconnecting(catalog, monkeypatch):
     async def run():
         value, hub, entry, bridge, _, worker = await live_bridge(monkeypatch)
-        entry.capabilities.add("rom_tools_v1")
         commands = []
 
         async def send(raw):

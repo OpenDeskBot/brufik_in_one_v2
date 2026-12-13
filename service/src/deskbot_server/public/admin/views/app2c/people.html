@@ -1,80 +1,148 @@
 {% extends "base_2c.html" %}
 {% block page_title %}认识的人 · 小歪{% endblock %}
-{% block extra_head %}<script src="{{ url_for('static', filename='vendor/vue.global.prod.min.js') }}"></script>{% endblock %}
+{% block extra_head %}
+<script src="{{ url_for('static', filename='vendor/vue.global.prod.min.js') }}"></script>
+<style>
+#peopleApp [v-cloak],#peopleApp[v-cloak]{display:none}
+#peopleApp .rowx{display:flex;gap:10px;align-items:center;flex-wrap:wrap}
+#peopleApp .space{justify-content:space-between}
+#peopleApp .muted,#peopleApp small{font-size:13px;color:var(--dim);line-height:1.7}
+#peopleApp .directory{border:1px solid var(--line);border-radius:var(--rl);background:var(--panel);overflow:hidden;margin:16px 0}
+#peopleApp .gridx{display:grid;grid-template-columns:minmax(142px,1.6fr) 1fr 1fr 1fr 1.3fr auto;gap:12px;align-items:center;padding:16px 20px;border-top:1px solid var(--line);font-size:14px}
+#peopleApp .headx{background:var(--panel2);padding-block:10px;border:0;color:var(--dim);font-size:13px}
+#peopleApp .avatar{width:36px;height:36px;display:grid;place-items:center;flex:none;border-radius:50%;background:var(--panel2);color:var(--accent);font-weight:600}
+#peopleApp .who{flex-wrap:nowrap;min-width:0;overflow-wrap:anywhere}
+#peopleApp .yes,#peopleApp a{color:var(--accent)}
+#peopleApp .editor{background:var(--panel2);padding:18px 20px;display:grid;gap:14px;overflow-wrap:anywhere}
+#peopleApp .editor input,#peopleApp select{padding:9px 10px;border:1px solid var(--line);border-radius:8px;background:var(--panel);color:inherit;font:inherit;max-width:100%;box-sizing:border-box}
+#peopleApp .editor label{display:grid;gap:6px;font-size:13px;max-width:100%}
+#peopleApp .danger,#peopleApp [role=alert]{color:var(--danger,#bb3535)}
+#peopleApp .emptyx{padding:36px 18px;text-align:center}
+#peopleApp .note{margin:12px 0;overflow-wrap:anywhere}
+#peopleApp .blockx{margin:18px 0}
+#peopleApp details summary{cursor:pointer}
+#peopleApp button:disabled{opacity:.55}
+@media(max-width:900px){
+ #peopleApp .gridx{grid-template-columns:1fr 1fr;gap:12px;padding:15px}
+ #peopleApp .headx{display:none}
+ #peopleApp .gridx .who{grid-column:1/-1}
+ #peopleApp [data-caption]::before{content:attr(data-caption);color:var(--dim);margin-right:8px;font-size:12px}
+ #peopleApp .editor{padding:14px}
+}
+</style>
+{% endblock %}
 {% block content %}
-<div id="app">
-  <div class="pagehd"><div><h1>认识的人</h1><p>机器人通过摄像头与人声认识的人，可改名或删除。</p></div></div>
-
-  <div style="font-weight:600;color:var(--ink);margin:14px 0 6px;font-size:13px;letter-spacing:.05em">人脸档案</div>
-  <div class="people" v-if="!noDevice">
-    <div class="person" v-for="p in profiles" :key="'f'+p.person_id">
-      <div class="pa">[[ (p.name||'?').slice(0,1) ]]</div>
-      <input v-if="editing==='f'+p.person_id" class="tinput nameinput" v-model="editName" @keyup.enter="saveName('face', p)">
-      <b v-else>[[ p.name || ('#'+p.person_id) ]]</b>
-      <div class="btngroup compact">
-        <template v-if="editing==='f'+p.person_id">
-          <button :disabled="!!busyAction" class="btn primary" @click="saveName('face', p)">保存</button>
-          <button :disabled="!!busyAction" class="btn ghost" @click="cancelEdit">取消</button>
-        </template>
-        <template v-else>
-          <a v-if="p.memory_person_id" class="btn ghost" :href="'/my/memories?person='+encodeURIComponent(p.memory_person_id)">查看此人的记忆</a>
-          <button :disabled="!!busyAction" class="btn ghost" @click="startEdit('f', p)">改名</button>
-          <button :disabled="!!busyAction" class="btn ghost" @click="del('face', p)">删除</button>
-        </template>
-      </div>
-    </div>
+<div id="peopleApp" v-cloak>
+ <div class="pagehd"><div><h1>认识的人</h1><p>为同一个人关联人脸、声纹和个人记忆。</p></div></div>
+ <p v-if="!device">请先在顶栏选择设备。</p>
+ <template v-else>
+  <div class="rowx space">
+   <b>人物档案 · [[ people.length ]]</b>
+   <div class="rowx"><button class="btn ghost" :disabled="busy" @click="load()">刷新</button><button class="btn" :disabled="busy" @click="open()">＋ 添加人物</button></div>
   </div>
-  <p class="lead" v-if="!loading && !loadError && !noDevice && !profiles.length">还没有通过摄像头记住的人。</p>
-
-  <div style="font-weight:600;color:var(--ink);margin:22px 0 6px;font-size:13px;letter-spacing:.05em">声纹档案</div>
-  <div class="people" v-if="!noDevice">
-    <div class="person" v-for="(p,i) in voiceProfiles" :key="'v'+p.person_id">
-      <div class="pa">🎙</div>
-      <input v-if="editing==='v'+p.person_id" class="tinput nameinput" v-model="editName" @keyup.enter="saveName('voice', p)">
-      <b v-else>[[ p.name || ('#'+p.person_id) ]]</b>
-      <div class="btngroup compact">
-        <template v-if="editing==='v'+p.person_id">
-          <button :disabled="!!busyAction" class="btn primary" @click="saveName('voice', p)">保存</button>
-          <button :disabled="!!busyAction" class="btn ghost" @click="cancelEdit">取消</button>
-        </template>
-        <template v-else>
-          <a v-if="p.memory_person_id" class="btn ghost" :href="'/my/memories?person='+encodeURIComponent(p.memory_person_id)">查看此人的记忆</a>
-          <button :disabled="!!busyAction" class="btn ghost" @click="startEdit('v', p)">改名</button>
-          <button :disabled="!!busyAction" class="btn ghost" @click="del('voice', p)">删除</button>
-        </template>
-      </div>
+  <div v-if="error" class="note" role="alert">[[ error ]]</div>
+  <div v-if="notice || busy" role="status" class="note muted">[[ busy?'正在处理…':notice ]]</div>
+  <form v-if="editing==='new'" class="editor blockx" @submit.prevent="save()">
+    <div class="rowx"><label>姓名<input v-model.trim="name" required maxlength="64" placeholder="怎么称呼这个人"></label>
+    <label>关系（选填）<input v-model.trim="relation" maxlength="24" placeholder="家人、朋友…"></label></div>
+    <div class="rowx"><button class="btn" :disabled="busy">创建档案</button><button type="button" class="btn ghost" @click="editing=''">取消</button></div>
+  </form>
+  <div class="directory">
+    <div v-if="!people.length" class="emptyx">
+      <b>[[ busy?'正在读取档案':error?'暂时无法显示档案':'从认识第一个人开始' ]]</b>
+      <p class="muted">添加人物后，可以分别录入人脸和声纹。也可以对小歪说「记住我的声音，我叫小明」。</p>
     </div>
+    <div v-else class="gridx headx"><span>姓名 / 关系</span><span>人脸</span><span>声纹</span><span>个人记忆</span><span>最近识别</span><span>操作</span></div>
+    <template v-for="p in people" :key="p.id">
+      <div class="gridx">
+       <div class="rowx who"><span class="avatar">[[ Array.from(p.name)[0] ]]</span><div><b>[[ p.name ]]</b><br><small>[[ p.relationship || '未设置关系' ]] · [[ p.id.slice(-5) ]]</small></div></div>
+       <span v-for="(label,k) in kinds" :key="k" :data-caption="label" :class="p[k].length?'yes':'muted'">[[ p[k].length ? p[k].length+' 份':'未录入' ]]</span>
+       <a data-caption="记忆" :href="'/my/memories?person='+encodeURIComponent(p.id)">[[ p.memory_count ]] 条</a>
+       <span class="muted" data-caption="最近识别">[[ when(p.last_seen) ]]</span>
+       <button class="btn ghost" :disabled="busy" :aria-expanded="editing===p.id" @click="open(p)">[[ editing===p.id?'收起':'管理' ]]</button>
+      </div>
+      <div class="editor" v-if="editing===p.id">
+       <form class="rowx" @submit.prevent="save(p)">
+        <label>姓名<input v-model.trim="name" maxlength="64" required></label>
+        <label>关系（选填）<input v-model.trim="relation" maxlength="24"></label>
+        <button class="btn" :disabled="busy">保存</button>
+       </form>
+       <div v-for="(label,k) in kinds" :key="k">
+         <div class="rowx">
+          <b>[[ label ]]</b>
+          <button class="btn ghost" v-for="id in p[k]" :key="id" :disabled="busy" @click="remove(p,k,id)">移除 #[[ id ]]</button>
+          <button class="btn" :disabled="busy || p[k].length>=5" @click="capture(p,k)">[[ p[k].length?'补录':'录入' ]][[ label ]]</button>
+         </div>
+         <small>[[ k==='face'?'请本人单独正对机器人镜头，补录时可稍微转头。':'请本人在安静处连续说 2～3 秒，说完后 10 秒内点击录入。补录时请换一句话。' ]]</small>
+       </div>
+       <small>仅在本人同意时录入。每种最多保留 5 份不同样本。移除样本会保留人物和记忆。</small>
+       <div class="rowx">
+        <a :href="'/my/memories?person='+encodeURIComponent(p.id)">查看此人的记忆</a>
+        <template v-if="people.length>1"><select aria-label="合并到" v-model="target"><option value="">选择保留的人物</option><option v-for="t in people.filter(t=>t.id!==p.id)" :key="t.id" :value="t.id">[[ t.name ]] · [[ t.id.slice(-5) ]]</option></select>
+        <button class="btn ghost" :disabled="busy||!target" @click="merge(p)">合并</button></template>
+        <button class="btn ghost danger" :disabled="busy" @click="removePerson(p)">删除人物</button>
+       </div>
+      </div>
+    </template>
   </div>
-  <p class="lead" v-if="!loading && !loadError && !noDevice && !voiceProfiles.length">还没有记住的声音：对机器人说一句完整的话后说「记住我的声音，我叫xx」，
-  若仍无法识别，请联系开发者检查声纹服务。</p>
-  <p v-if="loading" role="status">正在读取数据…</p>
-  <p v-if="!loading && noDevice">请先在顶栏选择设备。</p>
-  <button v-if="loadError" class="btn" @click="load">重试加载</button>
-  <p v-if="busyAction" role="status">正在处理，请稍候…</p>
-  <p class="lead" v-if="msg">[[ msg ]]</p>
+  <div class="blockx" v-if="unlinked.length">
+   <b>待关联样本</b>
+   <div class="rowx note" v-for="u in unlinked" :key="u.kind+u.id">
+     <span>[[ u.name ]] · [[ kinds[u.kind] ]] #[[ u.id ]]</span>
+     <select aria-label="关联人物" v-model="u.target"><option value="">选择人物</option><option v-for="p in people" :key="p.id" :value="p.id">[[ p.name ]] · [[ p.id.slice(-5) ]]</option></select>
+     <button class="btn ghost" :disabled="busy||!u.target" @click="link(u)">关联</button>
+     <button class="btn ghost danger" :disabled="busy" @click="discard(u)">删除样本</button>
+   </div>
+  </div>
+  <details class="muted"><summary>查看识别统计</summary>
+   <p>本次服务运行期间，各取最近 200 次有脸画面或有效语音。匹配表示找到了已登记档案，准确率仍需人工核对。</p>
+   <div class="blockx" v-for="(label,k) in kinds" :key="k">
+     <b>[[ label ]]</b> · <span v-if="stats[k]">匹配 [[ stats[k].matched ]]/[[ stats[k].count ]]（[[ Math.round(100*stats[k].matched/stats[k].count) ]]%） · P95 耗时 [[ stats[k].p95_ms ]] ms</span><span v-else>暂无样本</span>
+     <div v-if="stats[k]?.reviewed">最近人工核对 [[ stats[k].reviewed ]] 次，误认 [[ stats[k].errors ]] 次（[[ Math.round(100*stats[k].errors/stats[k].reviewed) ]]%）</div>
+     <div class="rowx" v-if="stats[k]?.latest">
+       <span>[[ new Date(stats[k].latest.time*1000).toLocaleTimeString() ]] 识别为「[[ stats[k].latest.name ]]」</span>
+       <button class="btn ghost" :disabled="busy" @click="review(k,true)">认对了</button>
+       <button class="btn ghost" :disabled="busy" @click="review(k,false)">认错了</button>
+     </div>
+   </div>
+   <p>可在 60 秒内核对结果。核对仅用于统计，不修改样本和记忆。重启或调整档案后统计会重置。</p>
+  </details>
+ </template>
 </div>
 {% endblock %}
 {% block scripts %}
 <script>
-const { createApp } = Vue;
-createApp({ delimiters:['[[',']]'], data(){return{profiles:[], voiceProfiles:[], editing:null, editName:'', msg:'', noDevice:false};},
-  methods:{ async load(){
-      const d=await (await fetch('/app/api/devices')).json();
-      this.noDevice = !d.current_device_id;
-      if(this.noDevice){ this.profiles=[]; this.voiceProfiles=[]; return; }
-      const [fr,vr]=await Promise.all([fetch('/app/api/face-profiles'),fetch('/app/api/voice-profiles')]);
-      const f=await fr.json(), v=await vr.json();
-      if(f.ok) this.profiles=f.profiles||[]; else this.msg=f.error||'加载失败';
-      if(v.ok) this.voiceProfiles=v.profiles||[]; else this.msg=v.error||'加载失败'; },
-    startEdit(kind, p){ this.editing=kind+p.person_id; this.editName=p.name||''; },
-    cancelEdit(){ this.editing=null; this.editName=''; },
-    async saveName(kind, p){ const name=this.editName.trim(); if(!name){ this.msg='名字不能为空'; return; }
-      const url = kind==='face' ? '/app/api/face-profiles/' : '/app/api/voice-profiles/';
-      const r=await (await fetch(url+p.person_id,{method:'PUT',headers:{'Content-Type':'application/json'},body:JSON.stringify({name})})).json();
-      if(r.ok){ this.cancelEdit(); this.msg='已保存名字'; this.load(); } else this.msg=r.error||'保存失败'; },
-    async del(kind, p){ if(!confirm(kind==='face' ? '确定删除这个人脸档案？' : '确定删除这个声纹档案？')) return;
-      const url = kind==='face' ? '/app/api/face-profiles/' : '/app/api/voice-profiles/';
-      const r=await (await fetch(url+p.person_id,{method:'DELETE'})).json(); if(r.ok){ this.msg='已删除'; this.load(); } else this.msg=r.error||'删除失败'; } },
-  mounted(){ this.load(); } }).mount('#app');
+Vue.createApp({delimiters:['[[',']]'],
+ data(){return {device:{{ nav_current_device_id|tojson }},people:[],unlinked:[],stats:{},kinds:{face:'人脸',voice:'声纹'},editing:'',name:'',relation:'',target:'',notice:'',error:'',busy:false}},
+ methods:{
+  when(ts){return ts?new Date(ts*1000).toLocaleString('zh-CN',{month:'numeric',day:'numeric',hour:'2-digit',minute:'2-digit'}):'暂无记录'},
+  open(p){this.notice=this.error=this.target='';this.editing=p?(this.editing===p.id?'':p.id):'new';this.name=p?.name||'';this.relation=p?.relationship||''},
+  async api(body,path='people',method='POST'){
+   const r=await fetch('/app/api/'+path+'?device_id='+encodeURIComponent(this.device),body?{method,headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{cache:'no-store'});
+   const data=await r.json();
+   if(!r.ok||!data.ok)throw new Error(data.error||'操作失败，请刷新后重试');
+   return data
+  },
+  async load(body,msg='',deletePath){
+   if(this.busy)return;
+   this.busy=true;this.error=this.notice='';
+   try{
+    const result=body?await this.api(body,deletePath,deletePath?'DELETE':'POST'):null;
+    const d=await this.api();
+    this.people=d.people;this.stats=d.stats;this.unlinked=d.unlinked.map(u=>({...u,target:''}));
+    this.editing='';const p=this.people.find(x=>x.id===result?.person_id);if(p)this.open(p);
+    this.notice=msg
+   }catch(e){this.error=e.message}finally{this.busy=false}
+  },
+  save(p){this.load({action:p?'edit':'create',person_id:p?.id,name:this.name,relationship:this.relation},'档案已保存')},
+  review(kind,correct){this.load({action:'review',kind,token:this.stats[kind].latest.token,correct},'核对结果已记录')},
+  capture(p,k){if(confirm('确认本人同意将当前'+this.kinds[k]+'样本录入「'+p.name+'」？'))this.load({action:'capture',person_id:p.id,kind:k},'已核验并保存，重复样本不增加数量。')},
+  remove(p,k,id){if(confirm('移除「'+p.name+'」的'+this.kinds[k]+'样本 #'+id+'？'))this.load({action:'remove_sample',person_id:p.id,kind:k,sample_id:id},'样本已移除')},
+  merge(p){const t=this.people.find(x=>x.id===this.target);if(t&&confirm('确认是同一人？将「'+p.name+'」的识别样本和记忆合并到「'+t.name+'」，冲突时保留目标的有效记忆。此操作无法撤销。'))this.load({action:'merge',person_id:p.id,version:p.version,confirm:p.id,target_id:t.id},'已合并档案')},
+  removePerson(p){if(confirm('永久删除「'+p.name+'」的全部样本和个人记忆？此操作无法撤销。'))this.load({action:'delete',person_id:p.id,confirm:p.id,version:p.version},'已删除人物和关联数据')},
+  link(u){if(confirm('确认将此样本关联到所选人物？'))this.load({action:'link',person_id:u.target,kind:u.kind,sample_id:u.id},'已关联')},
+  discard(u){if(confirm('确认删除这个未关联的样本？'))this.load({},'已删除样本',u.kind+'-profiles/'+u.id)}
+ },mounted(){if(this.device)this.load()}
+}).mount('#peopleApp')
 </script>
 {% endblock %}

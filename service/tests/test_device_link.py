@@ -1,0 +1,309 @@
+"""Authenticated sockets, live settings, and independent upstream recovery."""
+import asyncio
+from concurrent.futures import ThreadPoolExecutor
+import json
+from unittest.mock import AsyncMock
+
+import pytest
+from cryptography.hazmat.primitives import hashes, serialization
+from cryptography.hazmat.primitives.asymmetric import ec, utils
+from starlette.websockets import WebSocketDisconnect
+
+from deskbot_server.dao import device_mapper
+from deskbot_server.dao.conversation_mapper import set_conversation
+from deskbot_server.service.camera_face_service import CameraFaceService
+from deskbot_server.service.device_ws_service import DeviceWsService
+from deskbot_server.service.moss_live_service import handle_moss_connection
+from tests.test_controller_auth import _login, api_client as api_client
+from deskbot_server.service.application.asr_chat_uplink import parse_packed_frame, pack_ws_downlink_frame
+from tests.test_moss_live import FakeClient, until
+
+HEADERS = {"Authorization": "Bearer test-provision"}
+PATH = "/api/internal/devices/device-owner/key"
+DEVICE = "device-owner"
+
+
+def enroll(api_client, key):
+    pub = key.public_key().public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint)
+    return api_client.put(PATH, json={"public_key":pub.hex()}, headers=HEADERS).json()
+
+
+def answer(sock, key, channel, did=DEVICE, reset=""):
+    challenge = sock.receive_json()
+    assert challenge["type"] == "challenge" and challenge["profile"] == 2
+    msg = f"deskbot/2|{channel}|{did}|{challenge['nonce']}|11|abc|{reset}".encode()
+    r, s = utils.decode_dss_signature(key.sign(msg, ec.ECDSA(hashes.SHA256())))
+    proof = {"type":"hello", "boot_id":11, "anim_version":"abc", "signature":f"{r:064x}{s:064x}"}
+    proof["public_key"] = key.public_key().public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint).hex()
+    if reset:
+        proof["reset_id"] = reset
+    sock.send_json(proof)
+    return proof
+
+
+def test_only_authenticated_peers_can_claim_or_replace_a_link(api_client, monkeypatch):
+    monkeypatch.setenv("DESKBOT_FLECKET_PROVISIONING_TOKEN", "test-provision")
+    device_mapper.set_auto_reply(DEVICE, False)
+    key = ec.generate_private_key(ec.SECP256R1())
+    assert api_client.delete(PATH).status_code == 401
+    assert api_client.put(PATH, json={"public_key":"04"+"00"*64}, headers=HEADERS).status_code == 422
+    assert enroll(api_client, key)["changed"]
+    hub = DeviceWsService()
+    path = "/asr_chat?device_id=" + DEVICE
+    try:
+        with api_client.websocket_connect(path) as sock:
+            proof = answer(sock, key, "main")
+            state = sock.receive_json()
+            assert state["type"] == "state" and state["conversation"] == "disabled"
+            assert not state["mic"] and not state["barge_pcm"] and not state["camera_ms"]
+            generation = hub._devices[DEVICE].generation
+            assert hub._devices[DEVICE].conversation_session is None
+            _login(api_client, current_device_id=DEVICE)
+            with ThreadPoolExecutor(max_workers=1) as pool:
+                for tool, op in [("rom_volume", "volume"), ("stop_media", "stop_image")]:
+                    request = pool.submit(api_client.post, "/api/device-media/control",
+                                          json={"tool": tool, "arguments": {"action": "get"}})
+                    api_client.portal.call(until, lambda: request.done() or hub._devices[DEVICE].rom_waiters)
+                    assert not request.done(), request.result().text
+                    cmd = parse_packed_frame(sock.receive_bytes()).doc
+                    assert cmd["type"] == "rom_command" and cmd["op"] == op
+                    receipt = dict(type="rom_result", id=cmd["id"], ok=True, status="completed", volume=53)
+                    sock.send_bytes(pack_ws_downlink_frame(json.dumps(receipt)))
+                    assert request.result(timeout=3).json()["ok"]
+            assert device_mapper.get_by_device_id(DEVICE).volume == 53
+            with api_client.websocket_connect(path) as second:
+                second.receive_json()
+                second.send_json(proof)
+                with pytest.raises(WebSocketDisconnect) as err:
+                    second.receive_json()
+                assert err.value.code == 1008
+            assert hub._devices[DEVICE].generation == generation
+            assert not enroll(api_client, key)["changed"]
+            with api_client.websocket_connect("/camera_uplink?device_id="+DEVICE) as camera:
+                answer(camera, key, "main")
+                with pytest.raises(WebSocketDisconnect):
+                    camera.receive_json()
+            with api_client.websocket_connect("/camera_uplink?device_id="+DEVICE) as camera:
+                answer(camera, key, "camera")
+                assert camera.receive_json()["channel"] == "camera"
+                assert api_client.delete(PATH, headers=HEADERS).json()["changed"]
+                for channel in [camera, sock]:
+                    with pytest.raises(WebSocketDisconnect):
+                        channel.receive_json()
+                    channel.close()
+                api_client.portal.call(until, lambda: not hub.is_device_online(DEVICE))
+        with api_client.websocket_connect(path) as sock:
+            answer(sock, key, "main")
+            with pytest.raises(WebSocketDisconnect):
+                sock.receive_json()
+    finally:
+        api_client.portal.call(hub.shutdown)
+
+
+def test_recovery_switch_and_idle_camera_do_not_replace_rom(monkeypatch):
+    class Rom:
+        device_hello = {"boot_id":1, "anim_version":"abc"}
+        def __init__(self):
+            self.incoming, self.states = asyncio.Queue(), []
+            self.close = AsyncMock()
+
+        async def send(self, raw):
+            self.states.append(json.loads(raw))
+
+        def __aiter__(self):
+            return self
+
+        async def __anext__(self):
+            await self.incoming.get()
+            raise StopAsyncIteration
+
+    async def run():
+        from deskbot_server.service.device_identity_service import ensure_device_identity
+        ensure_device_identity(DEVICE)
+        set_conversation(DEVICE, "moss-live", "{}")
+        DeviceWsService.reset_instance()
+        CameraFaceService.reset_instance()
+        hub, ws = DeviceWsService(), Rom()
+        clients = []
+        def client(config):
+            c = FakeClient()
+            if not clients:
+                c.start = AsyncMock(side_effect=OSError("offline"))
+            clients.append(c)
+            return c
+        monkeypatch.setattr("deskbot_server.service.moss_live_service.MossLiveClient", client)
+        handler = asyncio.create_task(handle_moss_connection(hub, ws, DEVICE))
+        try:
+            await until(lambda: ws.states and ws.states[-1]["conversation"] == "error")
+            link = hub._devices[DEVICE].link
+            assert not link.wire.mic and not ws.close.called
+            assert 0 < link.retry_at-asyncio.get_running_loop().time() <= 1.1
+            await until(lambda: ws.states[-1]["mic"] == 1)
+            assert len(clients)==2 and clients[0].closed
+            link.idle_mode = "face"
+            link.refresh(restart=False)
+            await until(lambda: ws.states[-1]["idle_mode"] == "face")
+            assert link.wire.mic == 1 and len(clients) == 2 and not clients[1].closed
+            device_mapper.set_auto_reply(DEVICE, False)
+            link.refresh()
+            await until(lambda: clients[1].closed)
+            assert ws.states[-1]["conversation"]=="disabled" and not link.wire.mic
+            await CameraFaceService().subscribe_video_stream("view", AsyncMock(), device_id=DEVICE)
+            await until(lambda: ws.states[-1]["camera_ms"] == 500)
+            await CameraFaceService().unsubscribe_video_stream("view")
+            await until(lambda: not ws.states[-1]["camera_ms"])
+            device_mapper.set_auto_reply(DEVICE, True)
+            link.refresh()
+            await until(lambda: ws.states[-1]["mic"] == 2)
+            async def disconnect():
+                raise ConnectionError("upstream dropped")
+            link.bridge._spawn(disconnect())
+            await until(lambda: clients[2].closed)
+            assert not link.wire.mic and ws.states[-1]["conversation"] == "error"
+            await until(lambda: ws.states[-1]["mic"] == 3)
+            assert not ws.close.called and link is hub._devices[DEVICE].link
+            assert [s["conversation"] for s in ws.states[:4]] == ["connecting","error","connecting","ready"]
+        finally:
+            ws.incoming.put_nowait(None)
+            await asyncio.wait_for(handler, 4)
+            await hub.shutdown()
+    asyncio.run(run())
+
+def test_absence_requires_fresh_detection(monkeypatch):
+    from deskbot_server.service.application import face_snapshot_cache as cache
+    device = "idle-test"
+    try:
+        assert not cache.recently_empty(device)
+        cache.update_device_faces(device, [])
+        assert cache.recently_empty(device)
+        monkeypatch.setitem(cache._detect_ts, device, 1)
+        assert not cache.recently_empty(device)
+        cache.update_device_faces(device, [{"face_id": 11}])
+        assert not cache.recently_empty(device)
+    finally:
+        cache.clear_device(device)
+
+
+def test_idle_setting_reaches_rom_without_reconnect_and_survives_reconnect(api_client, monkeypatch):
+    from tests.test_controller_auth import _login
+
+    monkeypatch.setenv("DESKBOT_FLECKET_PROVISIONING_TOKEN", "test-provision")
+    device_mapper.set_auto_reply(DEVICE, False)
+    key = ec.generate_private_key(ec.SECP256R1())
+    assert enroll(api_client, key)["changed"]
+    _login(api_client)
+    hub = DeviceWsService()
+    path = "/asr_chat?device_id=" + DEVICE
+    try:
+        with api_client.websocket_connect(path) as sock:
+            answer(sock, key, "main")
+            assert sock.receive_json()["idle_mode"] == "full"
+            for mode in ("off", "face"):
+                response = api_client.post("/api/robot-settings/behavior", headers={"X-Deskbot-Device": DEVICE},
+                                           json={"idle_mode": mode})
+                assert response.json()["behavior"]["idle_mode"] == mode
+                api_client.portal.call(until, lambda: hub._devices[DEVICE].link.last_state["idle_mode"] == mode)
+                state = sock.receive_json()
+                assert state["idle_mode"] == mode and not state["absent"]
+                assert state["conversation"] == "disabled" and not state["mic"]
+            sock.close()
+            api_client.portal.call(until, lambda: not hub.is_device_online(DEVICE))
+        with api_client.websocket_connect(path) as sock:
+            answer(sock, key, "main")
+            assert sock.receive_json()["idle_mode"] == "face"
+            sock.close()
+            api_client.portal.call(until, lambda: not hub.is_device_online(DEVICE))
+    finally:
+        api_client.portal.call(hub.shutdown)
+
+
+def test_auto_enroll_requires_new_identity_main_proof_and_screen_code(api_client, monkeypatch):
+    from deskbot_server.auth import device_key
+    did = "brfk_0123456789ab1234"
+    path = "/asr_chat?device_id=" + did
+    key = ec.generate_private_key(ec.SECP256R1())
+    hub = DeviceWsService()
+    monkeypatch.setenv("DESKBOT_FLECKET_PROVISIONING_TOKEN", "test-provision")
+
+    def refused(route, channel, signer=key):
+        with api_client.websocket_connect(route) as sock:
+            answer(sock, signer, channel, did)
+            with pytest.raises(WebSocketDisconnect):
+                sock.receive_json()
+
+    try:
+        with monkeypatch.context() as ctx:
+            ctx.setattr(device_key, "get_config", lambda: {"server": {"device_auth": "strict"}})
+            refused(path, "main")
+        refused("/camera_uplink?device_id=" + did, "camera")
+        assert device_mapper.get_by_device_id(did) is None
+        _login(api_client)
+        with api_client.websocket_connect(path) as sock:
+            answer(sock, key, "main", did)
+            state = sock.receive_json()
+            assert state["conversation"] == "disabled" and not state["mic"] and not state["camera_ms"]
+            assert 10000000 <= state["claim_code"] <= 99999999
+            refused(path, "main", ec.generate_private_key(ec.SECP256R1()))
+            refused("/camera_uplink?device_id=" + did, "camera")
+            device_mapper.set_auto_reply(did, False)
+            for _ in range(5):
+                assert api_client.post("/app/api/devices", json={"device_id":did, "claim_code":"00000000"}).status_code == 400
+            code = sock.receive_json()["claim_code"]
+            assert api_client.post("/app/api/devices", json={"device_id":did, "claim_code":code}).status_code == 200
+            assert "claim_code" not in sock.receive_json()
+            assert api_client.delete("/app/api/devices/"+did+"?transfer=1").status_code == 200
+            with pytest.raises(WebSocketDisconnect):
+                sock.receive_json()
+        assert api_client.delete(PATH.replace(DEVICE,did), headers=HEADERS).json()["changed"]
+        refused(path, "main")
+    finally:
+        api_client.portal.call(hub.shutdown)
+
+
+def test_signed_reset_is_idempotent_and_only_restores_provisioned_grant(api_client, monkeypatch):
+    from deskbot_server.service.conversation_service import flecket_config
+    from tests.test_device_ownership import _seed
+    from tests.test_internal_flecket import BODY
+
+    monkeypatch.setenv("DESKBOT_FLECKET_PROVISIONING_TOKEN", "test-provision")
+    key = ec.generate_private_key(ec.SECP256R1())
+    enroll(api_client, key)
+    assert api_client.put(PATH.replace("/key", "/flecket"), headers=HEADERS, json=BODY).status_code == 200
+    set_conversation(DEVICE, "moss-live", '{"api_key":"personal","flecket":{"cloud_api_key":"user-secret"}}')
+    _seed(DEVICE)
+    hub = DeviceWsService()
+    path = "/asr_chat?device_id=" + DEVICE
+    request = "f0"*16
+
+    def reset():
+        with api_client.websocket_connect(path) as sock:
+            answer(sock, key, "main", reset=request)
+            assert sock.receive_json() == {"type":"reset_done","id":request}
+
+    try:
+        with api_client.websocket_connect(path) as sock:
+            answer(sock, ec.generate_private_key(ec.SECP256R1()), "main", reset=request)
+            with pytest.raises(WebSocketDisconnect):
+                sock.receive_json()
+        assert device_mapper.get_by_device_id(DEVICE).owner_user_id == "owner"
+        reset()
+        device = device_mapper.get_by_device_id(DEVICE)
+        assert not device.owner_user_id and "personal" not in device.conversation_param
+        assert flecket_config(DEVICE).api_key == BODY["api_key"]
+        device_mapper.set_auto_reply(DEVICE, False)
+        with api_client.websocket_connect(path) as sock:
+            answer(sock, key, "main")
+            code = sock.receive_json()["claim_code"]
+            _login(api_client, "owner")
+            assert api_client.post("/app/api/devices", json={"device_id":DEVICE}).status_code == 400
+            _login(api_client, "other")
+            assert api_client.post("/app/api/devices", json={"device_id":DEVICE, "claim_code":code}).status_code == 200
+            assert "claim_code" not in sock.receive_json()
+            device_mapper.update_volume(DEVICE, 32)
+            reset()
+            device = device_mapper.get_by_device_id(DEVICE)
+            assert device.owner_user_id == "other" and device.volume == 32
+            sock.close()
+            api_client.portal.call(until, lambda: not hub.is_device_online(DEVICE))
+    finally:
+        api_client.portal.call(hub.shutdown)

@@ -97,6 +97,14 @@ async def api_devices(request: Request) -> JSONResponse:
     return JSONResponse(status_code=200, content={"devices": snap, "t": time.time()})
 
 
+def _push_preferences(device_id, settings, *, restart):
+    hub = DeviceWsService.instance()
+    entry = hub._devices.get(device_id) if hub else None
+    if entry and entry.link:
+        entry.link.follow = bool(settings["camera_servo_auto_mode"])
+        entry.link.refresh(restart=restart)
+
+
 @router.get("/api/asr_auto_reply")
 @require_api_auth
 @access("user")
@@ -118,31 +126,9 @@ async def api_asr_auto_reply(request: Request) -> JSONResponse:
         )
     except ValueError as exc:
         return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+    if raw is not None:
+        _push_preferences(device_id, result, restart=True)
     return JSONResponse({"ok": True, "enabled": result["asr_auto_reply"]})
-
-
-@router.get("/api/live_service")
-@require_api_auth
-@access("user")
-async def api_live_service(request: Request) -> JSONResponse:
-    from deskbot_server.service.device_preferences import preferences, update_preferences
-    from deskbot_server.web.session_device import get_current_device_id
-
-    qargs = _request_qargs(request)
-    device_id = _extract_device_id(qargs) or await run_blocking(get_current_device_id, request)
-    denied = await run_blocking(device_access_denied, request.state.user_id, device_id)
-    if denied is not None:
-        return denied
-    raw = qargs.get("enabled")
-    try:
-        result = (
-            await run_blocking(update_preferences, device_id, live_service=raw)
-            if raw is not None
-            else await run_blocking(preferences, device_id)
-        )
-    except ValueError as exc:
-        return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
-    return JSONResponse({"ok": True, "enabled": result["live_service"]})
 
 
 @router.get("/api/camera_servo_auto_mode")
@@ -166,6 +152,8 @@ async def api_camera_servo_auto_mode(request: Request) -> JSONResponse:
         )
     except ValueError as exc:
         return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+    if raw is not None:
+        _push_preferences(device_id, result, restart=False)
     return JSONResponse({"ok": True, "mode": result["camera_servo_auto_mode"]})
 
 
@@ -181,7 +169,7 @@ async def api_debug_prefs(request: Request) -> JSONResponse:
     denied = await run_blocking(device_access_denied, request.state.user_id, device_id)
     if denied is not None:
         return denied
-    updates = {field: qargs.get(field) for field in ("asr_auto_reply", "live_service", "camera_servo_auto_mode")}
+    updates = {field: qargs.get(field) for field in ("asr_auto_reply", "camera_servo_auto_mode")}
     try:
         result = (
             await run_blocking(update_preferences, device_id, **updates)
@@ -190,6 +178,8 @@ async def api_debug_prefs(request: Request) -> JSONResponse:
         )
     except ValueError as exc:
         return JSONResponse({"ok": False, "error": str(exc)}, status_code=400)
+    if any(v is not None for v in updates.values()):
+        _push_preferences(device_id, result, restart=updates["asr_auto_reply"] is not None)
     return JSONResponse({"ok": True, **result})
 
 

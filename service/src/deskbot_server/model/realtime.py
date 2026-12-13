@@ -35,7 +35,7 @@ FACE_GREETING_GAP = 30 * 60
 
 
 AGENT_TOOL_GROUPS = {
-    "memory": ("chat_search", "chat_read", "person_read", "person_update", "memory_forget"),
+    "memory": ("memory_search", "memory_save", "memory_forget"),
     "miot": ("miot",),
     "reminders": ("schedule_task",),
     "face": ("recognize_face", "register_face"),
@@ -50,6 +50,9 @@ AGENT_TOOL_GROUPS = {
 class AgentPreferences:
     persona: str = ""
     memory: bool = True
+    memory_auto: bool = True
+    memory_sensitive: bool = False
+    memory_care: bool = True
     miot: bool = False
     reminders: bool = True
     face: bool = True

@@ -11,17 +11,14 @@ from deskbot_server.service.face_profile_service import (
     update_face_profile_name,
 )
 from deskbot_server.service.memory_service import (
-    attribute_self_introduction,
-    browse_memory_document,
-    forget_memory,
+    bind_identity,
+    ensure_person,
     get_memory,
     link_profile_memories,
     list_memory_for_device,
     list_people,
-    read_chat,
+    manage_entries,
     read_person,
-    retire_entries,
-    search_chat,
     update_person,
 )
 from deskbot_server.service.miot_service import (
@@ -114,14 +111,24 @@ def api_list_devices(request: Request, user: RequireUser):
 
 @router.post("/api/devices")
 @access('user')
-def api_bind_device(request: Request, user: RequireUser):
+async def api_bind_device(request: Request, user: RequireUser):
     payload = get_json(request, silent=True) or {}
     device_id = str(payload.get("device_id") or form_get(request, "device_id") or "").strip()
     display_name = str(payload.get("display_name") or "").strip() or None
     if not device_id:
         return jsonify({"ok": False, "error": "绑定失败：请输入 device_id"}), 400
     try:
-        device = UserService().bind_device(user.id, device_id, display_name=display_name)
+        from deskbot_server.auth.device_key import device_lock
+        from deskbot_server.service.device_ws_service import DeviceWsService
+        from deskbot_server.utils.async_helpers import run_blocking
+
+        async with device_lock(device_id):
+            device = await run_blocking(UserService().bind_device, user.id, device_id,
+                                        display_name=display_name, claim_code=str(payload.get("claim_code") or ""))
+            entry = DeviceWsService.instance()._devices.get(device_id)
+            if entry and entry.link and entry.link.claim_code:
+                entry.link.claim_code = 0
+                entry.link.refresh()
     except ValueError as exc:
         return jsonify({"ok": False, "error": str(exc)}), 400
     set_current_device_id(request, device.device_id)
@@ -151,8 +158,16 @@ def api_select_device(request: Request, user: RequireUser):
 
 @router.delete("/api/devices/{device_id}")
 @access('user')
-def api_unbind_device(request: Request, user: RequireUser, device_id: str):
-    if not UserService().unbind_device(user.id, device_id):
+async def api_unbind_device(request: Request, user: RequireUser, device_id: str):
+    if request.query_params.get("transfer") != "1":
+        return jsonify({"ok": False, "error": "请确认解绑并清除私人数据"}), 400
+    try:
+        released = await UserService().unbind_device(user.id, device_id)
+    except ValueError:
+        return jsonify({"ok": False, "error": "设备 ID 无效"}), 400
+    except (OSError, TimeoutError):
+        return jsonify({"ok": False, "error": "清理未完成，设备仍归当前账号，请重试"}), 503
+    if not released:
         return jsonify({"ok": False, "error": "设备不存在"}), 404
     if request.session.get("current_device_id") == device_id:
         clear_current_device(request)
@@ -188,22 +203,6 @@ def api_clear_device_data(request: Request, user: RequireUser, device_id: str):
             "files": result["files"],
         }
     )
-
-
-@router.post("/api/devices/{device_id}/reset-id")
-@access('user')
-def api_reset_device_id(request: Request, user: RequireUser, device_id: str):
-    if not UserService().user_owns_device(user.id, device_id):
-        return jsonify({"ok": False, "error": "设备不属于当前账号"}), 403
-    was_current = get_current_device_id(request) == device_id
-    try:
-        new_device_id = UserService().reset_device_id(device_id)
-    except ValueError as exc:
-        return jsonify({"ok": False, "error": str(exc)}), 400
-    # 同步更新 session 中的当前设备
-    if was_current:
-        set_current_device_id(request, new_device_id)
-    return jsonify({"ok": True, "device_id": new_device_id})
 
 
 @router.get("/api/scheduled-tasks")
@@ -340,16 +339,45 @@ def _require_owned_device_id(request: Request, user) -> tuple[str | None, tuple 
     return device_id, None
 
 
-@router.get("/api/memory/documents/{kind}")
+@router.get("/api/people")
+@access("user")
+def api_people(request: Request, user: RequireUser):
+    from deskbot_server.service.people_service import directory
+
+    did, err = _require_owned_device_id(request, user)
+    if err:
+        return err
+    return jsonify({"ok": True, **directory(did)})
+
+
+@router.post("/api/people")
+@access("user")
+def api_manage_people(request: Request, user: RequireUser):
+    from deskbot_server.service.people_service import manage
+
+    did, err = _require_owned_device_id(request, user)
+    if err:
+        return err
+    data = get_json(request, silent=True)
+    if not isinstance(data, dict):
+        return jsonify({"ok": False, "error": "请检查人物信息"}), 400
+    try:
+        return jsonify({"ok": True, "person_id": manage(did, data)})
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+
+
+@router.post("/api/memory/profiles")
 @access('user')
-def api_memory_document(request: Request, user: RequireUser, kind: str, key: str | None = None):
+def api_create_memory_profile(request: Request, user: RequireUser):
     device_id, err = _require_owned_device_id(request, user)
     if err:
         return err
+    data = get_json(request, silent=True)
     try:
-        return jsonify({"ok": True, **browse_memory_document(device_id, kind, key)})
-    except FileNotFoundError:
-        return jsonify({"ok": False, "error": "这份记忆已不存在"}), 404
+        if not isinstance(data, dict):
+            raise ValueError("请输入姓名")
+        return jsonify({"ok": True, "person": ensure_person(device_id, data.get("name"))})
     except ValueError as exc:
         return jsonify({"ok": False, "error": str(exc)}), 400
 
@@ -387,34 +415,6 @@ def api_get_memory(request: Request, user: RequireUser, entry_id: str):
     return jsonify({"ok": True, "memory": entry})
 
 
-@router.get("/api/memory/chat")
-@access('user')
-def api_memory_chat(request: Request, user: RequireUser):
-    device_id, err = _require_owned_device_id(request, user)
-    if err:
-        return err
-    try:
-        result = search_chat(device_id, request.query_params.get("query", ""),
-                             person_id=request.query_params.get("person_id"),
-                             date_from=request.query_params.get("date_from"), date_to=request.query_params.get("date_to"),
-                             limit=int(request.query_params.get("limit", "50")), offset=int(request.query_params.get("offset", "0")))
-    except ValueError as exc:
-        return jsonify({"ok": False, "error": str(exc)}), 400
-    return jsonify({"ok": True, **result})
-
-
-@router.get("/api/memory/chat/{event_id}")
-@access('user')
-def api_memory_chat_read(request: Request, user: RequireUser, event_id: str):
-    device_id, err = _require_owned_device_id(request, user)
-    if err:
-        return err
-    try:
-        return jsonify({"ok": True, **read_chat(device_id, event_id)})
-    except ValueError as exc:
-        return jsonify({"ok": False, "error": str(exc)}), 400
-
-
 @router.get("/api/memory/people/{person_id}")
 @access('user')
 def api_memory_person_read(request: Request, user: RequireUser, person_id: str):
@@ -427,9 +427,11 @@ def api_memory_person_read(request: Request, user: RequireUser, person_id: str):
         return jsonify({"ok": False, "error": str(exc)}), 400
 
 
-@router.post("/api/memory/people/{person_id}/entries/{entry_id}")
+@router.post("/api/memory/people/{person_id}/entries")
 @access('user')
-def api_manage_memory_entry(request: Request, user: RequireUser, person_id: str, entry_id: str):
+def api_manage_memory_entry(request: Request, user: RequireUser, person_id: str):
+    from deskbot_server.service.conversation_service import conversation_status
+
     device_id, err = _require_owned_device_id(request, user)
     if err:
         return err
@@ -438,57 +440,28 @@ def api_manage_memory_entry(request: Request, user: RequireUser, person_id: str,
         return jsonify({"ok": False, "error": "需要当前档案版本"}), 400
     try:
         action = data.get("action")
-        if action == "correct":
+        entry_id = data.get("entry_id")
+        if entry_id is not None and (not isinstance(entry_id, str) or not entry_id):
+            raise ValueError("条目编号无效")
+        if action == "save":
             result = update_person(device_id, person_id, section=data.get("section"), text=data.get("text"),
-                                   entry_id=entry_id, expected_version=data["version"], manual=True)
-        elif action in {"retire", "wrong_person"}:
-            result = retire_entries(device_id, person_id, [entry_id], expected_version=data["version"],
-                                    wrong_person=action == "wrong_person")
+                                   entry_id=entry_id, expected_version=data["version"],
+                                   expires_at=data.get("expires_at"), permanent=data.get("permanent") is True,
+                                   importance=data.get("importance", 3),
+                                   allow_sensitive=conversation_status(device_id)["agent"]["memory_sensitive"])
+        elif action in ("complete", "delete", "clear"):
+            if action == "clear" and data.get("confirm") != person_id:
+                raise ValueError("请确认清空范围")
+            result = manage_entries(device_id, person_id, [entry_id] if entry_id else [],
+                                    action=action, expected_version=data["version"])
+        elif action == "bind":
+            bind_identity(device_id,data.get("mode"),data.get("profile_id"),person_id,previous=data.get("previous"))
+            result = {}
         else:
             raise ValueError("未知操作")
         return jsonify({"ok": True, **result})
     except MemoryVersionConflict as exc:
         return jsonify({"ok": False, "error": str(exc)}), 409
-    except ValueError as exc:
-        return jsonify({"ok": False, "error": str(exc)}), 400
-
-
-@router.post("/api/memory/chat/{event_id}/erase")
-@access('user')
-def api_erase_memory_event(request: Request, user: RequireUser, event_id: str):
-    device_id, err = _require_owned_device_id(request, user)
-    if err:
-        return err
-    data = get_json(request, silent=True)
-    if not isinstance(data, dict):
-        return jsonify({"ok": False, "error": "需要确认删除范围"}), 400
-    try:
-        token = data.get("confirmation")
-        result = forget_memory(device_id, event_ids=[event_id], preview=not token, confirmation=token)
-        return jsonify({"ok": True, **result})
-    except MemoryVersionConflict as exc:
-        return jsonify({"ok": False, "error": str(exc)}), 409
-    except ValueError as exc:
-        return jsonify({"ok": False, "error": str(exc)}), 400
-
-
-@router.post("/api/memory/chat/{event_id}/speaker")
-@access('user')
-def api_confirm_memory_speaker(request: Request, user: RequireUser, event_id: str):
-    from deskbot_server.service.memory_consolidation import consolidate_event
-    from deskbot_server.service.memory_service import memory_epoch
-
-    device_id, err = _require_owned_device_id(request, user)
-    if err:
-        return err
-    data = get_json(request, silent=True)
-    try:
-        epoch = memory_epoch(device_id)
-        if not isinstance(data, dict) or not attribute_self_introduction(
-                device_id, event_id, data.get("person_id"), expected_epoch=epoch, confirmed_by_owner=True):
-            raise ValueError("只能确认尚未归属的用户发言")
-        consolidate_event(device_id, event_id, expected_epoch=epoch)
-        return jsonify({"ok": True})
     except ValueError as exc:
         return jsonify({"ok": False, "error": str(exc)}), 400
 

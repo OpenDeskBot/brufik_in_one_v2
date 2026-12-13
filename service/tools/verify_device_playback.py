@@ -47,15 +47,13 @@ async def verify(runtime, device_id, output):
         return await original_send(dev, block, **kwargs)
 
     hub.record_pb_ack, hub._do_send_to_device = record, send
-    live = hub._live_service
-    hub._live_service = None
     report = {"device_id": device_id, "measurement": "real hardware; I2S submission/ACK timing, not acoustic microphone recording",
               "rounds": [], "events": events, "tx": tx}
     try:
         async with asyncio.timeout(120):
             while True:
                 entry = hub._devices.get(device_id)
-                if entry is not None and "pb_stream_v1" in entry.capabilities:
+                if entry is not None and entry.link:
                     break
                 await asyncio.sleep(.2)
         await hub.interrupt_current_playback(device_id, reason="physical_verification")
@@ -148,7 +146,6 @@ async def verify(runtime, device_id, output):
         await hub.interrupt_current_playback(device_id, reason="verification_failed")
     finally:
         hub.record_pb_ack, hub._do_send_to_device = original_ack, original_send
-        hub._live_service = live
         Path(output).write_text(json.dumps(report, ensure_ascii=False, indent=2))
         print(json.dumps({k: v for k, v in report.items() if k not in ("events", "tx")}, ensure_ascii=False), flush=True)
 

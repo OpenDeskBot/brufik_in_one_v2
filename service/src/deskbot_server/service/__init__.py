@@ -1,4 +1,4 @@
-"""应用服务层：ASR / VAD / 人脸 / TTS / LLM / User / Live 等（单例）。"""
+"""应用服务层：ASR / VAD / 人脸 / TTS / LLM / User 等（单例）。"""
 
 from __future__ import annotations
 
@@ -6,7 +6,6 @@ __all__ = [
     "AsrService",
     "BusService",
     "CameraFaceService",
-    "LiveService",
     "TtsService",
     "UserService",
     "VadService",
@@ -26,10 +25,6 @@ def __getattr__(name: str):
         from deskbot_server.service.camera_face_service import CameraFaceService
 
         return CameraFaceService
-    if name == "LiveService":
-        from deskbot_server.service.live_service import LiveService
-
-        return LiveService
     if name == "TtsService":
         from deskbot_server.service.tts_service import TtsService
 

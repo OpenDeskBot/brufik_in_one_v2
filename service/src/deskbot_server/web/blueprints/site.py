@@ -4,9 +4,9 @@ from fastapi import APIRouter, HTTPException, Request
 from fastapi.responses import FileResponse
 
 from deskbot_server.controller.decorators import access
-from deskbot_server.web.rom_releases import published_releases, release_directory
 from deskbot_server.web.deps import load_session_user
 from deskbot_server.web.pages import page
+from deskbot_server.web.rom_releases import published_releases, release_directory
 from deskbot_server.web.view_helpers import ViewAPIRoute, render_template
 
 router = APIRouter(route_class=ViewAPIRoute, tags=["site"])

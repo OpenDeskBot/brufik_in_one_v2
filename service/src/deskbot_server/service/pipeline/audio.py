@@ -9,7 +9,7 @@ from typing import TYPE_CHECKING
 
 import opuslib_next
 
-from deskbot_server.service.pipeline.opus_uplink import decode_opus_uplink
+from deskbot_server.service.pipeline.opus_uplink import decode_opus_batch
 from deskbot_server.service.pipeline.silero_vad import SileroVadConfig, SileroVadStream
 from deskbot_server.utils.paths import MODELS_DIR, PROJECT_ROOT
 
@@ -83,7 +83,7 @@ class ConnectionSession:
         if use_codec == "opus":
             if self.decoder is None:
                 self.decoder = opuslib_next.Decoder(self.rom_sr, self.rom_ch)
-            return decode_opus_uplink(self.decoder, payload, sample_rate=self.rom_sr, opus_frames=opus_frames)
+            return decode_opus_batch(self.decoder, payload, sample_rate=self.rom_sr, opus_frames=opus_frames)
         raise ValueError(f"unsupported codec: {use_codec}")
 
     async def feed_audio(

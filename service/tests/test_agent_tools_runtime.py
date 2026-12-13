@@ -305,8 +305,8 @@ def test_optional_tools_filter_schema_prompt_and_dispatch(monkeypatch):
     value.preferences = AgentPreferences(memory=False, miot=True)
     names = {tool["name"] for tool in value.schemas()}
     assert "miot" in names and not names.intersection(value.preferences.disabled_tools)
-    assert "chat_search" not in value.instructions()
-    assert not asyncio.run(execute(value, "person_read"))["ok"]
+    assert "memory_search" not in value.instructions()
+    assert not asyncio.run(execute(value, "memory_search"))["ok"]
     assert asyncio.run(execute(value, "miot", {"action": "list"}))["ok"]
     handler.assert_called_once_with({"action": "list"}, device_id="robot")
 

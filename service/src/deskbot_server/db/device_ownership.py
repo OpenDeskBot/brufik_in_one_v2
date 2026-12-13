@@ -133,7 +133,7 @@ def migrate_device_ownership(engine) -> None:
                 # Python-side column defaults are populated by SQLAlchemy's execution
                 # layer; supply them explicitly for this raw transactional migration.
                 defaults = dict(
-                    owner_user_id=None, volume=80, fps=10, auto_reply=True, servo_mode="", live_mode=True,
+                    owner_user_id=None, volume=80, fps=10, auto_reply=True, servo_mode="", idle_mode="full",
                     conversation_provider="flecket", asr_provider="", tts_provider="",
                     llm_provider="", decision_llm_provider="",
                 )

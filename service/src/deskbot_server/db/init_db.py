@@ -63,6 +63,8 @@ def _migrate_devices_schema(engine) -> None:
         return
     cols = {c["name"] for c in insp.get_columns("devices")}
     with engine.begin() as conn:
+        # SQLite DDL must share the transaction with the legacy preference copy.
+        conn.exec_driver_sql("BEGIN IMMEDIATE")
         if "volume" not in cols:
             conn.execute(text("ALTER TABLE devices ADD COLUMN volume INTEGER NOT NULL DEFAULT 80"))
         if "fps" not in cols:
@@ -73,8 +75,12 @@ def _migrate_devices_schema(engine) -> None:
             conn.execute(text("ALTER TABLE devices ADD COLUMN auto_reply BOOLEAN NOT NULL DEFAULT 1"))
         if "servo_mode" not in cols:
             conn.execute(text("ALTER TABLE devices ADD COLUMN servo_mode VARCHAR(16) NOT NULL DEFAULT ''"))
-        if "live_mode" not in cols:
-            conn.execute(text("ALTER TABLE devices ADD COLUMN live_mode BOOLEAN NOT NULL DEFAULT 1"))
+        if "idle_mode" not in cols:
+            conn.execute(text("ALTER TABLE devices ADD COLUMN idle_mode VARCHAR(8) NOT NULL DEFAULT 'full'"))
+            if "live_mode" in cols:
+                conn.execute(text("UPDATE devices SET idle_mode='off' WHERE live_mode=0"))
+        if "live_mode" in cols:
+            conn.execute(text("ALTER TABLE devices DROP COLUMN live_mode"))
         if "asr_provider" not in cols:
             conn.execute(text("ALTER TABLE devices ADD COLUMN asr_provider VARCHAR(32) NOT NULL DEFAULT ''"))
         if "conversation_provider" not in cols:
@@ -298,64 +304,6 @@ def _migrate_face_profiles_to_db(engine) -> None:
         logger.info("已迁移 %d 条人脸档案到 device_profile_face 表", migrated)
 
 
-def _migrate_memory_to_db(engine) -> None:
-    """将旧 JSON 记忆（data/{device_id}/user_memory.json）导入 device_memory 表。"""
-    import json
-
-    from sqlalchemy import inspect, text
-
-    from deskbot_server.utils.paths import DATA_DIR
-
-    insp = inspect(engine)
-    if "device_memory" not in insp.get_table_names():
-        return
-    with engine.begin() as conn:
-        count = conn.execute(text("SELECT COUNT(*) FROM device_memory")).scalar()
-    if count and count > 0:
-        return
-
-    json_files = list(DATA_DIR.glob("*/user_memory.json"))
-    if not json_files:
-        return
-
-    migrated = 0
-    for jf in json_files:
-        device_id = jf.parent.name
-        if device_id == "global":
-            continue
-        try:
-            raw = json.loads(jf.read_text(encoding="utf-8"))
-        except (OSError, json.JSONDecodeError):
-            continue
-        items = raw.get("entries") if isinstance(raw, dict) else raw
-        if not isinstance(items, list):
-            continue
-        for item in items:
-            if not isinstance(item, dict):
-                continue
-            text_val = str(item.get("text") or item.get("value") or "").strip()
-            if not text_val:
-                continue
-            title = str(item.get("title") or text_val[:64] or "").strip() or "未命名"
-            try:
-                with engine.begin() as conn:
-                    _ensure_import_device(conn, device_id)
-                    conn.execute(
-                        text(
-                            "INSERT OR IGNORE INTO device_memory "
-                            "(device_id, title, parent, text, created_at, updated_at) "
-                            "VALUES (:did, :title, '', :text, datetime('now'), datetime('now'))"
-                        ),
-                        {"did": device_id, "title": title, "text": text_val},
-                    )
-                migrated += 1
-            except Exception:
-                logger.warning("迁移 memory 失败: device_id=%s title=%s", device_id, title, exc_info=True)
-
-    if migrated:
-        logger.info("已迁移 %d 条记忆到 device_memory 表", migrated)
-
-
 def _remove_quest_schema(engine) -> None:
     from sqlalchemy import inspect
 
@@ -397,6 +345,3 @@ def init_database() -> None:
 
     migrate_device_ownership(engine)
     _migrate_face_profiles_to_db(engine)
-    from deskbot_server.service.memory_migration import migrate_legacy_memories
-
-    migrate_legacy_memories()

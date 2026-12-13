@@ -31,3 +31,5 @@ void deskbot_ws_format_builtin_url(char* buf, size_t buf_sz);
 bool deskbot_ws_is_active_configured();
 
 void deskbot_ws_format_active_url(char* buf, size_t buf_sz);
+
+void boot_guide_confirm_reset(uint32_t code);

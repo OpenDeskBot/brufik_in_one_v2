@@ -2,7 +2,7 @@
 
 修复对象：device_ws_service._device_loop / _wait_ack。
 设备 ack 的 ``type`` 恒为 "pb_ack"，真正的子类型在 ``ack_type``
-（pb_chunk=每分发 10 帧，pb_end=执行器全部执行完）。
+（pb_credit=每分发 10 帧，pb_end=执行器全部执行完）。
 """
 
 from __future__ import annotations
@@ -68,7 +68,7 @@ async def _run_device_loop(svc):
 
 
 def test_final_window_waits_for_pb_end(monkeypatch):
-    """单窗口链（n=3）：pb_chunk 不得结束末窗口，pb_end 才结束。"""
+    """单窗口链（n=3）：pb_credit 不得结束末窗口，pb_end 才结束。"""
 
     async def _run() -> None:
         svc, entry, sent = _make_svc(monkeypatch)
@@ -79,8 +79,8 @@ def test_final_window_waits_for_pb_end(monkeypatch):
             await _wait_until(lambda: len(sent) == 3)
             assert [b[1] for b in sent] == [PbType.START, PbType.CHUNK, PbType.END]
 
-            # pb_chunk：只能说明分发过 10 帧/空间够，不能代表播放完成
-            entry.ack_queue.put_nowait(_ack("r1", "pb_chunk", idx=2))
+            # pb_credit：只能说明分发过 10 帧/空间够，不能代表播放完成
+            entry.ack_queue.put_nowait(_ack("r1", "pb_credit", idx=2))
             await asyncio.sleep(0.1)
             assert not seq._done.is_set()
             assert not any(t == PbType.CANCEL for _d, t, _r, _i in sent)
@@ -93,7 +93,7 @@ def test_final_window_waits_for_pb_end(monkeypatch):
     asyncio.run(_run())
 
 
-def test_device_error_drops_legacy_window_without_waiting_for_timeout(monkeypatch):
+def test_device_error_drops_action_window_without_waiting_for_timeout(monkeypatch):
     async def run():
         svc, entry, sent = _make_svc(monkeypatch)
         seq = PbSeq(req="failed", entries=_blocks("failed", 3))
@@ -112,15 +112,14 @@ def test_device_error_drops_legacy_window_without_waiting_for_timeout(monkeypatc
 def test_capable_window_rejects_early_end_and_stale_window_credit(monkeypatch):
     async def run():
         svc, entry, sent = _make_svc(monkeypatch)
-        entry.capabilities = {"pb_epoch_v1"}
         seq = PbSeq(req="ordered", entries=_blocks("ordered", 12))
         svc._enqueue(entry, seq)
         async for _ in _run_device_loop(svc):
             await _wait_until(lambda: len(sent) == 10)
-            entry.ack_queue.put_nowait(_ack(seq.req, "pb_chunk", idx=0))
+            entry.ack_queue.put_nowait(_ack(seq.req, "pb_credit", idx=0))
             await asyncio.sleep(.05)
             assert len(sent) == 10
-            entry.ack_queue.put_nowait(_ack(seq.req, "pb_chunk", idx=9))
+            entry.ack_queue.put_nowait(_ack(seq.req, "pb_credit", idx=9))
             await _wait_until(lambda: len(sent) == 12)
             entry.ack_queue.put_nowait(_ack(seq.req, "pb_end", idx=0))
             await asyncio.sleep(.05)
@@ -173,7 +172,7 @@ def test_explicit_user_interrupt_clears_running_and_queued_sequences(monkeypatch
 
 
 def test_multi_window_chunk_advances_but_final_waits_end(monkeypatch):
-    """多窗口链（n=15）：pb_chunk 推进窗口，但末窗口必须等 pb_end。"""
+    """多窗口链（n=15）：pb_credit 推进窗口，但末窗口必须等 pb_end。"""
 
     async def _run() -> None:
         svc, entry, sent = _make_svc(monkeypatch)
@@ -182,11 +181,11 @@ def test_multi_window_chunk_advances_but_final_waits_end(monkeypatch):
 
         async for _task in _run_device_loop(svc):
             await _wait_until(lambda: len(sent) == 10)
-            entry.ack_queue.put_nowait(_ack("r2", "pb_chunk", idx=9))
+            entry.ack_queue.put_nowait(_ack("r2", "pb_credit", idx=9))
             await _wait_until(lambda: len(sent) == 15)
 
             # 末窗口：chunk 不得放行
-            entry.ack_queue.put_nowait(_ack("r2", "pb_chunk", idx=14))
+            entry.ack_queue.put_nowait(_ack("r2", "pb_credit", idx=14))
             await asyncio.sleep(0.1)
             assert not seq._done.is_set()
 
@@ -211,7 +210,7 @@ def test_preempt_during_end_wait_sends_cancel_and_plays_next(monkeypatch):
 
         async for _task in _run_device_loop(svc):
             await _wait_until(lambda: len(sent) == 3)
-            entry.ack_queue.put_nowait(_ack("r3", "pb_chunk", idx=2))
+            entry.ack_queue.put_nowait(_ack("r3", "pb_credit", idx=2))
             await asyncio.sleep(0.1)
             assert not seq1._done.is_set()  # 正在 end-wait
 

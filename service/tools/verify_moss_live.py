@@ -56,7 +56,7 @@ async def verify(args):
     DeviceWsService.reset_instance()
     hub = DeviceWsService()
     rom = Rom()
-    entry = _DeviceEntry(device_id="simulated-moss-verifier", ws=rom, generation=1, capabilities={"pb_stream_v1"})
+    entry = _DeviceEntry(device_id="simulated-moss-verifier", ws=rom, generation=1)
     hub._devices[entry.device_id] = entry
     client = Client(MossLiveConfig(key))
     bridge = MossLiveBridge(hub, entry.device_id, rom, client=client)
@@ -111,7 +111,7 @@ async def verify(args):
                 audio = source.readframes(source.getnframes())
             # Silence around the generated sentence allows upstream VAD to close.
             for i in range(0, len(audio) + 32000, 640):
-                bridge.offer_audio({"codec": "s16le", "sr": 16000, "ch": 1}, audio[i : i + 640].ljust(640, b"\x00"))
+                bridge.queue_pcm(audio[i : i + 640].ljust(640, b"\x00"))
                 await asyncio.sleep(0.02)
             async with asyncio.timeout(args.timeout):
                 while not receipts["playback.completed"]:

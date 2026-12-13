@@ -26,26 +26,24 @@ def test_invalid_mouth_endpoints_are_rejected(config):
         normalize_lipsync(config, {'sil', 'a'})
 
 
-def test_audio_voice_identity_survives_batch_roundtrip_without_mouth_labels():
+def test_audio_omits_retired_voice_metadata():
     wire = {'type': 'pb_single', 'req': 'voice', 'idx': 0, 'chunk_ms': 100,
             'sr': 16000, 'ch': 1, 'fmt': 's16le', 'voice_key': 'macos:Tingting',
             'audio': {'next_bin_len': 3200}}
     seq = PbSeq.from_wire_pairs([(wire, [bytes(3200)])])
-    assert seq.voice_key == 'macos:Tingting'
     result = seq.to_wire_pairs()[0][0]
-    assert result['voice_key'] == seq.voice_key
+    assert 'voice_key' not in result
     assert not any(key in result for key in ('anim', 'phoneme', 'phoneme_id'))
 
 
-@pytest.mark.parametrize('key', ['', 'macos:Tingting'])
-def test_stream_only_sends_declared_voice_metadata(monkeypatch, key):
+def test_stream_uses_volume_only_mouth(monkeypatch):
     from contextlib import suppress
     from deskbot_server.service.device_ws_service import DeviceWsService, _DeviceEntry
 
     async def run():
         DeviceWsService.reset_instance()
         service = DeviceWsService()
-        entry = _DeviceEntry(device_id='test', ws=object(), capabilities={'pb_stream_v1'})
+        entry = _DeviceEntry(device_id='test', ws=object())
         service._devices['test'] = entry
         sent = []
 
@@ -57,14 +55,14 @@ def test_stream_only_sends_declared_voice_metadata(monkeypatch, key):
             return True
 
         monkeypatch.setattr(service, '_enqueue_dl', enqueue)
-        stream = await service.open_speech_stream('test', 'voice', sr=16000, fmt='s16le', voice_key=key)
+        stream = await service.open_speech_stream('test', 'voice', sr=16000, fmt='s16le')
         worker = asyncio.create_task(service._device_loop('test'))
         try:
             await stream.append([({'type': 'pb_single', 'req': 'x', 'idx': 0, 'chunk_ms': 100,
                                   'audio': {'next_bin_len': 3200}}, [bytes(3200)])])
             async with asyncio.timeout(3):
                 assert (await stream.finish()).completed
-            assert sent[0].get('voice_key', '') == key
+            assert 'voice_key' not in sent[0]
             assert 'voice_key' not in sent[-1]
             assert not any('anim' in message or 'phoneme' in message for message in sent)
         finally:

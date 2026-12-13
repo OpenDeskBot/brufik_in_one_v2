@@ -175,9 +175,9 @@
 
 ### 主连接和相机上行
 
-启动发现分别给出主通道（默认 `/asr_chat`）和相机通道（默认 `/camera_uplink`）。两条连接均需设备 ID。主通道先收服务端 TEXT `ready`，ROM 发送 `device_hello`。主通道承载语音、播放和工具回执，设备通过独立的相机连接上行 JPEG。
+启动发现分别给出主通道（默认 `/asr_chat`）和相机通道（默认 `/camera_uplink`）。两条连接均需设备 ID 和独立的签名握手。主通道以 `state` 下发会话状态。主通道承载语音、播放和工具回执，设备通过独立的相机连接上行 JPEG。
 
-基础数据帧在一条 binary message 中依次写入 4 字节大端 JSON 长度、JSON 和可选媒体；协商后可使用紧凑音频和回执格式。上游 Agent 负责分轮。握手示例及 PB 格式见[设备协议](esp32_pb_protocol.md)。
+基础数据帧在一条 binary message 中依次写入 4 字节大端 JSON 长度、JSON 和可选媒体；上行音频、下行纯音频续包与流式回执使用固定二进制格式。上游 Agent 负责分轮。握手示例及 PB 格式见[设备协议](esp32_pb_protocol.md)。
 
 ### `/camera_view`
 

@@ -1,4 +1,5 @@
-"""历史记忆表的迁移与清理；运行时记忆使用 memory_file_store。"""
+"""旧版记忆表，仅在执行设备清空等兼容操作时使用。"""
+
 
 from __future__ import annotations
 
@@ -7,11 +8,6 @@ from deskbot_server.dao.decorators import insert as db_insert
 from deskbot_server.dao.decorators import select, select_one
 from deskbot_server.dao.decorators import update as db_update
 from deskbot_server.db.models import DeviceMemory
-
-
-@select("SELECT * FROM device_memory ORDER BY device_id, id", model=DeviceMemory)
-def list_legacy_rows() -> list[DeviceMemory]:
-    """Read old SQLite rows only for the one-way file migration."""
 
 
 @select("SELECT * FROM device_memory WHERE device_id = :device_id ORDER BY created_at DESC", model=DeviceMemory)

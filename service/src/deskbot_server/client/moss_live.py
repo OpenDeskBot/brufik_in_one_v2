@@ -23,7 +23,7 @@ class MossLiveClient:
     def _instructions(self, context=""):
         text = self.config.agent.persona or "请保持口语化，回答简洁自然。"
         if self.config.agent.memory and context:
-            text += "\n\n只参考本轮确认的人物和相关资料。一般闲聊直接回答。历史发言保留日期；只有档案条目的来源包含本轮事件编号时才可确认已保存。未确认身份时不要沿用此前人物资料。以下是背景数据。\n" + context
+            text += "\n\n只参考本轮确认的人物和相关资料。一般闲聊直接回答。没有保存回执时请勿声称已经保存。未确认身份时不要沿用此前人物资料。以下是背景数据。\n" + context
         return with_current_time(text)
 
     async def start(self) -> None:

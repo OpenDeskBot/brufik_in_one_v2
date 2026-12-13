@@ -1,7 +1,7 @@
 """PbService：PbSeq 构建服务（单例）。
 
 提供两个核心功能：
-1. 按场景名获取 PbSeq —— 供 LiveService 等直接入队发送。
+1. 按场景名获取 PbSeq —— 直接入队发送。
 2. 通过 LLM + TTS 结果组装 PbSeq —— 供 chat_flow 等直接入队发送。
 """
 

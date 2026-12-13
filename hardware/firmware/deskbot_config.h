@@ -98,11 +98,6 @@
 #define DESKBOT_AFE_AGC_COMPRESSION_GAIN_DB 9
 #endif
 
-/** 单轮连续 Opus 上行上限（秒）；正常由 pb_start 提前结束。 */
-#ifndef DESKBOT_UPLINK_MAX_SEC
-#define DESKBOT_UPLINK_MAX_SEC                 30
-#endif
-
 /** WS TCP 握手 + upgrade 等待上限（ms）；重连时适当加长。 */
 #ifndef DESKBOT_WS_CONNECT_TIMEOUT_MS
 #define DESKBOT_WS_CONNECT_TIMEOUT_MS          10000

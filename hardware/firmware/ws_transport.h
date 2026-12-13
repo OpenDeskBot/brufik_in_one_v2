@@ -6,6 +6,7 @@
 #include <stdint.h>
 
 #include "utils/utils.h"
+#include "media_handshake.h"
 
 /* 单帧 WS 入站上限：platformio.ini WEBSOCKETS_MAX_DATA_SIZE（默认 1MiB）；须大于 PB PCM chunk。 */
 #if !defined(WEBSOCKETS_MAX_DATA_SIZE) || WEBSOCKETS_MAX_DATA_SIZE < (200 * 1024)
@@ -14,8 +15,8 @@
 
 /** 实时链路 TX 类型：state / audio 经 FIFO 发送。相机使用独立连接。 */
 enum class WsTxType : uint8_t {
-  kState = 0,   // device_hello / pb_ack / rom_result
-  kAudio = 1,   // Opus batch / flush
+  kState = 0,   // pb_ack / rom_result
+  kAudio = 1,   // Opus or barge-in PCM
 };
 
 /** WS 链路状态：0=disconnected，1=connecting，2=connected。 */
@@ -40,11 +41,15 @@ WsState ws_transport_state(void);
 /** 是否已 WS connected。 */
 bool ws_transport_ok(void);
 
-/** 是否已收到服务端 ready（可业务上行）。 */
+/** 是否已收到服务端 state（可业务上行）。 */
 bool ws_transport_ready(void);
+void ws_transport_print_status();
 
-/** Negotiated raw microphone sidecar for command-only barge-in previews. */
-bool ws_transport_raw_preview_supported(void);
+bool ws_transport_barge_pcm();
+uint32_t ws_transport_claim_code();
+uint32_t ws_transport_mic();
+uint32_t ws_transport_camera_ms();
+media_wire::Conversation ws_conversation();
 
 /** 未连时 disconnect→begin；已连则直接返回。 */
 void ws_transport_ensure_connected(void);
@@ -63,14 +68,5 @@ void ws_transport_new_session(void);
 bool ws_transport_drain_tx(void);
 
 bool ws_transport_enqueue_state(const char* json);
-bool ws_transport_enqueue_audio(const char* json, const uint8_t* bin, size_t bin_len);
-
-/** Negotiated per main connection; reset before reconnect. */
-bool ws_transport_media_profile(void);
-bool ws_transport_compact_supported(void);
-bool ws_transport_binary_audio_supported(void);
 bool ws_transport_enqueue_ack(const JsonDocument& ack);
-
-/** Fast Opus path; legacy JSON is built only when binary is not negotiated. */
-bool ws_transport_enqueue_opus(const uint8_t* bin, size_t bin_len, uint16_t frames,
-                               size_t opus_bytes, bool flush);
+bool ws_transport_enqueue_mic(const uint8_t* bin, size_t len, uint32_t mic, bool raw);

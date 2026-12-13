@@ -5,7 +5,7 @@
 #include <string.h>
 
 namespace media_wire {
-constexpr int kMediaProfile = 1;
+constexpr uint16_t kMicBatchFrames = 2;
 constexpr size_t kAudioHeader = 24, kAckHeader = 32;
 constexpr size_t kMaxMedia = 256 * 1024 - kAudioHeader;
 // A lone block must release credit even if the next block exceeds the sender's window.
@@ -46,9 +46,9 @@ inline bool audio_decode(const uint8_t* p, size_t n, Audio& a) {
          a.bytes<=kMaxMedia && n==kAudioHeader+a.bytes;
 }
 inline int ack_code(const char* kind) {
-  const char* names[]={"pb_chunk","pb_end","pb_credit","pb_audio_end","pb_started",
+  const char* names[]={"","pb_end","pb_credit","pb_audio_end","pb_started",
                        "pb_progress","pb_cancelled","pb_error"};
-  for (int i=0;i<8;++i) if (strcmp(kind,names[i])==0) return i;
+  for (int i=1;i<8;++i) if (strcmp(kind,names[i])==0) return i;
   return -1;
 }
 inline void ack_encode(uint8_t* p, uint32_t epoch, uint32_t idx, uint32_t played,

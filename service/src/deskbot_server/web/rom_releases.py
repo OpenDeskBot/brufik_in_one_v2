@@ -19,7 +19,7 @@ def published_releases():
                     or manifest.get("new_install_prompt_erase") is not True
                     or [p["offset"] for p in parts] != [0, 0x8000, 0xe000, 0x10000]):
                 continue
-            for part, limit in zip(parts, (0x8000, 0x9000, 0x10000, 0x700000)):
+            for part, limit in zip(parts, (0x8000, 0x9000, 0x10000, 0x700000), strict=True):
                 name = part["path"]
                 image = path.parent / name
                 if (not re.fullmatch(r"[\w.-]+\.bin", name) or image.is_symlink()

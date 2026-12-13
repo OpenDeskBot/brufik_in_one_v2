@@ -31,7 +31,7 @@ def test_default_bootstrap_and_optional_device_id(client):
     data = client.get(url).json()["data"]
     assert data["device_id"] is None and "target=" not in data["face_pack"]["url"]
     assert client.get(data["face_pack"]["url"]).status_code == 200
-    assert client.get(url, params={"deviceId": "rom-test"}).json() == client.get(url, params={"device_id": "rom-test"}).json()
+    assert client.get(url, params={"deviceId": "rom-test"}).status_code == 400
     assert client.get(url, params={"deviceId": "a", "device_id": "b"}).status_code == 400
 
 
@@ -40,8 +40,9 @@ def test_bootstrap_public_assets_no_credentials_and_conditional_get(client):
     assert response.status_code == 200
     assert response.headers["x-request-id"]
     data = response.json()["data"]
+    assert set(data) == {"schema", "device_id", "face_pack", "realtime", "camera"}
     assert data["schema"] == 2
-    assert data["realtime"] == {"protocol": "deskbot.pb.v2", "url": "/asr_chat"}
+    assert data["realtime"] == {"protocol": "deskbot.pb.v2.auth2", "url": "/asr_chat"}
     assert data["camera"]["url"] != data["realtime"]["url"]
     assert not any(k in response.text.lower() for k in ("api_key", "password", "secret"))
     pack = client.get(data["face_pack"]["url"])
@@ -221,7 +222,7 @@ def test_failed_package_update_does_not_prevent_independent_payload(monkeypatch,
         DeviceWsService.reset_instance()
         service = DeviceWsService()
         entry = _DeviceEntry(
-            device_id="offline-pack", ws=object(), capabilities={"local_face_pack_v1"}, anim_version="old-pack"
+            device_id="offline-pack", ws=object(), anim_version="old-pack"
         )
         service._devices[entry.device_id] = entry
         sent = []

@@ -182,7 +182,7 @@ class FlecketLiveClient:
                 saved = created.get("session") or {}
                 own_tools = [*self.agent_tools, *([self.robot_tool] if self.robot_tool else [])]
                 existing = saved.get("tools") or []
-                retired = {"get_current_time", "memory", "memory_add", "memory_delete", "memory_del"}
+                retired = {"get_current_time", "memory", "memory_add", "memory_delete", "memory_del", "chat_search", "chat_read", "person_read", "person_update"}
                 excluded = retired | self.config.agent.disabled_tools | {t["name"] for t in own_tools}
                 merged = [t for t in existing if t.get("name") not in excluded] + own_tools
                 if own_tools or merged != existing:
@@ -243,7 +243,7 @@ class FlecketLiveClient:
         return value
 
     def _memory_budget(self, event):
-        return max(0, min(4000, 15700 - len(self._session_instructions) - len(event.context())))
+        return max(0, min(300, 15700 - len(self._session_instructions) - len(event.context())))
 
     def _begin_turn_response(self):
         if self._stopped_generation == self._input_generation or not self._turn_id:
@@ -474,7 +474,7 @@ class FlecketLiveClient:
                     raise ValueError()
                 if quiet_batch and call.get("name") in own_names:
                     arguments = {**arguments, "speak": False}
-                read_only = (call.get("name") in {"media_list", "recognize_face", "recognize_voiceprint", "chat_search", "chat_read", "person_read"}
+                read_only = (call.get("name") in {"media_list", "recognize_face", "recognize_voiceprint", "memory_search"}
                              or (call.get("name") in {"memory", "schedule_task"} and arguments.get("action") in {"list", "get"}))
                 if call.get("name") == "miot":
                     read_only = arguments.get("action") in {"status", "list", "scenes", "get", "spec", "props"}

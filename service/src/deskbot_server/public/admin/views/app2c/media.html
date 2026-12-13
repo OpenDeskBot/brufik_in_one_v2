@@ -46,7 +46,7 @@
             <audio v-else controls preload="none" :aria-label="asset.title" :src="fileUrl(asset)"></audio>
           </td>
           <td><div class="devrow-actions">
-            <button class="btn" :disabled="!online || controlling || (asset.kind==='image' && !romReady)"
+            <button class="btn" :disabled="!online || controlling"
               @click="control(asset.kind==='music'?'play_music':'show_image',{asset_id:asset.id})">下发预览</button>
             <button class="btn ghost" :disabled="busy" @click="remove(asset)">删除</button>
           </div></td>
@@ -64,20 +64,16 @@
     <button class="btn ghost" :disabled="controlling" @click="control('stop_media',{})">停止播放</button>
   </div>
   <p v-if="online && playback.state==='failed' && !error" class="media-error" role="status">[[ playback.error || '设备播放失败' ]]</p>
-  <p v-if="online && !romReady && assets.some(asset => asset.kind==='image')" class="media-note">图片展示需要升级设备固件。</p>
 </div>
 {% endblock %}
 {% block scripts %}
 <script>
 Vue.createApp({
   delimiters:['[[',']]'],
-  data(){return{assets:[],deviceId:{{ nav_current_device_id|tojson }},online:false,capabilities:[],canStop:false,playback:{},preview:null,file:null,title:'',busy:false,controlling:false,error:'',message:'',timer:null};},
-  computed:{
-    romReady(){return this.capabilities.includes('rom_tools_v1') && this.capabilities.includes('image_rgb565_v1');},
-  },
+  data(){return{assets:[],deviceId:{{ nav_current_device_id|tojson }},online:false,canStop:false,playback:{},preview:null,file:null,title:'',busy:false,controlling:false,error:'',message:'',timer:null};},
   methods:{
     async api(url,options){const r=await fetch(url,{cache:'no-store',...options});const d=await r.json().catch(()=>({}));if(!r.ok || d.ok===false)throw new Error(d.error || d.detail || ('HTTP '+r.status));return d;},
-    async load(){try{const d=await this.api(this.deviceUrl());this.assets=d.assets;this.online=d.online;this.capabilities=d.capabilities;this.playback=d.playback;this.canStop=d.can_stop;}catch(e){this.error=e.message;}},
+    async load(){try{const d=await this.api(this.deviceUrl());this.assets=d.assets;this.online=d.online;this.playback=d.playback;this.canStop=d.can_stop;}catch(e){this.error=e.message;}},
     chooseFile(event){
       const file = event.target.files[0];
       event.target.value = '';

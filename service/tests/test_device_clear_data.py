@@ -87,11 +87,7 @@ def _owner(email: str = "wipe@example.com"):
 
 def _seed_all_tables(device_id: str = DID) -> dict[str, int]:
     """为各表插入该设备的行，返回期望删除数。"""
-    from deskbot_server.dao import (
-        device_memory_mapper,
-        device_profile_face_mapper,
-        device_profile_voice_mapper,
-    )
+    from deskbot_server.dao import device_memory_mapper, device_profile_face_mapper, device_profile_voice_mapper
     from deskbot_server.dao import device_session_mapper as session_mapper
     from deskbot_server.db.models import _new_id
     from deskbot_server.service.device_identity_service import ensure_device_identity
@@ -336,8 +332,8 @@ def test_clear_device_data_forbidden_for_other_users_device(temp_db, data_root):
     assert resp.get_json()["error"] == "设备不属于当前账号"
     from deskbot_server.service.memory_service import list_memory_for_device
 
-    assert _count(DID)["memory"] == 0
-    assert len(list_memory_for_device(DID)) == 2
+    assert _count(DID)["memory"] == 2
+    assert list_memory_for_device(DID) == []
     assert (data_root / DID / "user_info_小明.txt").is_file()
 
 

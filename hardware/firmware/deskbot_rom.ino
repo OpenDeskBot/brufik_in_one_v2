@@ -1,5 +1,6 @@
 // Deskbot — XIAO ESP32S3 Sense：摄像头 + pb + 音频 + 显示屏 + 舵机
 #include <WiFi.h>
+#include <esp_system.h>
 #include "usb_bench.h"
 #include "camera.h"
 #include "camera_ws_transport.h"
@@ -19,6 +20,7 @@
 #include "utils/nvs_config_utils.h"
 #include "boot_guide.h"
 #include "device_bootstrap.h"
+#include "device_identity.h"
 
 /* loopTask 只做 cmd / wifi maintain / yield；Opus encode 在 mic、decode 在 pb_runtime。
  * 覆盖弱符号 getArduinoLoopTaskStackSize（platformio.ini 另有 -DARDUINO_LOOP_STACK_SIZE）。 */
@@ -43,6 +45,7 @@ void setup() {
   // buffer. HWCDC otherwise retries 20 * 100ms per write under backpressure.
   Serial.setTxTimeoutMs(0);
   // 首先向双轴写入配置中位；机械归中与亮屏、USB 枚举并行。
+  const bool identity_ready = device_identity_init();
   setup_head();
   setup_display();
   boot_guide_show_eyes();
@@ -51,6 +54,9 @@ void setup() {
    * 3s 足够 Linux/macOS 完成 USB CDC 枚举并让 flash_rom.sh 启动监视器。
    * 独立运行（无 USB）时同样只多等 3s，不影响正常功能。 */
   delay(3000);
+  Serial.printf("DESKBOT_BOOT version=%s reset_reason=%d\n", VERSION, (int)esp_reset_reason());
+  if (identity_ready) device_identity_print();
+  else log_error("[BOOT] device key unavailable");
   log_set_level(LOG_LEVEL_WARN);
   if (!setup_usb_bench()) { log_error("[USB] allocation failed"); return; }
   log_info("Initializing Deskbot...");
@@ -69,6 +75,10 @@ void setup() {
   }
 
   setup_FFat();
+  if (!device_resume_reset()) {
+    boot_guide_server_result(false, "Reset failed. Restart");
+    return;
+  }
   setup_mic();
   setup_speaker();
   /* ESP-SR AFE（AEC/NS/AGC/VAD）：失败不致命，mic 自动退回原始帧。 */
@@ -160,6 +170,7 @@ void setup() {
 
 void loop() {
   if (usb_bench_active()) { delay(1); return; }
+  device_identity_poll();
   handle_cmd();
   wifi_provision_maintain();
   log_task_tick();

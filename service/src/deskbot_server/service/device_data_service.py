@@ -8,7 +8,7 @@
 刻意为空转的几处（勿"顺手修好"）：
 
 - ``DeviceWsService`` 设备注册表：设备此刻可能在线，清了会伪造离线状态并掐断链路；
-- ``LiveService`` / ``camera_servo_follower`` / ``uplink_rate_stats`` 里的每设备
+- ``camera_servo_follower`` / ``uplink_rate_stats`` 里的每设备
   状态：都是无用户数据的瞬时运行态，自会重建。
 """
 
@@ -21,7 +21,7 @@ from typing import Any
 
 from deskbot_server.dao import device_memory_mapper
 from deskbot_server.dao import device_session_mapper as session_mapper
-from deskbot_server.dao.memory_file_store import device_guard
+from deskbot_server.dao.memory_store import device_guard
 from deskbot_server.service import (
     device_data_paths,
     face_profile_service,
@@ -36,7 +36,7 @@ logger = logging.getLogger("deskbot-server")
 def _db_steps(device_id: str) -> list[tuple[str, Callable[[], int]]]:
     """按序执行的删库步骤；每步返回删除行数，目标不存在时返回 0（天然幂等）。"""
     return [
-        ("memory", lambda: memory_service.clear_file_memory(device_id) + device_memory_mapper.delete_by_device(device_id)),
+        ("memory", lambda: memory_service.clear_memory(device_id) + device_memory_mapper.delete_by_device(device_id)),
         ("face_profiles", lambda: face_profile_service.delete_device_profiles(device_id)),
         ("voice_profiles", lambda: voice_profile_service.delete_device_profiles(device_id)),
         ("scheduled_tasks", lambda: scheduled_task_service.delete_scheduled_tasks_for_device(device_id)),
@@ -69,8 +69,9 @@ def _wipe_files(device_id: str) -> dict[str, Any]:
 
 def _wipe_caches(device_id: str) -> None:
     """清除每设备内存缓存；放最后，读方在清库期间重新填充的也会被一并清掉。"""
+    from deskbot_server.service import recognition_stats
     from deskbot_server.service.application import face_snapshot_cache, interaction_feedback, voice_snapshot_cache
-
+    recognition_stats.clear(device_id)
     voice_snapshot_cache.clear_device(device_id)
     face_snapshot_cache.clear_device(device_id)
     interaction_feedback.clear_face_analysis(device_id)
@@ -114,7 +115,7 @@ def _clear_device_data_locked(device_id: str) -> dict[str, Any]:
 
 
 def clear_device_data(device_id: str) -> dict[str, Any]:
-    """Serialize a full device wipe against file-memory readers and writers."""
+    """Serialize a full device wipe against memory writers."""
     try:
         with device_guard(device_id):
             return _clear_device_data_locked(device_id)

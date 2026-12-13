@@ -52,11 +52,11 @@ static uint32_t s_report_epoch=0, s_report_played=0;
 static std::atomic<uint32_t> s_credit_epoch{0}, s_credit_played{0};
 static void report_audio(const char* kind, const pb_audio* audio, bool force=false) {
   const uint32_t played=s_timeline_ms.load();
-  if (!force && ws_transport_compact_supported() && strcmp(kind,"pb_progress")==0 &&
+  if (!force && strcmp(kind,"pb_progress")==0 &&
       audio->epoch==s_report_epoch && played>=s_report_played &&
       played-s_report_played<200 && !speaker_task_done()) return;
   if (!force && strcmp(kind, "pb_progress") == 0 && audio->epoch &&
-      s_credit_epoch.load() == audio->epoch && ws_transport_media_profile()) {
+      s_credit_epoch.load() == audio->epoch) {
     const uint32_t covered = s_credit_played.load();
     if (played >= covered && played - covered < 200) return;
   }
@@ -250,7 +250,7 @@ static void stop_output(bool graceful, uint8_t channels, bool force);
 static void finish_cancel() {
   ++s_cancel_count;
   // Preserve the final DMA progress before cancellation clears the timeline.
-  if (ws_transport_compact_supported() && s_last_audio_meta.epoch &&
+  if (s_last_audio_meta.epoch &&
       s_timeline_epoch.load()==s_last_audio_meta.epoch)
     report_audio("pb_progress",&s_last_audio_meta,true);
   stop_output(/*graceful=*/false, 1, /*force=*/true);
@@ -468,19 +468,16 @@ static bool play_pb_audio_owned(pb_audio* audio) {
   HeapFree free_mode = HeapFree::kHeapCaps;
 
   if (strcmp(audio->fmt, "opus") == 0) {
-    if (audio->ch != 1) return false;  // Existing Opus decoder is mono.
-    const uint16_t opus_frames = audio->frames > 0 ? (uint16_t)audio->frames : (uint16_t)1;
+    if (audio->ch != 1 || audio->sr != 16000 || audio->frames <= 0 ||
+        audio->frames > 65535 || (size_t)audio->frames > length / 3) return false;
+    const uint16_t opus_frames = (uint16_t)audio->frames;
     const size_t cap = opus_codec_decode_out_cap((int)audio->sr, opus_frames);
     pcm_owned = (int16_t*)psram_malloc(cap * sizeof(int16_t));
     if (!pcm_owned) {
       return false;
     }
     free_mode = HeapFree::kMalloc;
-    const bool batch = audio->frames > 1 || (audio->frames == 1 && length >= 2 &&
-        static_cast<size_t>((payload[0] << 8) | payload[1]) == length-2);
-    samples = batch ? opus_codec_decode_batch(payload, length, (int)audio->sr, opus_frames,
-                                                        pcm_owned, cap)
-                              : opus_codec_decode(payload, length, (int)audio->sr, pcm_owned, cap);
+    samples = opus_codec_decode_batch(payload, length, (int)audio->sr, opus_frames, pcm_owned, cap);
     if (samples == 0) {
       free_ptr(pcm_owned, free_mode);
       return false;

@@ -69,6 +69,7 @@ def _bool(value):
 
 
 ENV_FIELDS = {
+    "DESKBOT_DEVICE_AUTH": ("server", "device_auth", str),
     "DESKBOT_SERVER_HOST": ("server", "host", str),
     "DESKBOT_SERVER_PORT": ("server", "port", int),
     "DESKBOT_WS_PATH": ("server", "ws_path", str),
@@ -114,6 +115,8 @@ def validate_config(cfg):
     from deskbot_server.model.device_discovery import DeviceDiscovery
 
     DeviceDiscovery.from_server(server)
+    if server.get("device_auth", "auto") not in ("auto", "strict"):
+        raise ValueError("server.device_auth must be auto or strict")
     port = server.get("port", 9000)
     if isinstance(port, bool) or not isinstance(port, int) or not 1 <= port <= 65535:
         raise ValueError("server.port must be an integer from 1 to 65535")

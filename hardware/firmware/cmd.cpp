@@ -1,4 +1,6 @@
 #include "cmd.h"
+#include "device_identity.h"
+#include "ws_transport.h"
 #include "usb_bench.h"
 #include "audio_frontend_esp_sr.h"
 #include "face_assets.h"
@@ -81,7 +83,12 @@ void executeCommand(String cmd) {
 }
 
 void executeFactoryCommand(String cmd) {
-  if (cmd.startsWith("ws_url ")) {
+  if (cmd == "device_key") {
+    device_identity_print();
+  } else if (cmd == "device_key_rotate") {
+    if (!device_identity_rotate()) log_error("[CMD] key rotation failed");
+  } else if (cmd.startsWith("ws_url ")) {
+    if (device_reset_pending()) return;
     String url = cmd.substring(7);
     url.trim();
     server_endpoint::Url parsed;
@@ -126,6 +133,8 @@ void executeFactoryCommand(String cmd) {
       log_set_level((uint8_t)constrain(levels[0], LOG_LEVEL_NONE, LOG_LEVEL_TRACE));
       log_warn("[CMD] log level=%u", (unsigned)global_log_level);
     }
+  } else if (cmd == "link_status") {
+    ws_transport_print_status();
   } else if (cmd == "resource_status") {
     Serial.println(device_bootstrap_status_json());
   } else if (cmd == "lipsync_status") {

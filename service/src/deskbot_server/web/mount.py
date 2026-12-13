@@ -17,8 +17,8 @@ from starlette.middleware.sessions import SessionMiddleware
 
 from deskbot_server.db import init_database
 from deskbot_server.utils.env import load_dotenv
-from deskbot_server.web.urls import register_endpoint
 from deskbot_server.web.rom_releases import published_releases, release_directory
+from deskbot_server.web.urls import register_endpoint
 
 logger = logging.getLogger("deskbot-server")
 

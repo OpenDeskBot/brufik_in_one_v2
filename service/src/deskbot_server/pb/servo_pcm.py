@@ -480,7 +480,7 @@ def pb_json_messages(
         pcm = pcm_per_idx[i] if i < len(pcm_per_idx) else b""
         anim_list = normalize_anim_list_for_wire(normalize_row_anim_list(row))
         # Empty poses are internal timing carriers, not downstream drawing commands.
-        if all(not a.get("elements") and not a.get("anim_id") and not a.get("phoneme_id") for a in anim_list):
+        if all(not a.get("elements") and not a.get("anim_id") for a in anim_list):
             anim_list = []
         msg: dict[str, Any] = {
             "type": typ,

@@ -42,10 +42,6 @@ static bool ensure_decoder(int sample_rate) {
 
 }  // namespace
 
-bool opus_codec_decode_init(void) {
-  return true;
-}
-
 void opus_codec_decode_reset(void) {
   if (s_dec != nullptr) {
     opus_decoder_destroy(s_dec);
@@ -60,25 +56,7 @@ size_t opus_codec_frame_samples(int sample_rate) {
 
 size_t opus_codec_decode_out_cap(int sample_rate, uint16_t frames) {
   const size_t frame_samples = opus_codec_frame_samples(sample_rate);
-  const size_t max_frames = frames > 0 ? frames : 1;
-  return max_frames * frame_samples + frame_samples;
-}
-
-size_t opus_codec_decode(const uint8_t* payload, size_t len, int sample_rate,
-                         int16_t* out_pcm, size_t out_cap_samples) {
-  if (payload == nullptr || len == 0 || out_pcm == nullptr || out_cap_samples == 0) {
-    return 0;
-  }
-  if (!ensure_decoder(sample_rate)) {
-    return 0;
-  }
-  const int n =
-      opus_decode(s_dec, payload, (opus_int32)len, out_pcm, (int)out_cap_samples, 0);
-  if (n < 0) {
-    log_warn("[OPUS] decode fail: %s", opus_strerror(n));
-    return 0;
-  }
-  return (size_t)n;
+  return frames * frame_samples;
 }
 
 size_t opus_codec_decode_batch(const uint8_t* payload, size_t len, int sample_rate,
@@ -104,21 +82,23 @@ size_t opus_codec_decode_batch(const uint8_t* payload, size_t len, int sample_ra
       log_warn("[OPUS] batch frame %u bad len=%u", (unsigned)i, (unsigned)flen);
       return 0;
     }
-    if (wrote >= out_cap_samples) {
+    const int expected = frame_samples_for_sr(sample_rate);
+    if (out_cap_samples - wrote < (size_t)expected) {
       log_warn("[OPUS] batch out full frame=%u", (unsigned)i);
       return 0;
     }
     const int n = opus_decode(s_dec, payload + offset, (opus_int32)flen, out_pcm + wrote,
-                              (int)(out_cap_samples - wrote), 0);
+                              expected, 0);
     offset += flen;
-    if (n < 0) {
-      log_warn("[OPUS] batch decode fail frame=%u: %s", (unsigned)i, opus_strerror(n));
+    if (n != expected) {
+      log_warn("[OPUS] bad frame=%u samples=%d", (unsigned)i, n);
       return 0;
     }
     wrote += (size_t)n;
   }
   if (offset != len) {
     log_warn("[OPUS] batch trailing=%u", (unsigned)(len - offset));
+    return 0;
   }
   return wrote;
 }

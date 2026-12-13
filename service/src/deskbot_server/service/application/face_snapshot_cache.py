@@ -49,6 +49,13 @@ def update_device_faces(
             _detect_ms[device_id] = max(0, ms)
 
 
+def recently_empty(device_id: str) -> bool:
+    """只有新鲜的无人脸检测结果才表示无人，未开启或中断的相机不作推断。"""
+    with _lock:
+        observed = _detect_ts.get(device_id)
+        return observed is not None and 0 <= time.time() - observed <= 3 and not _snapshots.get(device_id)
+
+
 def face_snapshot_ts(device_id: str) -> float | None:
     """最近一次人脸检测完成时刻（wall-clock）；从未检测过返回 None。"""
     device_id = str(device_id or "").strip()

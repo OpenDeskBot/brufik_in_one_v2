@@ -86,7 +86,7 @@ def test_camera_face_follow_sends_latest_absolute_position(monkeypatch):
         _bus_service = None
 
         def __init__(self):
-            self.payloads: list[dict] = []
+            self.payloads = []
 
         async def send(self, _device_id, payload):
             self.payloads.append(payload)
@@ -94,8 +94,8 @@ def test_camera_face_follow_sends_latest_absolute_position(monkeypatch):
 
     async def _run() -> None:
         follower._device_state.clear()
-        monkeypatch.setattr(follower, "get_asr_voice_auto_reply_enabled", lambda: True)
-        monkeypatch.setattr(follower, "get_camera_servo_auto_mode", lambda: "follow")
+        monkeypatch.setattr(follower, "get_auto_reply", lambda dev: True)
+        monkeypatch.setattr(follower, "get_camera_servo_auto_mode", lambda dev: "follow")
         hub = Hub()
         await follower.camera_servo_follower_tick(
             hub,  # type: ignore[arg-type]
@@ -104,10 +104,18 @@ def test_camera_face_follow_sends_latest_absolute_position(monkeypatch):
         )
         assert len(hub.payloads) == 1
         payload = hub.payloads[0]
-        assert payload["action"] == "replace"
-        assert payload["level"] == 0
-        assert payload["servo"][0]["xm"] == 0
-        assert payload["servo"][0]["ym"] == 0
+        assert payload.action.wire == "replace"
+        assert payload.level == 0
+        assert payload.entries[0].servo[0].xm == 0
+        assert payload.entries[0].servo[0].ym == 0
+        assert not payload.entries[0].anim
+
+        monkeypatch.setattr(follower, "get_camera_servo_auto_mode", lambda dev: "gaze")
+        face = {"landmarks": [{"name": "nose", "x": 240, "y": 120}], "image_w": 320, "image_h": 240}
+        await follower.camera_servo_follower_tick(hub, "dev-gaze", dict(face, is_looking_at_camera=False))
+        assert len(hub.payloads) == 1
+        await follower.camera_servo_follower_tick(hub, "dev-gaze", dict(face, is_looking_at_camera=True))
+        assert len(hub.payloads) == 2 and not hub.payloads[-1].entries[0].anim
 
     asyncio.run(_run())
 
@@ -136,7 +144,8 @@ def test_listen_feedback_respects_min_gap(monkeypatch):
             return 1
 
         monkeypatch.setattr(fb, "_send_servo_moves", fake_send)
-        monkeypatch.setattr("deskbot_server.auto_reply.get_asr_voice_auto_reply_enabled", lambda: True)
+        monkeypatch.setattr(fb, "get_auto_reply", lambda dev: True)
+        monkeypatch.setattr(fb, "get_camera_servo_auto_mode", lambda dev: "")
 
         svc = DeviceWsService()
         svc._get_ws = lambda _dev: object()  # type: ignore[method-assign]
@@ -166,7 +175,8 @@ def test_llm_wait_nod_loop_stops_when_done(monkeypatch):
 
         monkeypatch.setattr(fb, "_send_servo_moves", fake_send)
         monkeypatch.setattr(fb, "_MOTION_MS", 50)
-        monkeypatch.setattr("deskbot_server.auto_reply.get_asr_voice_auto_reply_enabled", lambda: True)
+        monkeypatch.setattr(fb, "get_auto_reply", lambda dev: True)
+        monkeypatch.setattr(fb, "get_camera_servo_auto_mode", lambda dev: "")
 
         svc = DeviceWsService()
         svc._get_ws = lambda _dev: object()  # type: ignore[method-assign]

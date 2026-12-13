@@ -1,5 +1,6 @@
 #include "ws_transport.h"
-#include "media_handshake.h"
+#include "device_identity.h"
+#include "media_wire.h"
 #include "device_bootstrap.h"
 #include "server_tls.h"
 #include "usb_bench.h"
@@ -11,7 +12,6 @@
 #include "pb_runtime.h"
 #include "speaker.h"
 #include "utils/nvs_config_utils.h"
-#include "utils/opus_codec.h"
 #include "utils/utils.h"
 
 #include <Arduino.h>
@@ -32,34 +32,35 @@ namespace {
 WebSocketsClient ws_client;
 std::atomic<int> ws_state{static_cast<int>(WsState::kDisconnected)};
 std::atomic<bool> s_app_ready{false};
-std::atomic<bool> s_raw_preview_supported{false};
-bool s_server_hello_seen = false;
+std::atomic<bool> s_barge_pcm{false};
+std::atomic<uint32_t> s_mic{0}, s_camera_ms{0}, s_claim_code{0};
+std::atomic<media_wire::Conversation> s_conversation{media_wire::Conversation::offline};
+std::atomic<bool> s_signed{false};
 uint32_t s_connected_ms = 0;
-std::atomic<bool> s_media_profile{false};
-std::atomic<bool> s_compact_supported{false}, s_binary_audio{false}, s_binary_ack{false};
-static std::atomic<uint32_t> s_uplink_idx{0}, s_uplink_pts{0};
+static std::atomic<uint32_t> s_uplink_idx{0}, s_uplink_pts{0}, s_audio_sent{0};
 
-static void reset_media_caps() {
-  s_compact_supported.store(false); s_binary_audio.store(false); s_binary_ack.store(false);
-  s_media_profile.store(false);
+static void reset_session_state() {
+  pb_runtime_clear_presence();
+  s_mic.store(0);
+  s_claim_code.store(0);
+  s_camera_ms.store(0);
+  s_conversation.store(media_wire::Conversation::offline);
+  s_barge_pcm.store(false);
+  s_app_ready.store(false);
+  s_audio_sent=0;
   s_uplink_idx=0; s_uplink_pts=0;
-}
-static void accept_cap(const char* name) {
-  if (!name) return;
-  if (strcmp(name,"raw_preview_pcm_v1")==0) s_raw_preview_supported.store(true);
-  if (strcmp(name,"pb_compact_v1")==0) s_compact_supported.store(true);
-  if (strcmp(name,"audio_bin_v1")==0) s_binary_audio.store(true);
-  if (strcmp(name,"ack_bin_v1")==0) s_binary_ack.store(true);
+  s_signed=false;
 }
 
 static std::atomic<uint32_t> s_ws_session{0};
 
-/** 入队前已编码为基础 JSON+media 或协商二进制帧；发送只 sendBIN。 */
+/** 入队前已编码为基础 JSON+media 或固定格式二进制帧；发送只 sendBIN。 */
 struct WsTxItem {
   WsTxType type = WsTxType::kState;
   uint8_t* packed = nullptr;
   size_t packed_len = 0;
   uint32_t session = s_ws_session.load();
+  uint32_t mic = 0;
 };
 
 static bool s_setup_ok = false;
@@ -75,7 +76,7 @@ static uint8_t s_connect_fail_count = 0;
 static constexpr unsigned long RECONNECT_MIN_MS = 500;
 static constexpr unsigned long RECONNECT_MAX_MS = 60000;
 
-static constexpr UBaseType_t kTxDepth = 32;
+static constexpr UBaseType_t kTxDepth = 8;
 /* WebSockets 收发、ArduinoJson 解析都在 ws_transport 任务。 */
 static constexpr uint32_t kTaskStack = 32 * 1024;
 /* 与 mic(6) 同级：持续上行时 drain 不能被 mic encode 饿死。 */
@@ -138,36 +139,29 @@ static bool build_tx_item(WsTxType type, const char* json, const uint8_t* bin, s
   return out->packed != nullptr;
 }
 
-// A server that predates the ready offer receives the full legacy hello.
-static void send_device_hello(bool profile) {
-  static const uint32_t boot_id = esp_random();
-  JsonDocument hello;
-  media_wire::device_hello(hello, profile, boot_id, face_assets_version());
-  String json;
-  serializeJson(hello, json);
-  if (hello.overflowed() || json.length() != measureJson(hello) || !ws_transport_enqueue_state(json.c_str())) {
-    s_disconnect_requested.store(true);
-    return;
+static bool accept_control(uint8_t* payload, size_t length) {
+  JsonDocument doc;
+  if (length > 512 || deserializeJson(doc, payload, length)) return false;
+  if (!s_signed) {
+    s_signed = device_sign_hello(ws_client, doc.as<JsonObjectConst>(), "main");
+    return s_signed;
   }
-  s_media_profile.store(profile);
+  if (device_reset_pending()) {
+    return !strcmp(doc["type"] | "", "reset_done") && device_reset_acknowledged(doc["id"] | "");
+  }
+  media_wire::State state;
+  if (!media_wire::decode_state(doc.as<JsonObjectConst>(), state)) return false;
+  s_connect_fail_count = 0;
+  s_last_reconnect_ms = 0;
+  if (!s_app_ready.load()) device_server_connected();
+  s_claim_code.store(state.claim_code);
+  pb_runtime_set_idle(state.idle_mode, state.absent);
+  s_barge_pcm.store(state.raw);
+  s_mic.store(state.mic);
+  s_camera_ms.store(state.camera_ms);
+  s_conversation.store(state.conversation);
   s_app_ready.store(true);
-  mic_set_ws_state(kMicWsOk);
-}
-
-static void accept_ready(JsonObjectConst ready) {
-  s_server_hello_seen = true;
-  const bool profile = media_wire::offers_profile(ready);
-  for (JsonVariantConst cap : ready["capabilities"].as<JsonArrayConst>()) {
-    accept_cap(cap.as<const char*>());
-  }
-  if (!s_app_ready.load()) {
-    if (profile) {
-      s_compact_supported.store(true);
-      s_binary_audio.store(true);
-      s_binary_ack.store(true);
-    }
-    send_device_hello(profile);
-  }
+  return true;
 }
 
 static void task_loop_ws_transport(void* /*arg*/) {
@@ -176,9 +170,9 @@ static void task_loop_ws_transport(void* /*arg*/) {
       ws_client.disconnect();
     }
     ws_transport_ensure_connected();
-    ws_client.loop();
+    if (ws_transport_state() != WsState::kDisconnected) ws_client.loop();
     if (ws_transport_state() == WsState::kConnected && !s_app_ready.load() &&
-        millis() - s_connected_ms >= 1000) send_device_hello(false);
+        millis() - s_connected_ms >= 10000) ws_client.disconnect();
     const bool sent = ws_transport_drain_tx();
     /* 空闲让出 CPU，避免同核饿死 WiFi/其它任务；有 TX 或建连中则只 yield。 */
     if (sent || ws_transport_state() == WsState::kConnecting) {
@@ -203,50 +197,27 @@ bool setup_ws_transport(void) {
   ws_client.onEvent([](WStype_t type, uint8_t* payload, size_t length) {
     if (type == WStype_CONNECTED) {
       s_session_was_connected = true;
-      reset_media_caps();
-      s_raw_preview_supported.store(false, std::memory_order_release);
-      s_server_hello_seen = false;
+      reset_session_state();
       ws_state.store(static_cast<int>(WsState::kConnected), std::memory_order_release);
-      s_connect_fail_count = 0;
-      s_last_reconnect_ms = 0;
-      s_app_ready.store(false);
       s_connected_ms = millis();
       s_connect_attempt_ms = 0;
-      (void)opus_codec_decode_init();
       log_info("[WS_TRANSPORT] connected");
       return;
     }
     if (type == WStype_DISCONNECTED) {
-      reset_media_caps();
-      s_raw_preview_supported.store(false, std::memory_order_release);
+      reset_session_state();
       ws_state.store(static_cast<int>(WsState::kDisconnected), std::memory_order_release);
       s_app_ready.store(false, std::memory_order_release);
       s_connect_attempt_ms = 0;
-      mic_set_ws_state(kMicWsError);
       log_warn("[WS_TRANSPORT] disconnected");
       return;
     }
-    if (type == WStype_TEXT && length < 512) {
-      JsonDocument hello;
-      if (deserializeJson(hello, payload, length) == DeserializationError::Ok &&
-          strcmp(hello["type"] | "", "ready") == 0) {
-        accept_ready(hello.as<JsonObjectConst>());
-        return;
-      }
+    if (type == WStype_TEXT) {
+      if (!accept_control(payload, length)) s_disconnect_requested.store(true);
+      return;
     }
     if (type == WStype_BIN) {
-      if (payload == nullptr || length == 0) {
-        return;
-      }
-      if (!s_server_hello_seen) {
-        s_server_hello_seen = true;
-        PackedFrame hello;
-        if (parse_packed_frame(payload, length, hello) &&
-            strcmp(hello.doc["type"] | "", "ready") == 0) {
-          accept_ready(hello.doc.as<JsonObjectConst>());
-          return;
-        }
-      }
+      if (!s_app_ready || s_claim_code.load() || !payload || !length) return;
       if (length > kMaxRxFrame) {
         log_warn("[WS_TRANSPORT] RX drop oversized len=%u", (unsigned)length);
         return;
@@ -262,7 +233,7 @@ bool setup_ws_transport(void) {
       }
       return;
     }
-    log_warn("[WS_TRANSPORT] ignore non-BIN type=%d len=%u", (int)type, (unsigned)length);
+
   });
   s_setup_ok = true;
   log_info("[WS_TRANSPORT] setup ok TX depth=%u", (unsigned)kTxDepth);
@@ -297,9 +268,11 @@ bool ws_transport_ok(void) {
   return ws_transport_state() == WsState::kConnected;
 }
 
-bool ws_transport_raw_preview_supported(void) {
-  return s_raw_preview_supported.load(std::memory_order_acquire);
-}
+bool ws_transport_barge_pcm() { return s_barge_pcm.load(); }
+uint32_t ws_transport_claim_code() { return s_claim_code.load(); }
+uint32_t ws_transport_mic() { return s_mic.load(); }
+uint32_t ws_transport_camera_ms() { return s_camera_ms.load(); }
+media_wire::Conversation ws_conversation() { return s_conversation.load(); }
 
 bool ws_transport_ready(void) {
   return s_app_ready.load(std::memory_order_acquire);
@@ -356,18 +329,14 @@ void ws_transport_ensure_connected(void) {
            s_server_target.is_wss ? "wss" : "ws",
            s_server_target.host, (unsigned)s_server_target.port, s_server_path.c_str(),
            (unsigned)s_connect_fail_count, (unsigned)(interval / 1000));
-  /*
-   * 必须在 begin 前设好 interval。库 loop() 里用
-   * (millis() - _lastConnectionFail) < _reconnectInterval 抑制重连；
-   * begin() 会把 _lastConnectionFail 置 0，若 interval 设成「几天」则
-   * (millis()-0) 一直小于 interval，TCP 永远不会发起。
-   */
-  ws_client.setReconnectInterval(interval);
+  // Only the transport scheduler owns retry timing.
+  ws_client.setReconnectInterval(0);
   if (s_server_target.is_wss) {
     server_begin_wss(ws_client,s_server_target,s_server_path.c_str());
   } else {
     ws_client.begin(s_server_target.host, s_server_target.port, s_server_path.c_str());
   }
+  ws_client.enableHeartbeat(20000, 8000, 2);
   ws_state.store(static_cast<int>(WsState::kConnecting), std::memory_order_release);
   s_connect_attempt_ms = millis();
 }
@@ -393,7 +362,7 @@ void ws_transport_on_link_down(const char* why) {
   ws_state.store(static_cast<int>(WsState::kDisconnected), std::memory_order_release);
   s_app_ready.store(false, std::memory_order_release);
   s_connect_attempt_ms = 0;
-  mic_set_ws_state(kMicWsError);
+  reset_session_state();
 }
 
 void ws_transport_on_link_up(void) {
@@ -404,10 +373,9 @@ void ws_transport_on_link_up(void) {
 
 void ws_transport_new_session(void) {
   s_ws_session++;
-  reset_media_caps();
   clear_tx_queue();
   s_app_ready.store(false, std::memory_order_release);
-  mic_set_ws_state(kMicWsError);
+  reset_session_state();
   // The first connection has no previous playback to retire. A queued abort
   // here would be consumed just as the renderer starts the local boot face.
   if (s_session_was_connected) {
@@ -426,42 +394,22 @@ bool ws_transport_enqueue_state(const char* json) {
   return enqueue_tx(&item);
 }
 
-bool ws_transport_enqueue_audio(const char* json, const uint8_t* bin, size_t bin_len) {
-  if (!ws_transport_ok() || !ws_transport_ready()) {
-    return false;
-  }
-  WsTxItem item{};
-  if (!build_tx_item(WsTxType::kAudio, json, bin, bin_len, kMaxTxAudioBin, &item)) {
-    return false;
-  }
+bool ws_transport_enqueue_mic(const uint8_t* bin, size_t len, uint32_t mic, bool raw) {
+  WsTxItem item;
+  if (!mic || mic != s_mic.load() || !ws_transport_ok() || !bin || !len || len > kMaxTxAudioBin ||
+      (raw && (!s_barge_pcm.load() || len != media_wire::kMicBatchFrames * 320u))) return false;
+  item.type=WsTxType::kAudio;
+  item.mic=mic;
+  item.packed_len=media_wire::kAudioHeader+len;
+  item.packed=(uint8_t*)malloc(item.packed_len);
+  if (!item.packed) return false;
+  media_wire::Audio a;
+  a.epoch=mic; a.idx=s_uplink_idx.fetch_add(1);
+  a.frames=media_wire::kMicBatchFrames;
+  a.duration=a.frames*20; a.pts=s_uplink_pts.fetch_add(a.duration); a.bytes=len;
+  media_wire::audio_encode(item.packed,raw ? 4 : 2,a);
+  memcpy(item.packed+media_wire::kAudioHeader,bin,len);
   return enqueue_tx(&item);
-}
-
-bool ws_transport_enqueue_opus(const uint8_t* bin, size_t bin_len, uint16_t frames,
-                               size_t opus_bytes, bool flush) {
-  const uint32_t session=s_ws_session.load();
-  if (!ws_transport_ok() || !ws_transport_ready()) return false;
-  if (s_binary_audio.load() && !flush && bin && frames>0 && frames<=50 &&
-      opus_bytes>0 && opus_bytes<=bin_len && bin_len<=kMaxTxAudioBin &&
-      (bin_len==opus_bytes || bin_len-opus_bytes==frames*320u)) {
-    WsTxItem item; item.session=session; item.type=WsTxType::kAudio;
-    item.packed_len=media_wire::kAudioHeader+bin_len;
-    item.packed=(uint8_t*)malloc(item.packed_len);
-    if (!item.packed) return false;
-    media_wire::Audio a; a.idx=s_uplink_idx.fetch_add(1);
-    a.pts=s_uplink_pts.fetch_add(frames*20); a.frames=frames;
-    a.duration=frames*20; a.bytes=opus_bytes;
-    media_wire::audio_encode(item.packed,2,a);
-    memcpy(item.packed+media_wire::kAudioHeader,bin,bin_len);
-    return enqueue_tx(&item);
-  }
-  char hdr[256];
-  snprintf(hdr,sizeof(hdr),
-      "{\"type\":\"audio\",\"codec\":\"opus\",\"next_bin_len\":%u,\"sr\":16000,\"ch\":1,"
-      "\"frames\":%u,\"flush\":%u,\"opus_bytes\":%u,\"raw_bytes\":%u,\"raw_sr\":8000}",
-      (unsigned)bin_len,(unsigned)frames,flush ? 1u : 0u,(unsigned)opus_bytes,
-      (unsigned)(bin_len-opus_bytes));
-  return ws_transport_enqueue_audio(hdr,bin,bin_len);
 }
 
 bool ws_transport_drain_tx(void) {
@@ -473,7 +421,7 @@ bool ws_transport_drain_tx(void) {
   WsTxItem item{};
   const bool control = xQueueReceive(s_control_q, &item, 0) == pdTRUE;
   if (control || xQueueReceive(s_tx_q, &item, 0) == pdTRUE) {
-    if (item.session != s_ws_session.load()) { ws_tx_free_item(&item); return true; }
+    if (item.session != s_ws_session.load() || (!control && item.mic != s_mic.load())) { ws_tx_free_item(&item); return true; }
     const uint32_t t0 = millis();
     const size_t plen = item.packed_len;
     const bool ok = ws_transport_send(item.packed, plen);
@@ -486,20 +434,25 @@ bool ws_transport_drain_tx(void) {
       }
       return false;
     }
+    if (!control) ++s_audio_sent;
     ws_tx_free_item(&item);
     return true;
   }
   return false;
 }
 
-bool ws_transport_media_profile(void) { return s_media_profile.load() && !usb_bench_active(); }
-bool ws_transport_compact_supported(void) { return s_compact_supported.load(); }
-bool ws_transport_binary_audio_supported(void) { return s_binary_audio.load(); }
+void ws_transport_print_status() {
+  Serial.printf("DESKBOT_LINK version=%s uptime=%lu session=%lu ready=%u mic=%u sent=%lu\n",
+                VERSION, (unsigned long)millis(), (unsigned long)s_ws_session.load(),
+                (unsigned)ws_transport_ready(), (unsigned)(s_mic.load() != 0),
+                (unsigned long)s_audio_sent.load());
+}
+
 bool ws_transport_enqueue_ack(const JsonDocument& ack) {
   const uint32_t session=s_ws_session.load();
   const int code=media_wire::ack_code(ack["ack_type"] | "");
   const uint32_t epoch=ack["epoch"] | 0u;
-  if (s_binary_ack.load() && epoch && code>=0 && ack["error"].isNull() && !usb_bench_active()) {
+  if (epoch && code>=0 && !usb_bench_active()) {
     WsTxItem item; item.session=session; item.packed_len=media_wire::kAckHeader;
     item.packed=(uint8_t*)malloc(item.packed_len);
     if (!item.packed) return false;

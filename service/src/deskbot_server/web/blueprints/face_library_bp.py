@@ -70,7 +70,7 @@ def status(request: Request, user: RequireUser):
     entry = next((r for r in hub.snapshot() if r["device_id"] == device and r["online"]), {}) if hub else {}
     return {"device": device, "online": bool(entry), "active": entry.get("anim_version"),
             "assigned": pack.library["version"] if pack else None,
-            "can_restart": "face_pack_restart_v1" in entry.get("capabilities", [])}
+            "can_restart": entry.get("media_profile") == 2}
 
 
 @router.post("/preview")

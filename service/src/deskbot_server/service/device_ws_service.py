@@ -22,10 +22,8 @@ from deskbot_server.constants import (
     SAFE_SEND_TIMEOUT,
 )
 from deskbot_server.model.pb_seq import PbBlock, PbSeq, PbType, PlaybackOutcome, PlaybackStatus
-from deskbot_server.pb.media_wire import CAPABILITIES as MEDIA_CAPABILITIES
-from deskbot_server.pb.media_wire import MediaWire
-from deskbot_server.pb.wire import device_pb_json_msg
-from deskbot_server.service.application.asr_chat_uplink import pack_ws_downlink_frame, parse_packed_frame
+from deskbot_server.pb.media_wire import MEDIA_PROFILE, MediaWire
+from deskbot_server.service.application.asr_chat_uplink import pack_ws_downlink_frame
 from deskbot_server.service.application.playback_echo_guard import PlaybackEchoGuard
 from deskbot_server.service.camera_face_service import CameraFaceService
 from deskbot_server.utils.async_helpers import spawn
@@ -42,8 +40,7 @@ logger = logging.getLogger("deskbot-server")
 
 _WINDOW_SIZE = 10
 _IDLE_TIMEOUT = 300
-_PB_IDLE_SEC = 10.0     # PbSeq 空闲超时：超过此时长无下发则触发 LiveService
-_IDLE = object()         # _dequeue 超时哨兵
+
 
 # 连接接管的有界等待上限（防卡死）：
 # 曾发生同设备 3ms 双连触发接管竞态 → register() 在旧连接清理上无限等待，
@@ -92,7 +89,6 @@ class _DeviceEntry:
     event: asyncio.Event = field(default_factory=asyncio.Event)
     sending_seq: Any = None                                             # PbSeq | None
     stopped: bool = False
-    capabilities: set[str] = field(default_factory=set)
     anim_version: str = ""
     boot_id: int | None = None
     media_wire: MediaWire = field(default_factory=MediaWire)
@@ -101,7 +97,7 @@ class _DeviceEntry:
     confirmed_asr_mono: float = 0.0
     audio_ready_mono: float = 0.0
     barge_until_mono: float = 0.0
-    raw_preview_seen: bool = False
+    link: Any = None
     conversation_provider: str = ""  # Set when the primary realtime session attaches.
     conversation_session: Any = None
     rom_waiters: dict[str, asyncio.Future] = field(default_factory=dict)
@@ -176,7 +172,6 @@ class DeviceWsService(metaclass=SingletonMeta):
 
         # ── 应用依赖（bind 注入）──
         self._bus_service: Any | None = None
-        self._live_service: Any = None  # LiveService | None
 
     @staticmethod
     def instance() -> DeviceWsService | None:
@@ -220,10 +215,6 @@ class DeviceWsService(metaclass=SingletonMeta):
     def bind(self, *, bus_service: Any | None = None) -> None:
         """注入设备事件总线；语音识别、对话与合成均由外部服务负责。"""
         self._bus_service = bus_service
-
-    def bind_live_service(self, ls: Any) -> None:
-        """注入 LiveService（用于 PbSeq 空闲唤醒）。"""
-        self._live_service = ls
 
     @property
     def bus_service(self):
@@ -283,9 +274,9 @@ class DeviceWsService(metaclass=SingletonMeta):
             entry.online = True
             if claim_slot and entry.ws is not ws:
                 old_ws = entry.ws
+                self._cancel_rom_commands(entry)
                 entry.ws = ws
                 entry.generation += 1
-                entry.capabilities.clear()
                 entry.media_wire = MediaWire()
                 entry.anim_version = ""
                 entry.boot_id = None
@@ -293,7 +284,7 @@ class DeviceWsService(metaclass=SingletonMeta):
                 entry.confirmed_asr_mono = 0.0
                 entry.audio_ready_mono = 0.0
                 entry.barge_until_mono = 0.0
-                entry.raw_preview_seen = False
+                entry.link = None
                 entry.conversation_provider = ""
                 entry.conversation_session = None
                 entry.user_engaged_until_mono = 0.0
@@ -435,12 +426,6 @@ class DeviceWsService(metaclass=SingletonMeta):
             return {"ok": False, "error": "设备未连接"}
         if expected_generation is not None and entry.generation != expected_generation:
             return {"ok": False, "status": "cancelled", "error": "设备连接已变更"}
-        if "rom_tools_v1" not in entry.capabilities:
-            return {"ok": False, "error": "当前 ROM 不支持设备工具，请升级固件"}
-        if op == "image" and "image_rgb565_v1" not in entry.capabilities:
-            return {"ok": False, "error": "当前 ROM 不支持图片显示，请升级固件"}
-        if op == "reload_face_pack" and "face_pack_restart_v1" not in entry.capabilities:
-            return {"ok": False, "error": "资源已分配，请手动重启当前设备以安装"}
         if op not in {"volume", "image", "stop_image", "reload_face_pack"} or len(entry.rom_waiters) >= 8:
             return {"ok": False, "error": "设备指令无效或过于繁忙"}
         command_id = uuid.uuid4().hex
@@ -474,18 +459,18 @@ class DeviceWsService(metaclass=SingletonMeta):
             if future is not None and not future.done() and isinstance(data.get("ok"), bool):
                 future.set_result({k: v for k, v in data.items() if k in {"ok", "status", "error", "volume", "width", "height"}})
 
-    async def open_speech_stream(self, device_id: str, req: str, *, sr: int, fmt: str, level: int = 1, voice_key: str = "",
+    async def open_speech_stream(self, device_id: str, req: str, *, sr: int, fmt: str, level: int = 1,
                                  expected_generation: int | None = None):
         from deskbot_server.service.application.pb_stream import PbSpeechStream
         async with self._queue_lock:
             entry = self._devices.get(device_id)
             if entry is not None and expected_generation is not None and entry.generation != expected_generation:
                 return None
-            if entry is None or entry.stopped or "pb_stream_v1" not in entry.capabilities:
+            if entry is None or entry.stopped or entry.ws is None:
                 return None
             entry.speech_epoch += 1
             seq = PbSeq(req=req[:36], sr=sr, fmt="opus" if fmt == "opus" else "s16le", level=level, epoch=entry.speech_epoch,
-                        source=asyncio.Queue(maxsize=4), voice_key=voice_key)
+                        source=asyncio.Queue(maxsize=4))
             if not self._enqueue(entry, seq):
                 raise RuntimeError("speech stream not accepted")
             entry.event.set()
@@ -609,19 +594,9 @@ class DeviceWsService(metaclass=SingletonMeta):
             return
         try:
             while not entry.stopped and entry.generation == generation:
-                pb_seq = await self._dequeue(entry, timeout=_PB_IDLE_SEC)
+                pb_seq = await self._dequeue(entry)
                 if pb_seq is None:
                     break
-                if pb_seq is _IDLE:
-                    # Local idle programs must get an uninterrupted quiet
-                    # interval. Legacy polling would continually reset it.
-                    if self._live_service is not None and "local_idle_v1" not in entry.capabilities:
-                        live_seq = self._live_service.get_live_pb_seq(device_id)
-                        if live_seq is not None:
-                            async with self._queue_lock:
-                                self._enqueue(entry, live_seq)
-                            entry.event.set()
-                    continue
                 entry.sending_seq = pb_seq
                 outcome_status = PlaybackStatus.COMPLETED
                 outcome_reason = ""
@@ -647,7 +622,7 @@ class DeviceWsService(metaclass=SingletonMeta):
                         for bi in range(i, batch_end):
                             if not await self._do_send_to_device(
                                 device_id, entries[bi],
-                                level=seq_level, sr=seq_sr, fmt=seq_fmt, ch=seq_ch, voice_key=pb_seq.voice_key,
+                                level=seq_level, sr=seq_sr, fmt=seq_fmt, ch=seq_ch,
                                 generation=generation,
                             ):
                                 outcome_status = PlaybackStatus.DISCONNECTED
@@ -670,7 +645,7 @@ class DeviceWsService(metaclass=SingletonMeta):
                             )
                         ack_type = await self._wait_ack(
                             entry, req, want_end=is_last_window, timeout=ack_timeout,
-                            min_idx=entries[batch_end-1].idx if "pb_epoch_v1" in entry.capabilities else 0,
+                            min_idx=entries[batch_end-1].idx,
                         )
                         if is_last_window and ack_type == "pb_end":
                             logger.info(
@@ -749,7 +724,7 @@ class DeviceWsService(metaclass=SingletonMeta):
                                             ((not inflight or sum(inflight.values()) + pending.chunk_ms <= 1000) and len(inflight) < 4)):
                     block, pending = pending, None
                     if not await self._do_send_to_device(entry.device_id, block, level=seq.level,
-                                                         sr=seq.sr, fmt=seq.fmt, ch=seq.ch, generation=generation, voice_key=seq.voice_key):
+                                                         sr=seq.sr, fmt=seq.fmt, ch=seq.ch, generation=generation):
                         return PlaybackStatus.DISCONNECTED, "downlink_unavailable"
                     last_idx = block.idx
                     total_ms += block.chunk_ms
@@ -796,7 +771,7 @@ class DeviceWsService(metaclass=SingletonMeta):
         await self._do_send_to_device(entry.device_id, cancel, generation=generation)
         return status, reason
 
-    async def _dequeue(self, entry: _DeviceEntry, timeout: float = 0) -> PbSeq | None:
+    async def _dequeue(self, entry: _DeviceEntry) -> PbSeq | None:
         while True:
             if asyncio.current_task().cancelling():
                 raise asyncio.CancelledError
@@ -806,12 +781,7 @@ class DeviceWsService(metaclass=SingletonMeta):
                 if entry.stopped:
                     return None
                 entry.event.clear()
-                if entry.queue:
-                    return entry.queue.pop(0)
-            try:
-                await asyncio.wait_for(entry.event.wait(), timeout=timeout or None)
-            except TimeoutError:
-                return _IDLE  # type: ignore[return-value]
+            await entry.event.wait()
 
     async def _wait_ack(
         self,
@@ -823,15 +793,7 @@ class DeviceWsService(metaclass=SingletonMeta):
         epoch: int = 0,
         min_idx: int = 0,
     ) -> str | None:
-        """等待匹配 req 的 pb_ack（消费 ack_queue）。
-
-        - ``pb_cancel``（_enqueue 抢占哨兵，无 req）优先返回；
-        - 非匹配 req 的 ack 一律跳过；
-        - ``want_end=False``（非末窗口）：任意同 req ack 即放行（兼容旧行为）；
-        - 同 req 的 ``pb_error`` 立即返回；支持索引的设备拒收落后于窗口的 ACK；
-        - ``want_end=True``（末窗口）：必须等到 ``ack_type == "pb_end"``，
-          期间 ``pb_chunk`` 等同 req ack 静默消费。
-        """
+        """窗口只接受覆盖末包的 credit，整链完成只接受 end。"""
         if timeout is None:
             timeout = PB_ACK_END_TIMEOUT_SEC if want_end else PB_ACK_WINDOW_TIMEOUT_SEC
         deadline = time.monotonic() + timeout
@@ -847,20 +809,15 @@ class DeviceWsService(metaclass=SingletonMeta):
                 return "pb_cancel"
             if ack.get("req") != req:
                 continue
-            ack_type = ack.get("ack_type") or ack.get("type")
+            ack_type = ack.get("ack_type")
             if epoch and ack.get("epoch") != epoch:
                 continue
             if ack_type == "pb_error":
                 return ack_type
             if int(ack.get("idx", -1)) < min_idx:
                 continue
-            if epoch and not want_end and ack_type != "pb_credit":
-                continue
-            if not want_end:
+            if ack_type == ("pb_end" if want_end else "pb_credit"):
                 return ack_type
-            if ack_type == "pb_end":
-                return "pb_end"
-            # 末窗口：其余 ack（pb_chunk 等）继续等待 pb_end
 
     # ======================================================================
     # pb downlink（下层队列：帧打包 + 二进制校验 + 串行 ws.send）
@@ -870,7 +827,6 @@ class DeviceWsService(metaclass=SingletonMeta):
         self, device_id: str, block: PbBlock,
         *, level: int = 1, sr: int = 0, fmt: str = "", ch: int = 0,
         generation: int | None = None,
-        voice_key: str = "",
     ) -> bool:
         """PbBlock → wire JSON → pb downlink 队列 → ws.send。
 
@@ -891,35 +847,26 @@ class DeviceWsService(metaclass=SingletonMeta):
                     return False
         if ws is None:
             return False
-        if ((block.audio is not None or block.servo or block.stream) and "local_face_pack_v1" in entry.capabilities and
+        if ((block.audio is not None or block.servo or block.stream) and
                 block.anim_version and block.anim_version != entry.anim_version):
             # An offline/failed resource update must not break speech. Optional
             # visuals stay local; never fall back to transmitting drawing code.
             # Keep servo commands and stream termination independent of assets too.
             from dataclasses import replace
             block = replace(block, anim=(), anim_version="")
-        uses_phonemes = any(a.phoneme_id for a in block.anim)
         uses_frames = any(a.anim_id for a in block.anim)
-        if ((block.anim_id and "anim_id_v1" not in entry.capabilities) or
-                (uses_phonemes and "phoneme_id_v1" not in entry.capabilities) or
-                (uses_frames and "anim_frame_id_v1" not in entry.capabilities) or
-                ((block.anim_id or uses_phonemes or uses_frames) and block.anim_version and
-                 block.anim_version != entry.anim_version)):
+        if (block.anim_id or uses_frames) and block.anim_version and block.anim_version != entry.anim_version:
             logger.warning("[pb TX] local expression unavailable device_id=%s id=%s version=%s device_version=%s",
                            device_id, block.anim_id, block.anim_version, entry.anim_version)
             return False
         payload = block.to_wire(level=level, sr=sr, fmt=fmt, ch=ch)
-        if voice_key and block.audio is not None and block.type in (PbType.START, PbType.SINGLE):
-            payload["voice_key"] = voice_key
-        entry.media_wire.capabilities = entry.capabilities.intersection(MEDIA_CAPABILITIES)
         payload, binary_frame = entry.media_wire.downlink(payload, list(block.binaries))
         if binary_frame is not None:
             wire = binary_frame
             logger.debug("[pb binary TX] device_id=%s epoch=%d idx=%d bytes=%d",
                          device_id, block.epoch, block.idx, len(binary_frame))
         else:
-            wire = (json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
-                    if "pb_compact_v1" in entry.media_wire.capabilities else device_pb_json_msg(payload))
+            wire = json.dumps(payload, separators=(",", ":"), ensure_ascii=False)
             _log_pb_tx_wire(device_id, payload, wire, pcm_bytes=sum(len(b) for b in block.binaries))
         sent = await self._enqueue_dl(entry, wire,
                                       None if binary_frame is not None else list(block.binaries), generation=generation)
@@ -1018,6 +965,13 @@ class DeviceWsService(metaclass=SingletonMeta):
     # PbSeq 队列生命周期
     # ======================================================================
 
+    @staticmethod
+    def _cancel_rom_commands(entry):
+        for future in list(entry.rom_waiters.values()):
+            if not future.done():
+                future.set_result({"ok": False, "error": "设备已断开或重连"})
+        entry.rom_waiters.clear()
+
     async def _retire_workers(self, entry: _DeviceEntry) -> None:
         """退役 entry 的全部 worker（seq/dl）：先同步摘除并取消（持锁、无 await），
         再在锁外**有界**等待退出。整体 ≤ ``_RETIRE_TIMEOUT``，超时只告警不阻塞——
@@ -1027,10 +981,7 @@ class DeviceWsService(metaclass=SingletonMeta):
         绝不在持有 _queue_lock/_lock 期间等待任何任务结束。
         """
         tasks: list[asyncio.Task] = []
-        for future in list(entry.rom_waiters.values()):
-            if not future.done():
-                future.set_result({"ok": False, "error": "设备已断开或重连"})
-        entry.rom_waiters.clear()
+        self._cancel_rom_commands(entry)
         async with self._queue_lock:
             entry.stopped = True
             for queued in entry.queue:
@@ -1081,7 +1032,7 @@ class DeviceWsService(metaclass=SingletonMeta):
                 to_stop: list[_DeviceEntry] = []
                 async with self._queue_lock:
                     for entry in self._devices.values():
-                        if entry.seq_task and not entry.seq_task.done() and (now - entry.last_seen_ts) > _IDLE_TIMEOUT:
+                        if entry.ws is None and entry.seq_task and not entry.seq_task.done() and (now - entry.last_seen_ts) > _IDLE_TIMEOUT:
                             to_stop.append(entry)
                 for entry in to_stop:
                     await self._retire_workers(entry)
@@ -1138,9 +1089,6 @@ class DeviceWsService(metaclass=SingletonMeta):
                         ack.get("played_ms"), ack.get("queue_wait_ms"), ack.get("device_ms"))
         if not device_id or not isinstance(ack, dict):
             return
-        from deskbot_server.ws.pb_ack_waiter import pb_ack_gate
-
-        await pb_ack_gate.notify(device_id, ack)
         async with self._lock:
             entry = self._devices.get(device_id)
             if entry is None:
@@ -1150,6 +1098,8 @@ class DeviceWsService(metaclass=SingletonMeta):
             entry.last_pb_ack_ts = time.time()
             entry.last_pb_ack_mono = time.monotonic()
             entry.echo_guard.acknowledge(ack)
+            if entry.link:
+                entry.link.media.offer_ack(ack)
             if entry.conversation_session is not None:
                 entry.conversation_session.offer_ack(ack)
 
@@ -1171,11 +1121,12 @@ class DeviceWsService(metaclass=SingletonMeta):
             "last_seen_ts": entry.last_seen_ts,
             "online": entry.online,
             "conversation_provider": entry.conversation_provider,
+            "conversation_state": entry.link.status if entry.link else "offline",
             "last_status": entry.last_status,
             "event_count": entry.event_count,
             "last_pb_ack": entry.last_pb_ack,
             "last_pb_ack_ts": entry.last_pb_ack_ts,
-            "capabilities": sorted(entry.capabilities),
+            "media_profile": MEDIA_PROFILE if entry.link else None,
             "anim_version": entry.anim_version,
             "boot_id": entry.boot_id,
         }
@@ -1200,24 +1151,13 @@ class DeviceWsService(metaclass=SingletonMeta):
         if device_id:
             self._camera_frame_cache[device_id] = (time.monotonic(), frame)
         entry = self._devices.get(device_id)
-        if entry is not None and entry.conversation_provider in {"moss-live", "flecket"}:
-            if entry.conversation_session is not None:
-                entry.conversation_session.offer_camera(frame)
-            # Web preview is independent of upstream camera opt-in and face inference.
-            spawn(CameraFaceService().try_emit_video_frame(device_id, frame, meta={"source": source}))
-            spawn(CameraFaceService().process(device_id, frame, frame_source=source, log_channel=f"/{source}"))
-            if self._bus_service is not None:
-                spawn(self._broadcast_camera_frame(device_id, frame))
-            return
-        spawn(
-            CameraFaceService().process(
-                device_id,
-                frame,
-                frame_source=source,
-                log_channel=f"/{source}",
-            )
-        )
-        if self._bus_service is not None and device_id:
+        if entry and entry.conversation_session:
+            entry.conversation_session.offer_camera(frame)
+        camera = CameraFaceService()
+        if camera.has_viewers(device_id):
+            spawn(camera.try_emit_video_frame(device_id, frame, meta={"source": source}))
+        spawn(camera.process(device_id, frame, frame_source=source, log_channel=f"/{source}"))
+        if self._bus_service and self._bus_service.has_subscribers_sync(device_id):
             spawn(self._broadcast_camera_frame(device_id, frame))
 
     async def _broadcast_camera_frame(self, device_id: str, frame: bytes) -> None:
@@ -1243,15 +1183,13 @@ class DeviceWsService(metaclass=SingletonMeta):
             async for message in websocket:
                 if not isinstance(message, (bytes, bytearray)):
                     continue
-                frame = parse_packed_frame(bytes(message))
-                if frame is None or frame.doc.get("type") != "camera_frame" or not frame.bin:
-                    logger.warning(
-                        "[/camera_uplink] invalid frame device_id=%s bytes=%d",
-                        device_id,
-                        len(message),
-                    )
+                if not 4 <= len(message) <= 2 * 1024 * 1024 or not message.startswith(b"\xff\xd8") or not message.endswith(b"\xff\xd9"):
                     continue
-                self._accept_camera_frame(device_id, frame.bin, source="camera_uplink")
+                entry = self._devices.get(device_id)
+                if (not entry or not entry.ws or not entry.link or not entry.link.camera_ms
+                        or websocket.device_hello["boot_id"] != entry.boot_id):
+                    continue
+                self._accept_camera_frame(device_id, bytes(message), source="camera_uplink")
                 if device_id:
                     await self.touch(device_id)
         except ConnectionClosed as closed:

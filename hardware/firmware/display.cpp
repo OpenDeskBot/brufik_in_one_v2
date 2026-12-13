@@ -5,6 +5,8 @@
 #include "face_transition.h"
 #include "face_assets.h"
 #include "device_bootstrap.h"
+#include "ws_transport.h"
+#include "device_identity.h"
 #include "pb_model.h"
 #include "speaker.h"
 #include "rom_tools.h"
@@ -625,7 +627,28 @@ static void task_loop_display(void*) {
       log_warn("[DISPLAY] boot wake unavailable: %s", error);
     }
   }
+  uint32_t shown_code = 0;
   for (;;) {
+    uint32_t code = ws_transport_claim_code();
+    if (code || device_reset_pending()) {
+      if (shown_code != code || !code) {
+        auto* screen = display_guide_target_begin(true);
+        display_text_draw(screen, 10, 24, code ? "Pair device" : "Reset pending", 1, DESKBOT_DISPLAY_COLOR_WHITE);
+        display_text_draw(screen, 10, 52, get_device_id(), 1, DESKBOT_DISPLAY_COLOR_WHITE);
+        char label[16];
+        snprintf(label, sizeof(label), "%08lu", (unsigned long)code);
+        display_text_draw(screen, 10, 86, code ? label : "Connect to server", code ? 2 : 1, DESKBOT_DISPLAY_COLOR_WHITE);
+        display_guide_target_end();
+        shown_code = code;
+      }
+      vTaskDelay(pdMS_TO_TICKS(code ? 50 : 1000));
+      continue;
+    }
+    if (shown_code) {
+      shown_code = 0;
+      s_have_shown = false;
+      s_assets_changed.store(true);
+    }
     if ((device_bootstrap_done() || usb_bench_active()) && s_assets_changed.exchange(false,std::memory_order_acq_rel)) {
       reload_mouth_assets();
       // Audio-only providers need a local base pose before the first mouth update.

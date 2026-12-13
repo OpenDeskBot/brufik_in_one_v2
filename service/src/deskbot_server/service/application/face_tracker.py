@@ -3,15 +3,11 @@
 from __future__ import annotations
 
 import math
+import weakref
 from dataclasses import dataclass
 from typing import Any
 
-from deskbot_server.service.face_profile_service import (
-    best_profile_similarity,
-    get_version,
-    load_face_profiles,
-    resolve_profile_match,
-)
+from deskbot_server.service.face_profile_service import get_version, load_face_profiles, resolve_profile_match
 from deskbot_server.vision.face_identity import (
     descriptor_cosine_similarity,
     ema_update_descriptor,
@@ -41,11 +37,11 @@ class _Track:
     lost: int = 0
 
 
-_active_trackers: list[FaceTracker] = []
+_active_trackers = weakref.WeakSet()
 
 
 def _register_tracker(tracker: FaceTracker) -> None:
-    _active_trackers.append(tracker)
+    _active_trackers.add(tracker)
 
 
 def reload_all_trackers() -> None:
@@ -130,6 +126,9 @@ class FaceTracker:
         if nd > max_dist_px:
             return float("inf")
         sim = descriptor_cosine_similarity(desc, track.descriptor)
+        # A new face occupying the same position must not inherit the old track.
+        if len(desc) != len(track.descriptor) or sim < self._keep_threshold(desc):
+            return float("inf")
         spatial = nd / max_dist_px
         feat = 1.0 - max(-1.0, sim)
         return spatial * 0.35 + feat * 0.65
@@ -144,24 +143,6 @@ class FaceTracker:
             keep_threshold=self._keep_threshold(desc),
             locked_profile_id=locked_profile_id,
         )
-
-    def _bind_person(self, track: _Track, profile: dict[str, Any], descriptor: list[float]) -> None:
-        track.profile_id = int(profile["id"])
-        track.person_name = str(profile["name"])
-        track.descriptor = ema_update_descriptor(track.descriptor, descriptor, alpha=self.descriptor_ema_alpha)
-
-    def _try_bind_profile(self, track: _Track, desc: list[float]) -> float | None:
-        profile, sim = self._resolve_person(desc, locked_profile_id=track.profile_id)
-        if profile is not None:
-            self._bind_person(track, profile, desc)
-            return sim
-        return None
-
-    def _find_track_for_profile(self, profile_id: int) -> tuple[int, _Track] | None:
-        for tid, track in self._tracks.items():
-            if track.profile_id == profile_id:
-                return tid, track
-        return None
 
     def assign_ids(self, faces: list[dict[str, Any]]) -> list[dict[str, Any]]:
         self._maybe_reload_profiles()
@@ -209,103 +190,33 @@ class FaceTracker:
 
         out: list[dict[str, Any]] = []
         for det_idx, nose, desc, face, _iw in detections:
-            tagged = dict(face)
-            track: _Track
-
-            if det_idx in assigned_track:
-                tid = assigned_track[det_idx]
-                track = self._tracks[tid]
-                track.nose = nose
-                track.lost = 0
-                track.descriptor = ema_update_descriptor(track.descriptor, desc, alpha=self.descriptor_ema_alpha)
-                if track.profile_id is None:
-                    sim = self._try_bind_profile(track, desc)
-                    if sim is not None:
-                        tagged["identity_score"] = round(sim, 3)
-                        tagged["match_source"] = "person_profile"
+            tagged = {k: v for k, v in face.items() if k not in ("person_name", "id", "identity_score", "match_source")}
+            tid = assigned_track.get(det_idx)
+            source = "spatial_track"
+            if tid is None:
+                # Permit large movements only on a strong descriptor match.
+                candidates = [
+                    (descriptor_cosine_similarity(desc, tr.descriptor), key)
+                    for key, tr in self._tracks.items()
+                    if key not in used_tracks and len(desc) == len(tr.descriptor)
+                ]
+                similarity, key = max(candidates, default=(-1, None))
+                if similarity >= self._match_threshold(desc):
+                    tid, source = key, "descriptor_track"
                 else:
-                    sim = self._try_bind_profile(track, desc)
-                    if sim is not None:
-                        tagged["identity_score"] = round(sim, 3)
-                tagged["face_id"] = tid
-                tagged["face_id_source"] = "spatial_track"
-            else:
-                profile, sim = self._resolve_person(desc, locked_profile_id=None)
-                reused_person: tuple[int, _Track] | None = None
-                if profile is not None:
-                    reused_person = self._find_track_for_profile(int(profile["id"]))
-
-                track_match: tuple[int, _Track, float] | None = None
-                best_tid: int | None = None
-                best_track: _Track | None = None
-                best_sim = -1.0
-                desc_thr = max(0.28 if is_embedding_vector(desc) else 0.75, self._keep_threshold(desc) - 0.05)
-                for tid, tr in self._tracks.items():
-                    if tid in used_tracks:
-                        continue
-                    ds = descriptor_cosine_similarity(desc, tr.descriptor)
-                    if ds >= desc_thr and ds > best_sim:
-                        best_sim = ds
-                        best_tid = tid
-                        best_track = tr
-                if best_tid is not None and best_track is not None:
-                    track_match = (best_tid, best_track, best_sim)
-
-                if reused_person is not None:
-                    tid, track = reused_person
-                    track.nose = nose
-                    track.lost = 0
-                    if profile is not None:
-                        self._bind_person(track, profile, desc)
-                        tagged["identity_score"] = round(sim, 3)
-                        tagged["match_source"] = "person_profile"
-                    used_tracks.add(tid)
-                elif track_match is not None:
-                    tid, track, tsim = track_match
-                    track.nose = nose
-                    track.lost = 0
-                    track.descriptor = ema_update_descriptor(track.descriptor, desc, alpha=self.descriptor_ema_alpha)
-                    if track.profile_id is None and profile is not None:
-                        self._bind_person(track, profile, desc)
-                        tagged["identity_score"] = round(sim, 3)
-                        tagged["match_source"] = "person_profile"
-                    else:
-                        tagged["identity_score"] = round(tsim, 3)
-                    tagged["match_source"] = tagged.get("match_source") or "descriptor_track"
-                    used_tracks.add(tid)
-                elif profile is not None:
-                    tid = self._alloc_face_id()
-                    track = _Track(face_id=tid, nose=nose, descriptor=list(desc))
-                    self._bind_person(track, profile, desc)
-                    tagged["identity_score"] = round(sim, 3)
-                    tagged["match_source"] = "person_profile"
-                    self._tracks[tid] = track
-                    used_tracks.add(tid)
-                else:
-                    tid = self._alloc_face_id()
-                    track = _Track(face_id=tid, nose=nose, descriptor=list(desc))
-                    self._tracks[tid] = track
-                    tagged["match_source"] = "new"
-                tagged["face_id"] = tid
-
-            if track.profile_id is not None:
-                tagged["id"] = track.profile_id
-                tagged["person_name"] = track.person_name
-            elif self._profiles:
-                _best, best_sim = best_profile_similarity(self._profiles, desc)
-                if best_sim >= 0:
-                    tagged["identity_score"] = round(best_sim, 3)
-
-            fd = face.get("embedding") or face.get("face_descriptor") or desc
-            if isinstance(fd, list):
-                tagged["descriptor_dim"] = len(fd)
-            dk = face.get("descriptor_kind")
-            if dk:
-                tagged["descriptor_kind"] = str(dk)
-
-            ms = tagged.get("match_source")
-            if ms:
-                tagged["face_id_source"] = ms
+                    tid, source = self._alloc_face_id(), "new"
+                    self._tracks[tid] = _Track(tid, nose, list(desc))
+                used_tracks.add(tid)
+            track = self._tracks[tid]
+            profile, score = self._resolve_person(desc, locked_profile_id=track.profile_id)
+            track.nose, track.lost = nose, 0
+            track.descriptor = ema_update_descriptor(track.descriptor, desc, alpha=self.descriptor_ema_alpha)
+            track.profile_id = int(profile["id"]) if profile else None
+            track.person_name = str(profile["name"]) if profile else None
+            if profile:
+                tagged.update(id=track.profile_id, person_name=track.person_name, identity_score=round(score, 3))
+                source = "person_profile"
+            tagged.update(face_id=tid, face_id_source=source, match_source=source, descriptor_dim=len(desc))
             out.append(tagged)
 
         for tid, track in list(self._tracks.items()):

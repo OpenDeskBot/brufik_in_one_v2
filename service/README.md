@@ -28,7 +28,7 @@ ESP32 桌面机器人后端：设备上传语音（可选摄像头），外部 F
 | 服务 | 地址 | 用途 |
 |------|------|------|
 | **Web 控制台** | `http://<本机IP>:9000/` | 注册登录、设备绑定、定时任务、记忆等 |
-| **设备 WebSocket** | `ws://<本机IP>:9000/asr_chat?device_id=<id>` | ESP32 语音对话主链路（仅需 `device_id`，无 API Key / PIN） |
+| **设备 WebSocket** | `ws://<本机IP>:9000/asr_chat?device_id=<id>` | ESP32 语音对话主链路（设备 ID 与公钥签名） |
 
 Web / HTTP 接口与调试订阅使用**控制台登录会话**；调试 WebSocket（`/camera_view`、`/device_pipeline` 订阅侧）可通过 `GET /api/debug/ws_token` 获取令牌。
 
@@ -76,14 +76,14 @@ curl http://127.0.0.1:9000/static/rom/index.json
 | 工作台 | 设备管理快捷入口 |
 | 我的设备 | 绑定 / 切换 `device_id` |
 | 定时任务 | 查看一次性或周期性提醒、cron、内容与执行状态，可删除 |
-| 记忆 | 按人物或日期查看资料与每日原文 |
+| 记忆 | 管理人物记忆、公共记忆及有效期 |
 | 人脸识别 | 按设备查看人脸档案 |
 | 固件烧录 | 选择已发布版本，下载应用镜像或通过浏览器 USB 安装 |
 | 感知服务（开发者） | 管理人脸、声纹引擎与自动启动 |
 
 Flecket 实时 Agent 已接入动作与表情、人脸／声纹注册与识别查询、设备记忆、定时提醒、ROM 音量、音乐播放和图片展示。当前时间按每轮动态加入系统上下文，不再提供时间工具。声音与人设保留上游配置，工具按当前设备能力动态合并。媒体可在「媒体库」上传，详见 [docs/SERVER.md](docs/SERVER.md)。
 
-记忆保存在 `data/{device_id}/memory/`：`chat_YYYYMMDD.txt` 自动记录每日发言与操作，`person_{name}.txt` 保存有来源的人物资料。Agent 使用 `chat_search`、`chat_read`、`person_read`、`person_update`、`memory_forget`；人物资料按本轮识别结果加载，不再把最新 30 条混合记忆固定塞入会话。旧 SQLite／JSON 记忆启动时迁入“未归属”，详见 [文件记忆](docs/SERVER.md#文件记忆)。
+记忆按设备保存在 SQLite。服务端仅把本轮已识别说话人的有效信息和公共信息加入上下文。Flecket 可使用 `memory_search`、`memory_save`、`memory_forget`。升级后从空白记忆开始，旧资料留在原处。详见[记忆管理](docs/SERVER.md#记忆管理)。
 
 ---
 
@@ -93,17 +93,17 @@ Flecket 实时 Agent 已接入动作与表情、人脸／声纹注册与识别�
 
 ### 上行（设备 → 服务端）
 
-主通道发送 `device_hello`、16 kHz 单声道音频、播放回执 `pb_ack` 和工具结果 `rom_result`。相机通过独立连接上传 JPEG。基础格式在一条二进制消息中依次放入 4 字节大端 JSON 长度、UTF-8 JSON 和可选媒体数据；协商后音频与回执可用紧凑格式。语音分轮由上游实时服务处理。
+主连接接收挑战后返回签名 `hello`，按 `state` 控制麦克风和相机。上行每 40ms 发送一包音频，独立相机通道直接发送 JPEG。
 
 ### 下行（服务端 → 设备）
 
-主连接下发 **`pb_start` / `pb_chunk` / `pb_end` / `pb_single` / `pb_cancel`** 和 ROM 工具命令；音频为 16kHz 单声道 Opus 或 s16le，与 JSON 打包在同一条 binary message 中。纯音频续包和执行回执可协商紧凑格式。
+主连接下发 **`pb_start` / `pb_chunk` / `pb_end` / `pb_single` / `pb_cancel`** 和 ROM 工具命令；音频为 16kHz 单声道 Opus 或 s16le，与 JSON 打包在同一条 binary message 中。纯音频续包和执行回执使用固定二进制头。
 
 完整字段见 **[docs/esp32_pb_protocol.md](docs/esp32_pb_protocol.md)**。
 
 ### 固件要点
 
-1. 主／相机连接 URL 由启动接口下发，ROM 追加稳定 **`device_id`**。当前该标识尚无设备凭证校验，不等同于身份认证。
+1. 自用默认在主连接首次签名时自动登记新设备。已有设备和严格模式需[通过 USB 登记公钥](docs/esp32_pb_protocol.md#3-设备登记与升级)。主连接与相机分别签名。
 2. 基础消息使用 **4字节 JSON 长度＋JSON＋媒体的单条 binary message**；不使用 TEXT＋独立 BIN。
 3. 周期性 **`pb_ack`** 做播放回压。
 4. 固件栈：Arduino-ESP32 **3.3.9** / IDF **5.5.4**（pioarduino），详见 [`../hardware/README.md`](../hardware/README.md)。
@@ -116,7 +116,7 @@ Flecket 实时 Agent 已接入动作与表情、人脸／声纹注册与识别�
 |------|------|
 | `data/opendesk.db` | 用户、设备绑定、定时任务（SQLite） |
 | `data/.free_api_key` | 历史联调脚本的可选输入，服务端鉴权使用会话或签名令牌 |
-| `data/{device_id}/` | 按设备隔离的配置、session、记忆等（**不入 Git**） |
+| `data/{device_id}/` | 按设备隔离的配置、session 等（**不入 Git**） |
 | `data/global/` | 全局共享配置（LLM 人设模板 `llm_system.txt` 等） |
 
 ---

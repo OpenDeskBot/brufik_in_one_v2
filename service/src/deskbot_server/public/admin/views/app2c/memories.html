@@ -3,195 +3,159 @@
 {% block extra_head %}
 <script src="{{ url_for('static', filename='vendor/vue.global.prod.min.js') }}"></script>
 <style>
-.mem-tabs{display:flex;gap:8px;margin-bottom:16px}
-.mem-reader{display:grid;grid-template-columns:minmax(160px,26%) minmax(0,1fr);border:1px solid var(--line);background:var(--panel);border-radius:var(--rl);overflow:hidden}
-.mem-index{border-right:1px solid var(--line);overflow-y:auto;max-height:65vh;padding:8px}
-.mem-index button{display:block;text-align:left;width:100%;background:transparent;color:var(--ink);font:inherit;border:1px solid transparent;border-radius:6px;padding:10px;cursor:pointer;overflow-wrap:anywhere}
-.mem-index button[aria-current=true]{background:var(--panel2);border-color:var(--accent)}
-.mem-index small{display:block;color:var(--dim);font-family:var(--mono);margin-top:3px}
-.mem-document{min-width:0;padding:16px;max-height:65vh;overflow:auto}
-.mem-document h2{font-size:17px;margin:0 0 14px}
-.mem-document li{margin:10px 0;overflow-wrap:anywhere}.mem-document details{margin:6px 0}.mem-document small{color:var(--dim)}.mem-document button,.mem-document select{margin:3px}.mem-document blockquote{white-space:pre-wrap}.mem-document pre{white-space:pre-wrap;overflow-wrap:anywhere;margin:0;font:13px/1.7 var(--mono)}
-.mem-back{display:none}@media(max-width:600px){.mem-reader{display:block}.mem-reader.selected nav,.mem-reader:not(.selected) article{display:none}.mem-back{display:block}.mem-index,.mem-document{padding:8px}}
+.mem-tabs,.mem-bar,.mem-actions,.mem-fields{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.mem-tabs,.mem-bar{margin-bottom:16px}
+.mem-bar h2{font-size:17px;margin:0}
+.mem-bar .grow{flex:1}
+.mem-layout{display:grid;grid-template-columns:minmax(155px,22%) minmax(0,1fr);border:1px solid var(--line);background:var(--panel);border-radius:var(--rl);overflow:hidden}
+.mem-layout nav{border-right:1px solid var(--line);padding:10px;overflow:auto;max-height:72vh}
+.mem-layout nav button{display:block;width:100%;background:transparent;color:var(--ink);text-align:left;border:0;border-radius:7px;padding:11px;font:inherit;cursor:pointer;overflow-wrap:anywhere}
+.mem-layout nav button[aria-current=true]{background:var(--panel2);color:var(--accent)}
+.mem-layout article{min-width:0;padding:18px}
+.mem-layout.shared{grid-template-columns:minmax(0,1fr)}
+#memoryApp small,.mem-muted{color:var(--dim);font-size:13px}
+.mem-layout small{display:block;line-height:1.7}
+.mem-list{list-style:none;margin:0;padding:0}
+.mem-list li{border-top:1px solid var(--line);padding:14px 0;display:flex;align-items:center;gap:12px;flex-wrap:wrap}
+.mem-copy{flex:1;min-width:min(240px,100%);overflow-wrap:anywhere;white-space:pre-wrap}
+.mem-copy b{font-size:12px;color:var(--accent);margin-right:10px}
+.mem-actions button{font-size:13px}
+.mem-editor{padding:14px;background:var(--panel2);border-radius:9px;margin-bottom:14px}
+.mem-editor textarea{width:100%;box-sizing:border-box;resize:vertical;margin:12px 0}
+.mem-fields select,.mem-editor input,.mem-editor textarea,.mem-bar input[type=search]{border:1px solid var(--line);background:var(--panel);border-radius:6px;color:var(--ink);font:inherit;padding:8px;max-width:100%}
+.mem-fields label{font-size:13px;display:flex;align-items:center;gap:5px;flex-wrap:wrap;max-width:100%}
+.mem-error{color:var(--danger,#c0392b);overflow-wrap:anywhere}
+@media(max-width:700px){
+.mem-layout{display:block}.mem-layout nav{border-right:0;border-bottom:1px solid var(--line);display:flex;max-height:150px;flex-wrap:wrap}
+.mem-layout nav button{width:auto;max-width:100%}.mem-layout article{padding:12px}.mem-bar input[type=search]{min-width:0;width:100%;box-sizing:border-box}
+}
 </style>
 {% endblock %}
 {% block content %}
 <div id="memoryApp">
   <div class="pagehd"><h1>记忆</h1></div>
-  <div class="mem-tabs" aria-label="记忆分类">
-    <button v-for="(label,kind) in tabs" :key="kind" class="btn" :class="{primary:tab===kind}" :aria-pressed="tab===kind" @click="openTab(kind)">[[ label ]]</button>
-  </div>
   <p v-if="!device">请先在顶栏选择设备。</p>
-  <p v-else-if="indexBusy" role="status">正在读取列表…</p>
-  <p v-else-if="indexError" role="alert">[[ indexError ]] <button class="btn" @click="openTab(tab)">重试</button></p>
-  <p v-else-if="!items.length">[[ tab==='people' ? '暂无人物记忆。' : '暂无每日记录。' ]]</p>
-  <div v-else class="mem-reader" :class="{selected:current}">
-    <nav class="mem-index" :aria-label="tabs[tab]">
-      <button v-for="item in items" :key="item.id" :aria-current="item.id===current?.id" @click="openDocument(item)">
-        [[ item.label ]]<small v-if="tab==='people'">[[ item.id ]]</small>
-      </button>
-    </nav>
-    <article class="mem-document" aria-label="记忆详情" aria-live="polite">
-      <button class="btn ghost mem-back" @click="openTab(tab)">返回列表</button>
-      <h2>[[ current?.label ]]</h2>
-      <p v-if="reading">正在读取…</p>
-      <p v-if="detailError" role="alert">[[ detailError ]] <button @click="openDocument(current)">刷新</button></p>
-      <template v-if="profile && !reading">
-        <p>[[ profile.modalities.map(m=>m==='voice'?'已关联声纹':'已关联人脸').join(' · ') || '尚未关联识别档案' ]]</p>
-        <section v-for="group in groups" :key="group.label">
-          <h3>[[ group.label ]]</h3><p v-if="!group.entries.length">暂无记录</p>
-          <ul><li v-for="entry in group.entries" :key="entry.id">
-            [[ entry.text ]] <small>[[ entry.observed_at?.slice(0,10) ]] · [[ entry.section ]]</small>
-            <details @toggle="loadSources($event,entry)">
-              <summary>查看原话</summary>
-              <blockquote v-for="sid in entry.source_ids" :key="sid">
-                [[ sourceText[sid] || '读取中…' ]]
-              </blockquote>
-            </details>
-            <template v-if="entry.status==='active'">
-              <button :disabled="saving" @click="edit(entry)">纠正</button>
-              <button :disabled="saving" @click="manage(entry,'wrong_person')">归错人了</button>
-              <button :disabled="saving" @click="manage(entry,'retire')">移除</button>
-              <form v-if="editing===entry.id" @submit.prevent="manage(entry,'correct')">
-                <textarea v-model.trim="draft" aria-label="纠正后的资料" maxlength="2000" required></textarea>
-                <button :disabled="saving || !draft">保存</button><button type="button" @click="editing=null">取消</button>
-              </form>
-            </template>
-            <small v-else>[[ entry.status==='superseded'?'已纠正':entry.status==='misattributed'?'已标记归错人':'已移除' ]]</small>
-          </li></ul>
-        </section>
-      </template>
-      <template v-if="tab==='daily' && current && !reading">
-        <ol><li v-for="event in events" :key="event.id">
-          <small>[[ event.occurred_at.slice(11,19) ]]</small> <strong>[[ event.actor ]]</strong>　[[ event.text ]]
-          <button v-if="event.truncated" @click="expand(event)">全文</button>
-          <details><summary>详情</summary>[[ basis[event.identity_basis] || '未确认身份' ]] · [[ statuses[event.status] || event.status ]]
-            <button :disabled="saving" @click="erase(event)">删除原话及关联记录</button></details>
-          <label v-if="event.kind==='user' && !event.person_id && people.length">确认说话人
-            <select aria-label="选择说话人" v-model="selected[event.id]"><option disabled value="">选择人物</option>
-              <option v-for="p in people" :value="p.id" :key="p.id">[[ p.label ]] · [[ p.id.slice(-6) ]]</option></select>
-            <button :disabled="saving || !selected[event.id]" @click="assign(event)">确认</button>
-          </label>
-        </li></ol>
-        <button v-if="hasMore" class="btn ghost" :disabled="loadingMore" @click="more()">更早记录</button>
-      </template>
-    </article>
-  </div>
+  <template v-else>
+    <div class="mem-tabs">
+      <button v-for="tab in ['人物记忆','公共记忆']" :key="tab" class="btn" :class="{ghost:tab!==mode}" :aria-pressed="tab===mode" :disabled="busy" @click="switchMode(tab)">[[ tab ]]</button>
+    </div>
+    <p v-if="error" class="mem-error" role="alert">[[ error ]] <button class="btn ghost" @click="load(current)">刷新</button></p>
+    <div class="mem-layout" :class="{shared:mode==='公共记忆'}">
+      <nav v-if="mode==='人物记忆'" aria-label="人物列表">
+        <button v-for="p in people" :key="p.id" :aria-current="p.id===current" :disabled="busy" @click="load(p.id)">[[ p.name ]]<small>[[ p.modalities.join(' · ').replace('face','人脸').replace('voice','声纹') || '未关联' ]] · [[ p.id.slice(-5) ]]</small></button>
+        <button :disabled="busy" @click="newPerson">＋ 添加人物</button>
+      </nav>
+      <article aria-label="记忆详情">
+        <p v-if="!profile && busy" role="status">正在读取…</p>
+        <p v-else-if="!profile" class="mem-muted">暂无人物。登记声纹后，小歪可以为识别到的说话人保存记忆。</p>
+        <template v-else>
+          <div class="mem-bar">
+            <h2>[[ profile.name ]]</h2><span class="mem-muted">[[ activeCount ]] 条有效记忆</span><span class="grow"></span>
+            <button class="btn ghost" v-if="profile.entries.length" :disabled="busy" @click="apply('clear')">清空记忆</button>
+            <button class="btn" :disabled="busy" @click="edit()">＋ 新增记忆</button>
+          </div>
+          <p class="mem-muted" v-if="current==='shared'">所有使用这台设备的人都可能听到公共记忆。请只填写适合共享的信息。</p>
+          <template v-else>
+            <p class="mem-muted" v-if="!profile.modalities.includes('voice')">尚未关联声纹，此人的私人资料不会用于语音回复。</p>
+            <div v-if="identities.length" class="mem-bar mem-fields">
+              <select v-model="link" aria-label="选择识别档案">
+                <option :value="null">关联已有声纹或人脸</option>
+                <option v-for="item in identities" :key="item.mode+item.id" :value="item">[[ item.mode==='voice'?'声纹':'人脸' ]] · [[ item.name ]] #[[ item.id ]] [[ item.memory_person_id?'（已关联 '+item.memory_person_id.slice(-5)+'）':'' ]]</option>
+              </select>
+              <button class="btn ghost" :disabled="busy || !link || link.memory_person_id===current" @click="apply('bind')">关联到此人</button>
+            </div>
+          </template>
+          <form v-if="draft" class="mem-editor" @submit.prevent="apply('save')">
+            <div class="mem-fields">
+              <label>分类<select v-model="draft.section"><option v-for="s in sections" :key="s">[[ s ]]</option></select></label>
+              <label>重要程度<select v-model.number="draft.importance"><option v-for="n in 5" :value="n">[[ n ]]</option></select></label>
+              <label>有效期<select v-model="draft.ttl"><option value="default">按分类默认</option><option value="forever">长期</option><option value="date">指定时间</option></select></label>
+              <label v-if="draft.ttl==='date'">北京时间<input type="datetime-local" required v-model="draft.date"></label>
+            </div>
+            <textarea ref="content" aria-label="记忆内容" rows="3" maxlength="2000" required v-model.trim="draft.text" placeholder="填写一条今后有用的信息"></textarea>
+            <div class="mem-actions"><button class="btn" type="submit" :disabled="busy || !draft.text">保存</button><button class="btn ghost" type="button" @click="draft=null">取消</button></div>
+          </form>
+          <div class="mem-bar" v-if="profile.entries.length">
+            <input type="search" aria-label="搜索记忆" v-model.trim="query" placeholder="搜索分类或内容">
+            <label class="mem-muted"><input type="checkbox" v-model="history"> 显示已完成和已到期的记忆</label>
+          </div>
+          <ul class="mem-list">
+            <li v-for="e in rows" :key="e.id">
+              <div class="mem-copy"><b>[[ e.section ]]</b>[[ e.text ]]<small>[[ source[e.source] ]] · [[ e.updated_at.slice(0,10) ]] 更新 · [[ expiry(e) ]]</small></div>
+              <div class="mem-actions">
+                <button class="btn ghost" :disabled="busy" @click="edit(e)">编辑</button>
+                <button v-if="e.status==='active' && ['任务','项目','最近关注'].includes(e.section)" class="btn ghost" :disabled="busy" @click="apply('complete',e)">完成</button>
+                <button class="btn ghost" :disabled="busy" @click="apply('delete',e)">删除</button>
+              </div>
+            </li>
+          </ul>
+          <p v-if="!rows.length" class="mem-muted">[[ query ? '没有匹配的记忆。' : '暂无可显示的记忆。' ]]</p>
+        </template>
+      </article>
+    </div>
+  </template>
 </div>
 {% endblock %}
 {% block scripts %}
 <script>
 Vue.createApp({
   delimiters:['[[',']]'],
-  data(){return {device:{{ nav_current_device_id|tojson }},tabs:{people:'人物',daily:'每日记录'},tab:'people',
-    items:[],people:[],current:null,profile:null,events:[],sourceText:{},selected:{},draft:'',editing:null,
-    indexBusy:false,indexError:'',reading:false,detailError:'',generation:0,saving:false,hasMore:false,loadingMore:false,
-    basis:{voice:'本轮声纹识别',manual:'人工修订',owner_confirmed:'设备主人确认',self_declared:'本人自述',unknown:'身份未知'},
-    statuses:{observed:'已记录',generated_playback_unconfirmed:'已生成，播放待确认',generated_text_only:'文字回复',completed:'播放完成'}}},
+  data(){return {device:{{ nav_current_device_id|tojson }},mode:'人物记忆',people:[],current:'',profile:null,sections:[],identities:[],link:null,
+    error:'',draft:null,query:'',history:false,busy:false,source:{manual:'后台设置',explicit:'本人要求',auto:'自动提取'}}},
   computed:{
-    groups(){
-      const groups=['当前资料','近期动态','聊过的事','历史资料'].map(label=>({label,entries:[]}));
-      for(const e of [...(this.profile?.entries || [])].sort((a,b)=>b.updated_at.localeCompare(a.updated_at))){
-        const index=e.status!=='active'||e.expired?3:e.section==='经历'?2:e.expires_at?1:0;
-        groups[index].entries.push(e);
-      }
-      return groups.filter((g,i)=>i!==3 || g.entries.length);
-    }
+    activeCount(){return this.profile.entries.filter(e=>e.status==='active'&&!e.expired).length},
+    rows(){return this.profile.entries.filter(e=>(this.history||e.status==='active'&&!e.expired)&&(e.section+e.text).toLowerCase().includes(this.query.toLowerCase()))}
   },
   methods:{
-    async request(path,params={},body=null){
-      const query=new URLSearchParams({...params,device_id:this.device});
-      const res=await fetch('/app/api/memory/'+path+'?'+query,body?
+    async api(path,body){
+      const response=await fetch('/app/api/'+path+'?device_id='+encodeURIComponent(this.device),body?
         {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify(body)}:{cache:'no-store'});
-      const data=await res.json();
-      if(!res.ok || !data.ok)throw new Error(data.error || '读取失败');
+      const data=await response.json();
+      if(!response.ok||!data.ok)throw new Error(data.error||'读取失败');
       return data;
     },
-    async openTab(kind,person=null){
-      const gen=++this.generation;
-      this.tab=kind;this.items=[];this.current=null;this.profile=null;this.indexError='';this.detailError='';this.indexBusy=true;
-      if(!this.device){this.indexBusy=false;return;}
+    expiry(e){return e.status==='completed'?'已完成':e.expired?'已到期，待复核':e.expires_at?e.expires_at.slice(0,16).replace('T',' ')+' 到期':'长期'},
+    async load(id){
+      this.busy=true;this.error='';this.draft=null;this.query='';this.history=false;this.profile=null;this.link=null;
       try{
-        const data=await this.request('documents/'+kind);
-        if(gen!==this.generation)return;
-        this.items=data.items;
-        this.people=kind==='people'?data.items:(await this.request('documents/people')).items;
-        if(gen!==this.generation)return;
-        this.indexBusy=false;
-        const item=person?this.items.find(p=>p.id===person):this.items[0];
-        if(person && !item)throw new Error('找不到该人物');
-        if(item && (person || !matchMedia('(max-width:600px)').matches))await this.openDocument(item);
-      }catch(e){if(gen===this.generation){this.indexBusy=false;this.indexError=e.message;}}
+        const data=await this.api('memories');
+        this.people=data.people;this.sections=data.sections;
+        this.current=this.mode==='公共记忆'?'shared':this.people.find(p=>p.id===id)?.id||this.people[0]?.id||'';
+        if(this.current)this.profile=(await this.api('memory/people/'+encodeURIComponent(this.current))).person;
+        if(this.current && this.current!=='shared'){
+          this.identities=(await Promise.all(['face','voice'].map(async mode=>(await this.api(mode+'-profiles')).profiles.map(p=>({...p,mode}))))).flat();
+        }
+      }catch(e){this.error=e.message}finally{this.busy=false}
     },
-    async openDocument(item){
-      if(!item)return;
-      const gen=++this.generation;
-      this.current=item;this.profile=null;this.events=[];this.selected={};this.editing=null;this.sourceText={};
-      this.reading=true;this.loadingMore=false;this.detailError='';this.hasMore=false;
-      try{
-        if(this.tab==='people'){
-          const data=await this.request('people/'+item.id);
-          if(gen===this.generation)this.profile=data.person;
-        }else await this.more();
-      }catch(e){if(gen===this.generation)this.detailError=e.message;}
-      finally{if(gen===this.generation)this.reading=false;}
+    switchMode(tab){this.mode=tab;return this.load()},
+    async newPerson(){
+      const name=window.prompt('请输入姓名。若已存在同名人物，将打开已有档案。');
+      if(!name?.trim())return;
+      this.busy=true;
+      try{const data=await this.api('memory/profiles',{name});await this.load(data.person.id)}
+      catch(e){this.error=e.message}finally{this.busy=false}
     },
-    async more(){
-      const gen=this.generation,day=this.current.id;this.loadingMore=true;
-      try{
-        const data=await this.request('chat',{date_from:day,date_to:day,offset:this.events.length,limit:50});
-        if(gen===this.generation){this.events.push(...data.events);this.hasMore=data.has_more;}
-      }catch(e){if(gen===this.generation)this.detailError=e.message;}
-      finally{if(gen===this.generation)this.loadingMore=false;}
+    edit(e){
+      this.draft={entry_id:e?.id,section:e?.section||'基本信息',text:e?.text||'',importance:e?.importance||3,
+        ttl:!e||e.expired?'default':e.expires_at?'date':'forever',date:e?.expires_at?.slice(0,16)||''};
+      this.$nextTick(()=>this.$refs.content?.focus());
     },
-    async expand(event){
-      try{const full=await this.request('chat/'+event.id);Object.assign(event,full.event,{truncated:false});}
-      catch(e){this.detailError=e.message;}
-    },
-    async loadSources(toggle,entry){
-      if(!toggle.target.open)return;
-      const gen=this.generation;
-      for(const id of entry.source_ids){
-        if(gen!==this.generation)return;
-        if(this.sourceText[id])continue;
-        try{
-          const {event}=await this.request('chat/'+id);
-          if(gen===this.generation)this.sourceText[id]=event.actor+' · '+(this.basis[event.identity_basis] || '身份未知')+'　'+event.text;
-        }catch(e){if(gen===this.generation)this.sourceText[id]=e.message;}
+    async apply(action,e){
+      if(action==='clear'&&!window.confirm('确定清空“'+this.profile.name+'”的所有记忆？此操作无法撤销。'))return;
+      if(action==='delete'&&!window.confirm('确定删除这条记忆？'))return;
+      const data={action,version:this.profile.version,entry_id:e?.id};
+      if(action==='bind'){
+        if(!window.confirm('确认将该识别档案关联到“'+this.profile.name+'”？将解除原关联，原人物的记忆不会合并。'))return;
+        Object.assign(data,{mode:this.link.mode,profile_id:this.link.id,previous:this.link.memory_person_id});
       }
-    },
-    edit(entry){this.editing=entry.id;this.draft=entry.text;},
-    async manage(entry,action){
-      if(action!=='correct' && !confirm('将这条资料移出当前档案？每日原话及同句其他资料会保留。'))return;
-      const item=this.current,gen=this.generation;this.saving=true;
-      try{
-        await this.request('people/'+item.id+'/entries/'+entry.id,{},{
-          action,version:this.profile.version,section:entry.section,text:this.draft});
-        if(gen===this.generation)await this.openDocument(item);
-      }catch(e){if(gen===this.generation)this.detailError=e.message;}
-      finally{this.saving=false;}
-    },
-    async erase(event){
-      const gen=this.generation, path='chat/'+event.id+'/erase';
-      this.saving=true;
-      try{
-        const impact=await this.request(path,{},{});
-        if(gen!==this.generation || !confirm('将删除 '+impact.events+' 条记录及 '+impact.entries+' 条关联资料，确定删除？'))return;
-        await this.request(path,{},{confirmation:impact.confirmation});
-        if(gen===this.generation)await this.openDocument(this.current);
-      }catch(e){if(gen===this.generation)this.detailError=e.message;}
-      finally{this.saving=false;}
-    },
-    async assign(event){
-      const gen=this.generation;this.saving=true;
-      try{
-        await this.request('chat/'+event.id+'/speaker',{},{person_id:this.selected[event.id]});
-        if(gen===this.generation)await this.openDocument(this.current);
-      }catch(e){if(gen===this.generation)this.detailError=e.message;}
-      finally{this.saving=false;}
+      if(action==='clear')data.confirm=this.current;
+      if(action==='save')Object.assign(data,this.draft,{permanent:this.draft.ttl==='forever',expires_at:this.draft.ttl==='date'?this.draft.date+':00+08:00':null});
+      this.busy=true;this.error='';
+      try{await this.api('memory/people/'+encodeURIComponent(this.current)+'/entries',data);await this.load(this.current)}
+      catch(e){this.error=e.message}finally{this.busy=false}
     }
   },
-  mounted(){this.openTab(this.tab, {{ memory_person|tojson }});}
+  mounted(){if(this.device)this.load(new URLSearchParams(location.search).get('person'))}
 }).mount('#memoryApp');
 </script>
 {% endblock %}

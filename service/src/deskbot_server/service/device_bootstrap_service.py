@@ -67,8 +67,6 @@ class DeviceBootstrapService:
             schema=2,
             device_id=device_id,
             face_pack=metadata,
-            realtime=dict(protocol="deskbot.pb.v2", url=endpoints.realtime_url),
+            realtime=dict(protocol="deskbot.pb.v2.auth2", url=endpoints.realtime_url),
             camera=dict(enabled=endpoints.camera_enabled, url=endpoints.camera_url),
-            audio=dict(input_codec="opus", output_codec="opus", sample_rate=16000, channels=1),
-            capabilities=["local_face_pack_v1", "pcm_lipsync_v1", "local_idle_v1"],
         )

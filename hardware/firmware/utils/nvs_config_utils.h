@@ -13,9 +13,6 @@
 /** 设备 ID 后缀（1000–9999）；NVS 无则生成并持久化。 */
 uint32_t nvs_get_device_suffix();
 
-/** 重新生成后缀并持久化，返回新后缀。 */
-uint32_t nvs_reset_device_suffix();
-
 /** 开机 AP 配网窗口（秒），默认 15，范围 5–60。 */
 unsigned nvs_get_ap_offer_timeout_sec();
 unsigned nvs_get_ap_offer_timeout_ms();
@@ -23,7 +20,7 @@ bool nvs_set_ap_offer_timeout_sec(unsigned sec);
 unsigned nvs_get_ap_offer_timeout_min_sec();
 unsigned nvs_get_ap_offer_timeout_max_sec();
 
-/** 重置 PIN 与启动时间至默认；不清理 WiFi / WS。 */
+/** 仅重置开机窗口，保留设备身份。 */
 void nvs_device_factory_reset();
 
 /* ========== 云服务器列表 ========== */

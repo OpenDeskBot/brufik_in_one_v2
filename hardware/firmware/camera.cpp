@@ -255,7 +255,7 @@ static void task_loop_camera(void* /*arg*/) {
     }
     uint8_t* packed = nullptr;
     size_t packed_len = 0;
-    if (camera_try_capture_packed(&packed, &packed_len)) {
+    if (camera_try_capture_jpeg(&packed, &packed_len)) {
       if (!camera_ws_submit_latest(packed, packed_len)) {
         const uint32_t now = millis();
         if (s_last_enq_fail_log_ms == 0 || (uint32_t)(now - s_last_enq_fail_log_ms) >= 5000u) {
@@ -311,7 +311,7 @@ void task_setup_camera() {
            (unsigned)kCameraTaskPrio, (unsigned)camera_ws_capture_interval_ms());
 }
 
-bool camera_try_capture_packed(uint8_t** packed, size_t* packed_len) {
+bool camera_try_capture_jpeg(uint8_t** packed, size_t* packed_len) {
   if (!packed || !packed_len) {
     return false;
   }
@@ -375,43 +375,10 @@ bool camera_try_capture_packed(uint8_t** packed, size_t* packed_len) {
   s_seq += 1;
   const uint32_t seq = s_seq;
   const size_t len = jpg_len;
-  const int servo_x = head_read_x();
-  const int servo_y = head_read_y();
-  const int volume = speaker_get_volume();
-
-  char header[256];
-  const int n = snprintf(
-      header,
-      sizeof(header),
-      "{\"type\":\"camera_frame\",\"codec\":\"jpeg\",\"next_bin_len\":%u,\"seq\":%u,"
-      "\"volume\":%d,\"servo\":{\"x\":%d,\"y\":%d,\"x_min\":%d,\"x_max\":%d,\"y_min\":%d,\"y_max\":%d}}",
-      (unsigned)len,
-      (unsigned)seq,
-      volume,
-      servo_x,
-      servo_y,
-      X_MIN_LIMIT,
-      X_MAX_LIMIT,
-      Y_MIN_LIMIT,
-      Y_MAX_LIMIT);
-  if (n <= 0 || (size_t)n >= sizeof(header)) {
-    free(jpg);
-    s_last_capture_ms = now;
-    return false;
-  }
-
-  size_t out_len = 0;
-  uint8_t* out = new_packed_bin(header, jpg, jpg_len, &out_len);
-  free(jpg);
-  if (!out) {
-    s_last_capture_ms = now;
-    return false;
-  }
-
   s_last_capture_ms = now;
   s_fb_null_count = 0;
-  *packed = out;
-  *packed_len = out_len;
+  *packed = jpg;
+  *packed_len = jpg_len;
   const uint32_t total_ms = millis() - total_t0;
   if (seq <= 1u || (seq % 30u) == 0u) {
     log_warn("[CAMERA] frame seq=%u jpeg=%uB fb_get_ms=%u jpg_ms=%u total_ms=%u free_int=%u "

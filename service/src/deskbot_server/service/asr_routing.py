@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-
 from deskbot_server.client.asr.doubao import DOUBAO_ASR_FIELDS, _is_masked_secret
 from deskbot_server.client.asr.doubao_adapter import DoubaoAsrAdapter
 from deskbot_server.client.registry import shared_client
@@ -11,7 +10,6 @@ from deskbot_server.dao.device_mapper import get_asr_param, get_asr_provider
 from deskbot_server.model.errors import ServiceNotBoundError
 from deskbot_server.model.settings import AppSettings
 from deskbot_server.ports.asr import AsrPort
-
 
 DEFAULT_ASR_PROVIDER = ""
 SUPPORTED_ASR_PROVIDERS = ("doubao",)

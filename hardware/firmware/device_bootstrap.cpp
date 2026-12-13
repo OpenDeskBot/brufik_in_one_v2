@@ -1,3 +1,4 @@
+#include "device_identity.h"
 #include "device_bootstrap.h"
 #include "face_package.h"
 #include "face_package_data.h"
@@ -147,7 +148,7 @@ void sync_once() {
   }
   // Scope durable resources to the exact configured discovery endpoint.
   s_origin=configured;
-  Preferences prefs;const bool store=prefs.begin("face_packs",false);
+  Preferences prefs;const bool store=!device_reset_pending() && prefs.begin("face_packs",false);
   FaceCacheStore cache{prefs};
   int active=store?face_cache_policy::recover(cache,prefs.getUChar("slot",0)):-1;
   if (active>=0) {
@@ -182,6 +183,7 @@ void sync_once() {
   // An HTTP discovery server may advertise secure media or a secure CDN too.
   sync_clock_if_needed(s_stream_url.startsWith("wss://") ||
       s_camera_url.startsWith("wss://") || String(discovered.package.endpoint).startsWith("https://"));
+  if (device_reset_pending()) {s_camera_enabled=false;s_result="reset_pending";return;}
   if (result==bootstrap_config::Result::invalid_manifest) {s_result="invalid_manifest";if(store)prefs.end();return;}
   const auto& pack=discovered.package;
   const char* version=pack.version;

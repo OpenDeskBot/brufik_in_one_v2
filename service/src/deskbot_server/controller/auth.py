@@ -1,9 +1,9 @@
 """Controller 鉴权装饰器。
 
 - HTTP（web REST）：``@require_api_auth`` — Web 会话 token
-- Device WS：``@require_device_ws`` — 仅要求 ``device_id``
+- Device WS：``@require_device_ws`` — 校验设备公钥签名
 - Web WS 订阅：``@require_web_ws_subscriber_auth`` — debug_token + 设备归属
-- Web WS pipeline：``@require_web_ws_pipeline_auth`` — 订阅走 debug；设备侧仅要求 device_id
+- Web WS pipeline：``@require_web_ws_pipeline_auth`` — 订阅走 debug；设备侧校验设备公钥签名
 """
 
 from __future__ import annotations
@@ -15,6 +15,7 @@ from typing import Any, TypeVar
 from fastapi import Request, WebSocket
 from fastapi.responses import JSONResponse
 
+from deskbot_server.auth.device_key import authenticated_device
 from deskbot_server.infrastructure.ws.starlette_compat import StarletteWsCompat
 from deskbot_server.utils.util import _extract_device_id, _parse_query, _split_path
 
@@ -141,7 +142,7 @@ async def _accept_ws_context(websocket: WebSocket) -> tuple[StarletteWsCompat, d
 
 
 def require_device_ws(fn: F) -> F:
-    """设备侧 WS：仅要求 ``device_id``。"""
+    """设备侧 WS：校验设备公钥签名。"""
 
     @functools.wraps(fn)
     async def wrapper(*args: Any, **kwargs: Any):
@@ -149,13 +150,17 @@ def require_device_ws(fn: F) -> F:
         if websocket is None:
             return
         compat, qargs, device_id = await _accept_ws_context(websocket)
-        if not device_id:
+        if not device_id or not qargs.get("device_id"):
             await compat.close(code=1008, reason="device_id_required")
             return
-        websocket.state.ws = compat
-        websocket.state.qargs = qargs
-        websocket.state.device_id = device_id
-        return await fn(*args, **kwargs)
+        channel = "camera" if websocket.url.path.endswith("/camera_uplink") else "main"
+        async with authenticated_device(compat, device_id, channel) as verified:
+            if not verified:
+                return
+            websocket.state.ws = compat
+            websocket.state.qargs = qargs
+            websocket.state.device_id = device_id
+            return await fn(*args, **kwargs)
 
     return wrapper  # type: ignore[return-value]
 
@@ -238,7 +243,7 @@ def require_web_ws_subscriber_auth(fn: F) -> F:
 
 
 def require_web_ws_pipeline_auth(fn: F) -> F:
-    """``/device_pipeline``：subscriber 走 debug 鉴权；设备生产者仅要求 device_id。"""
+    """``/device_pipeline``：subscriber 走 debug 鉴权；设备生产者校验设备公钥签名。"""
 
     @functools.wraps(fn)
     async def wrapper(*args: Any, **kwargs: Any):
@@ -253,13 +258,17 @@ def require_web_ws_pipeline_auth(fn: F) -> F:
             if not ok:
                 return
         else:
-            if not device_id:
+            if not device_id or not qargs.get("device_id"):
                 await compat.close(code=1008, reason="device_id_required")
                 return
         websocket.state.ws = _DeviceSubscriberSocket(websocket, device_id) if is_subscriber else compat
         websocket.state.qargs = qargs
         websocket.state.device_id = device_id
         websocket.state.is_subscriber = is_subscriber
-        return await fn(*args, **kwargs)
+        if is_subscriber:
+            return await fn(*args, **kwargs)
+        async with authenticated_device(compat, device_id, "pipeline") as verified:
+            if verified:
+                return await fn(*args, **kwargs)
 
     return wrapper  # type: ignore[return-value]

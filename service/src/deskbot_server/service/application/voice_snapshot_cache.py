@@ -122,7 +122,7 @@ def clear_all_devices() -> None:
 # ────────────────── 注册样本槽 ─────────────────────────
 
 
-def store_voice_sample(device_id: str, request_id: str, embedding: list[float]) -> None:
+def store_voice_sample(device_id: str, request_id: str, embedding: list[float], *, voiced_ms=None) -> None:
     """保存最近一次成功抽出 embedding 的语音样本（每设备单槽，供注册）。"""
     device_id = str(device_id or "").strip()
     if not device_id:
@@ -132,6 +132,7 @@ def store_voice_sample(device_id: str, request_id: str, embedding: list[float]) 
             "ts": time.time(),
             "request_id": str(request_id or ""),
             "embedding": [float(x) for x in embedding],
+            "voiced_ms": voiced_ms,
         }
 
 
@@ -154,5 +155,7 @@ def take_voice_sample(device_id: str, max_age_s: float = 60.0, *, request_id: st
             age = float("inf")
         if not 0 <= age <= cap:
             return None
+        if mem.get("voiced_ms") is not None and mem["voiced_ms"] < 1500:
+            raise ValueError("声音太短，请在安静处连续说 2～3 秒，再登记声纹")
         emb = mem.get("embedding")
     return list(emb) if isinstance(emb, list) else None

@@ -31,19 +31,6 @@ def _fn(name: str, description: str, required: list[str], properties: dict[str, 
 def _batch1_schemas() -> list[dict[str, Any]]:
     return [
         _fn(
-            "memory_add",
-            "把值得长期记住的用户信息存入长期记忆（名字/喜好/事实/约定等）。"
-            "text 写用户原意的完整短句；随口闲聊不要存。",
-            ["text"],
-            {"text": {"type": "string", "description": "要记住的内容，完整短句"}},
-        ),
-        _fn(
-            "memory_delete",
-            "删除一条长期记忆。id 必须取自 system 提示中长期记忆清单方括号中的 id，禁止编造。",
-            ["id"],
-            {"id": {"type": "string", "description": "记忆 id（见 system 长期记忆方括号）"}},
-        ),
-        _fn(
             "schedule_task",
             "定时/提醒任务增删改查（北京时间东八区）。**用户要求定时/提醒时必须调用，禁止仅口头答应。**"
             "action=create 时用 task + task_kind(once/recurring) + cron 或 delay_minutes；"

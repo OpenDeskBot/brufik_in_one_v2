@@ -81,16 +81,16 @@
       <small v-if="!autoReplyOn" class="cap-hint">开启自动回复后可选择</small>
     </div>
     <div>
-      <label class="ctl-name" for="live-mode">活体模式</label>
+      <label class="ctl-name" for="idle-mode">待机动作</label>
       <div class="ctl-controls">
-        <label class="ctl-switch" :class="{on: liveMode}">
-          <input id="live-mode" type="checkbox" :checked="liveMode === true"
-                 :disabled="noDevice || behaviorBusy || liveMode === null" @click.prevent="saveBehavior({live_mode:!liveMode}, '活体模式')">
-          <i></i>
-        </label>
-        <b>[[ liveMode === null ? '—' : liveMode ? '开启' : '关闭' ]]</b>
+        <select id="idle-mode" :value="behavior.idle_mode || 'full'"
+                :disabled="noDevice || behaviorBusy || !behavior.idle_mode" @change="changeIdleMode">
+          <option value="off">关闭</option>
+          <option value="face">仅表情</option>
+          <option value="full">表情和动作</option>
+        </select>
       </div>
-      <small class="cap-hint">控制服务端待机动作和注视表情</small>
+      <small class="cap-hint">由机器人本地播放，不影响人脸跟随</small>
     </div>
     <div>
       <label class="ctl-name" for="speaker-volume">扬声器音量</label>
@@ -185,6 +185,14 @@
           <small class="cap-hint">[[ tool.hint ]]</small>
         </div>
       </div>
+      <div v-if="agentDraft.memory" class="agent-tools-grid">
+        <div><label><input type="checkbox" v-model="agentDraft.memory_auto"> 自动提取记忆</label>
+          <small class="cap-hint">短暂缓存本人转写，提取长期有用的事实。关闭后只处理明确的记忆要求。未知说话人不写入。</small></div>
+        <div><label><input type="checkbox" v-model="agentDraft.memory_care"> 基于记忆主动关心</label>
+          <small class="cap-hint">见面招呼时可询问近期项目进展。需开启见面主动招呼，仅限单人，每天最多两次。</small></div>
+        <div><label><input type="checkbox" v-model="agentDraft.memory_sensitive"> 允许记忆健康和情绪</label>
+          <small class="cap-hint">默认关闭。开启后仅在本人对话中使用，不用于主动问候。</small></div>
+      </div>
       <div><button type="button" class="btn" @click="saveAgentPreferences('tools')">保存工具设置</button></div>
     </fieldset>
     <fieldset v-if="status" class="agent-unit" :disabled="noDevice || !!busyAction">
@@ -212,7 +220,7 @@ createApp({
       conversationDraft:{provider:'flecket',api_key:'',voice:'',camera:false,url:'',allow_barge_in:false},
       agentDraft:{persona:''},
       toolOptions:[
-        {key:'memory',label:'记忆',hint:'开启后保存对话记录，并按已识别的说话人查阅和更新资料。关闭后停止新增记录和使用已有记忆。'},
+        {key:'memory',label:'记忆',hint:'开启后使用公共记忆和已确认说话人的资料。关闭后停止新增和使用，不删除已有记忆。'},
         {key:'miot',label:'米家',hint:'同步、查询和控制已绑定的米家设备，执行场景。'},
         {key:'reminders',label:'定时提醒',hint:'创建、查询、修改或删除本设备的提醒。'},
         {key:'face',label:'人脸查询与登记',hint:'查询当前画面的人脸识别结果，按姓名登记或更新人脸。'},
@@ -223,7 +231,7 @@ createApp({
       ],
       conversationLoaded:false, conversationBusy:false, keyBusy:false,
       models:null, catalogError:'', catalogLoading:false, catalogRequest:0,
-      behaviorBusy:false, liveMode:null,
+      behaviorBusy:false,
       speaker:null, volume:null, volumeBusy:false, speakerTimer:null,
       err:'',msg:'',
     };
@@ -268,7 +276,7 @@ createApp({
       try{
         this.status=await this.api('/api/robot-settings');
         this.agentDraft={...this.conversation.agent};
-        await Promise.all([this.refreshSpeaker(), this.refreshLiveMode()]);
+        await this.refreshSpeaker();
         if(!this.conversationLoaded){
           this.resetConversationDraft();
           this.conversationLoaded=true;
@@ -366,6 +374,7 @@ createApp({
       } : Object.fromEntries(
         this.toolOptions.filter(tool=>tool.key==='memory' || this.conversation.provider==='flecket')
           .map(tool=>[tool.key,this.agentDraft[tool.key]]));
+      if(!system && !proactive) for(const key of ['memory_auto','memory_care','memory_sensitive']) body[key]=this.agentDraft[key];
       this.err=''; this.msg='';
       try{
         const result=await this.api('/api/robot-settings/agent',{method:'PATCH',
@@ -376,14 +385,10 @@ createApp({
         this.msg=(system ? '系统设定' : proactive ? '主动交互' : '工具设置')+'已保存，机器人将自动重连';
       }catch(e){ this.err='保存失败：'+e.message; }
     },
-    async refreshLiveMode(){
-      this.liveMode=null;
-      if(this.noDevice) return;
-      const id=this.status.device_id;
-      try{
-        const state=await this.api('/api/live_service?device_id='+encodeURIComponent(id));
-        if(this.status.device_id===id) this.liveMode=state.enabled;
-      }catch(e){ this.err='读取活体模式失败：'+e.message; }
+    changeIdleMode(event){
+      const mode=event.target.value;
+      event.target.value=this.behavior.idle_mode;
+      return this.saveBehavior({idle_mode:mode}, '待机动作');
     },
     changeFollowMode(event){
       const mode=event.target.value;
@@ -395,17 +400,10 @@ createApp({
       this.err=''; this.msg=''; this.behaviorBusy=true;
       try{
         const id=this.status.device_id;
-        if('live_mode' in change){
-          const query=new URLSearchParams({device_id:id,enabled:change.live_mode?'1':'0'});
-          const state=await this.api('/api/live_service?'+query);
-          if(this.status.device_id!==id) return;
-          this.liveMode=state.enabled;
-        }else{
-          const d=await this.api('/api/robot-settings/behavior',{method:'POST',
-            headers:{'Content-Type':'application/json','X-Deskbot-Device':id},body:JSON.stringify(change)});
-          if(this.status.device_id!==id) return;
-          this.status.behavior=d.behavior;
-        }
+        const d=await this.api('/api/robot-settings/behavior',{method:'POST',
+          headers:{'Content-Type':'application/json','X-Deskbot-Device':id},body:JSON.stringify(change)});
+        if(this.status.device_id!==id) return;
+        this.status.behavior=d.behavior;
         this.msg=label+'已保存';
       }catch(e){ this.err='保存失败：'+e.message; }
       finally{ this.behaviorBusy=false; }

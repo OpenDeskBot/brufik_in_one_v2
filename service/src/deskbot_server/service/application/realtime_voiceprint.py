@@ -34,7 +34,9 @@ class RealtimeVoiceprint:
             self.task.cancel()
 
     def finish_turn(self, request_id):
-        if request_id == self.request_id and self.voiced_frames >= 15:
+        if request_id != self.request_id:
+            return
+        if self.voiced_frames >= 15:
             self._submit()
         self.reset()
 
@@ -43,7 +45,7 @@ class RealtimeVoiceprint:
             return
         if self.task is None or self.task.done() or self.task.cancelling():
             self.submitted_turn = self.request_id
-            self.task = asyncio.create_task(self._identify(bytes(self.audio), self.request_id))
+            self.task = asyncio.create_task(self._identify(bytes(self.audio), self.request_id, self.voiced_frames * 20))
 
     def reset(self):
         self.audio.clear()
@@ -53,28 +55,30 @@ class RealtimeVoiceprint:
         if self.closed:
             return
         if playback:
-            self.mute_until = time.monotonic()+0.5
+            self.mute_until = time.monotonic() + 0.5
         if not self.service.enabled() or playback or time.monotonic() < self.mute_until:
             self.reset()
             return
         if len(pcm) != 640:
             return
         samples = np.frombuffer(pcm, dtype="<i2").astype(np.float32)
-        voiced = float(np.sqrt(np.mean(samples*samples))) >= 200
+        voiced = float(np.sqrt(np.mean(samples * samples))) >= 200
         if not voiced and not self.audio:
             return
         self.audio.extend(pcm)
         self.voiced_frames += int(voiced)
-        self.quiet_frames = 0 if voiced else self.quiet_frames+1
-        if self.quiet_frames < 30 and len(self.audio) < 8*32000:
+        self.quiet_frames = 0 if voiced else self.quiet_frames + 1
+        if self.quiet_frames < 30 and len(self.audio) < 8 * 32000:
             return
         if self.voiced_frames >= 30:
             self._submit()
         self.reset()
 
-    async def _identify(self, pcm, request_id):
+    async def _identify(self, pcm, request_id, voiced_ms):
         try:
-            await self.service.identify(device_id=self.device_id, pcm_bytes=pcm, sample_rate=16000, request_id=request_id)
+            await self.service.identify(
+                device_id=self.device_id, pcm_bytes=pcm, sample_rate=16000, request_id=request_id, voiced_ms=voiced_ms
+            )
         except Exception:
             # Perception failures must never terminate a conversation session.
             logger.warning("[vpr] realtime sample failed device_id=%s", self.device_id)

@@ -1,8 +1,11 @@
 import json
 from unittest.mock import AsyncMock
 
+from deskbot_server.dao import device_mapper
 from deskbot_server.dao.conversation_mapper import get_conversation, set_conversation
 from deskbot_server.service import conversation_service as service
+from deskbot_server.service.device_ws_service import DeviceWsService
+from deskbot_server.service.user_service import UserService
 from tests.test_controller_auth import _login
 from tests.test_controller_auth import api_client as api_client
 
@@ -10,6 +13,7 @@ PATH = "/api/internal/devices/device-other/flecket"
 ENV = "DESKBOT_FLECKET_PROVISIONING_TOKEN"
 AUTH = {"Authorization": "Bearer provisioning-test-token"}
 BODY = {"model": "agent+A", "api_key": "device-secret", "voice": "voice/B"}
+NEW_DEVICE = "brfk_aabbccddeeff1234"
 
 
 def test_provisioning_requires_its_own_token_and_is_undocumented(api_client, monkeypatch):
@@ -22,6 +26,30 @@ def test_provisioning_requires_its_own_token_and_is_undocumented(api_client, mon
     for headers in ({}, {"Authorization": "Bearer device-secret"}):
         assert api_client.put(PATH, headers=headers, json=BODY).status_code == 401
     assert get_conversation("device-other") == before
+
+
+def test_offline_provisioning_survives_first_connection_and_claim(api_client, monkeypatch):
+    monkeypatch.setenv(ENV, "provisioning-test-token")
+    path = PATH.replace("device-other", NEW_DEVICE)
+    hub = DeviceWsService()
+    try:
+        assert api_client.put(path, json=BODY).status_code == 401
+        assert get_conversation(NEW_DEVICE) is None
+        response = api_client.put(path, headers=AUTH, json=BODY)
+        assert response.status_code == 200 and BODY["api_key"] not in response.text
+        device = device_mapper.get_by_device_id(NEW_DEVICE)
+        assert device.owner_user_id is None and device.conversation_provider == "flecket"
+        assert not hub.is_device_online(NEW_DEVICE)
+        assert api_client.put(path, headers=AUTH, json=BODY).status_code == 200
+
+        api_client.portal.call(hub.register, NEW_DEVICE, AsyncMock())
+        claimed = UserService().bind_device("owner", NEW_DEVICE)
+        assert claimed.id == device.id and claimed.owner_user_id == "owner"
+        config = service.flecket_config(NEW_DEVICE)
+        assert config.device_id == NEW_DEVICE and config.api_key == BODY["api_key"]
+        assert config.voice == BODY["voice"] and config.url.endswith("?model=agent%2BA")
+    finally:
+        api_client.portal.call(hub.shutdown)
 
 
 def test_provisioning_updates_only_selected_device_and_reconnects_once(api_client, monkeypatch):
@@ -59,7 +87,12 @@ def test_invalid_provisioning_and_conflicts_do_not_overwrite_settings(api_client
         response = api_client.put(PATH, headers=AUTH, json={**BODY, **changes})
         assert response.status_code == 422 and "device-secret" not in response.text
     assert api_client.put(PATH, headers=AUTH, json={"model": "a"}).status_code == 422
-    assert api_client.put(PATH.replace("device-other", "missing"), headers=AUTH, json=BODY).status_code == 404
-    monkeypatch.setattr(service, "update_conversation", lambda *args: 0)
+    new_path = PATH.replace("device-other", NEW_DEVICE)
+    assert api_client.put(new_path, headers=AUTH, json={**BODY, "api_key": ""}).status_code == 422
+    assert get_conversation(NEW_DEVICE) is None
+    assert api_client.put(PATH.replace("device-other", "global"), headers=AUTH, json=BODY).status_code == 422
+    monkeypatch.setattr(service, "update_conversation", lambda *args, **kwargs: 0)
+    assert api_client.put(new_path, headers=AUTH, json=BODY).status_code == 409
+    assert get_conversation(NEW_DEVICE) is None
     assert api_client.put(PATH, headers=AUTH, json=BODY).status_code == 409
     assert get_conversation("device-other") == before

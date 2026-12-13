@@ -15,7 +15,6 @@ from deskbot_server.service.application.external_reminder_scheduler import Exter
 from deskbot_server.service.bus_service import BusService
 from deskbot_server.service.camera_face_service import CameraFaceService, build_camera_face_runtime
 from deskbot_server.service.device_ws_service import DeviceWsService
-from deskbot_server.service.live_service import LiveService
 from deskbot_server.service.perception_services import build_perception_services
 from deskbot_server.service.voiceprint_service import VoiceprintService, build_voiceprint_runtime
 from deskbot_server.utils.env import load_dotenv
@@ -36,9 +35,6 @@ def build_runtime() -> AppRuntime:
     bus_service = BusService()
     device_ws = DeviceWsService()
     device_ws.bind(bus_service=bus_service)
-    live_svc = LiveService()
-    live_svc.bind(device_ws)
-    device_ws.bind_live_service(live_svc)
     logger.info("[server] conversation: external Flecket/MOSS only; local ASR/LLM/TTS pipeline removed")
     camera_face_runtime = build_camera_face_runtime(config)
     CameraFaceService().configure(camera_face_runtime)

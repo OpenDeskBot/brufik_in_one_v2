@@ -41,10 +41,9 @@ async def media_list(request: Request, user: RequireUser):
     did = device(request, user)
     hub = DeviceWsService.instance()
     entry = hub._devices.get(did) if hub else None
-    session = entry.conversation_session if entry else None
-    media = getattr(session, "media", None)
+    media = entry.link.media if entry and entry.link else None
     return jsonify({"ok": True, "device_id": did, "assets": await asyncio.to_thread(store.list_assets, did),
-                    "capabilities": sorted(entry.capabilities) if entry else [], "online": bool(entry and entry.ws),
+                    "online": bool(entry and entry.ws and entry.link),
                     "can_stop": bool(media and media.can_stop), "playback": media.status if media else {"state": "idle"}})
 
 
@@ -111,10 +110,15 @@ async def media_control(request: Request, user: RequireUser):
                 raise ValueError("音量参数无效")
             result = await hub.rom_command(did, "volume", arguments)
         elif name in {"play_music", "show_image", "stop_media"}:
-            session = entry.conversation_session
-            if not callable(getattr(session, "media_tool", None)):
-                return jsonify({"ok": False, "error": "请先连接 Flecket 外部 Agent"}), 409
-            result = await session.media_tool(name, {**arguments, "speak": False})
+            if not entry.link:
+                return jsonify({"ok": False, "error": "设备未就绪"}), 409
+            media = entry.link.media
+            if name == "stop_media":
+                result = await media.stop()
+            elif name == "show_image":
+                result = await media.show_image(arguments.get("asset_id"), arguments.get("duration_ms", 5000))
+            else:
+                result = await media.start_music(arguments.get("asset_id"))
         else:
             raise ValueError("未知设备操作")
         return jsonify(result), 200 if result.get("ok") else 409

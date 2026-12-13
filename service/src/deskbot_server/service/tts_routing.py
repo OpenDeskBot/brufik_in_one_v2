@@ -2,7 +2,6 @@
 
 from __future__ import annotations
 
-
 from deskbot_server.client.registry import shared_client
 from deskbot_server.client.tts.doubao import DOUBAO_TTS_FIELDS, _is_masked_secret
 from deskbot_server.client.tts.doubao_phoneme import DoubaoPhonemeTtsAdapter

@@ -15,15 +15,16 @@
     </div>
     <div class="btngroup">
       <button :disabled="!!busyAction" class="btn" :class="d.device_id===current?'primary':'ghost'" @click="select(d)">[[ d.device_id===current?'当前':'切换' ]]</button>
-      <button :disabled="!!busyAction" class="btn ghost" @click="unbind(d)">解绑</button>
+      <button :disabled="!!busyAction" class="btn ghost" @click="unbind(d)">解绑并转赠</button>
       <button class="btn ghost" :disabled="!!busyAction" @click="openWipe(d)">清除数据</button>
     </div>
   </div>
   <div style="display:flex;gap:8px;margin-top:16px;max-width:560px;flex-wrap:wrap">
     <input class="tinput" v-model="newId" placeholder="设备 ID，例如 brfk_aabbccddeeff1234" @keyup.enter="bind">
+    <input class="tinput" v-model.trim="claimCode" inputmode="numeric" maxlength="8" placeholder="屏幕绑定码（未显示可留空）" @keyup.enter="bind">
     <button :disabled="!!busyAction" class="btn primary" @click="bind">＋ 绑定新设备</button>
   </div>
-  <p class="device-id-hint">设备开机联网后，屏幕上会显示它的 <code>device_id</code>；设备须在线才能绑定。</p>
+  <p class="device-id-hint">设备须在线。请填写设备 ID 和机身屏幕上的 8 位绑定码。绑定码有效期 5 分钟。</p>
   <section class="adv-panel">
     <h2>固件维护</h2>
     <p>将小歪通过 USB 接到运行后台的电脑，即可选择固件并烧录。</p>
@@ -44,7 +45,7 @@
 {% block scripts %}
 <script>
 const { createApp } = Vue;
-createApp({ delimiters:['[[',']]'], data(){return{devices:[],current:'',newId:'',msg:'',msgOk:true,wipeDevice:null,wipeError:''};},
+createApp({ delimiters:['[[',']]'], data(){return{devices:[],current:'',newId:'',claimCode:'',busyAction:false,msg:'',msgOk:true,wipeDevice:null,wipeError:''};},
   methods:{
     async load(){ const r=await (await fetch('/app/api/devices')).json(); if(r.ok){ this.devices=r.devices||[]; this.current=r.current_device_id||''; } else { this.msgOk=false; this.msg=r.error||'加载失败'; } },
     receiveDevices(event){ this.devices = event.detail.devices; this.current = event.detail.current_device_id; },
@@ -70,11 +71,23 @@ createApp({ delimiters:['[[',']]'], data(){return{devices:[],current:'',newId:''
     async bind(){
       const id=this.newId.trim();
       if(!id){ this.msgOk=false; this.msg='绑定失败：请输入 device_id'; return; }
-      const r=await (await fetch('/app/api/devices',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({device_id:id})})).json();
-      if(r.ok){ this.newId=''; this.msgOk=true; this.msg=r.message||'绑定成功'; await DeskbotUI.switchDevice(r.current_device_id||id); }
+      const r=await (await fetch('/app/api/devices',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({device_id:id,claim_code:this.claimCode})})).json();
+      if(r.ok){ this.newId=''; this.claimCode=''; this.msgOk=true; this.msg=r.message||'绑定成功'; await DeskbotUI.switchDevice(r.current_device_id||id); }
       else { this.msgOk=false; this.msg=r.error||'绑定失败'; }
     },
-    async unbind(d){ if(!confirm('确定解绑这台设备？')) return; const r=await (await fetch('/app/api/devices/'+encodeURIComponent(d.device_id),{method:'DELETE'})).json(); if(r.ok){ this.msgOk=true; this.msg='已解绑 '+d.device_id; if(d.device_id===DeskbotUI.device)await DeskbotUI.reloadDevice('');else this.load(); } else { this.msgOk=false; this.msg=r.error||'解绑失败'; } } },
+    async unbind(d){
+      if(!confirm('解绑并转赠 '+d.device_id+'？即使机器人离线，也会立即永久删除云端对话、记忆、人脸、声纹、提醒、媒体、个人密钥和设置。仅保留已登记的出厂授权。请另在机器人上恢复出厂设置以清除 Wi-Fi。')) return;
+      this.busyAction=true;
+      try {
+        const r=await (await fetch('/app/api/devices/'+encodeURIComponent(d.device_id)+'?transfer=1',{method:'DELETE'})).json();
+        if(!r.ok) throw new Error(r.error||'解绑失败');
+        this.msgOk=true;
+        this.msg='已解绑 '+d.device_id+'，接收人可在设备上线后使用屏幕绑定码绑定。';
+        if(d.device_id===DeskbotUI.device) await DeskbotUI.reloadDevice('');
+        else await this.load();
+      } catch(error){ this.msgOk=false; this.msg=error.message; }
+      finally { this.busyAction=false; }
+    } },
   mounted(){ window.addEventListener('deskbot:devices-loaded', this.receiveDevices); this.load(); },
   beforeUnmount(){ window.removeEventListener('deskbot:devices-loaded', this.receiveDevices); } }).mount('#app');
 </script>

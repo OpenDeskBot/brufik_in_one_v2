@@ -37,7 +37,7 @@ inline Result decode(JsonVariantConst root,const char* device_id,const char* boo
   if (!device_id || !*device_id || !face_package_data::integer(root["code"],0,0) ||
       !data.is<JsonObjectConst>() || !face_package_data::integer(data["schema"],2,2) ||
       !face_package_data::text(data["device_id"],80) || strcmp(data["device_id"],device_id) ||
-      strcmp(data["realtime"]["protocol"] | "","deskbot.pb.v2") ||
+      strcmp(data["realtime"]["protocol"] | "","deskbot.pb.v2.auth2") ||
       !endpoint(data["realtime"]["url"],base,true,out.stream_endpoint)) return Result::invalid_configuration;
   auto camera=data["camera"];
   if (!camera.isNull() && (!camera.is<JsonObjectConst>() ||

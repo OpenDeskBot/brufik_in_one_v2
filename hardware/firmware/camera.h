@@ -13,7 +13,7 @@ void camera_deinit();
 void task_setup_camera();
 
 /**
- * 条件满足时抓一帧 JPEG（含舵机/音量），打包为 u32be+json+bin。
+ * 条件满足时抓一帧 JPEG，直接交给相机连接。
  * @return true 时 *packed 由调用方 free。
  */
-bool camera_try_capture_packed(uint8_t** packed, size_t* packed_len);
+bool camera_try_capture_jpeg(uint8_t** packed, size_t* packed_len);
