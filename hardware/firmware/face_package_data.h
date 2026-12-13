@@ -87,10 +87,8 @@ inline bool validate(JsonVariantConst root) {
     }
   }
   auto lips=lib["lipsync"];
-  // Older cached/downloaded packs may still contain MFCC metadata. Accept their
-  // two mouth endpoints, but never require or interpret voice/vowel profiles.
-  if (!lips.is<JsonObjectConst>() || !text(lips["classifier"],32) ||
-      (strcmp(lips["classifier"],"rms-v1") && strcmp(lips["classifier"],"mfcc-vowel-v1")) ||
+  if (!lips.is<JsonObjectConst>() || lips.size()!=3 ||
+      !text(lips["classifier"],32) || strcmp(lips["classifier"],"rms-v1") ||
       !text(lips["closed_phoneme"],15) || !text(lips["open_phoneme"],15) ||
       find(lib["phonemes"],lips["closed_phoneme"]).isNull() ||
       find(lib["phonemes"],lips["open_phoneme"]).isNull()) return false;

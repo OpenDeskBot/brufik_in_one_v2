@@ -19,8 +19,6 @@ SHARED_CONFIG_NAMES = frozenset({"deskbot-face.json", "camera_face.json", LLM_SY
 
 # ``data/`` 下由框架占用的直接子目录：设备目录绝不能与之同名（否则整体删除会波及共享数据）。
 _RESERVED_DATA_DIRNAMES = frozenset({"global", "quest", "services", "test", "device"})
-# 历史遗留的设备数据目录 ``data/device/{device_id}/``（旧版录音/抓拍）。
-LEGACY_DEVICE_DIRNAME = "device"
 
 
 def _normalize_device_id(device_id: str | None) -> str:
@@ -68,14 +66,6 @@ def safe_device_data_dir(device_id: str) -> Path:
     ddir = device_data_dir(device_id)
     _assert_safe_delete_root(ddir, device_id)
     return ddir
-
-
-def legacy_device_data_dir(device_id: str) -> Path:
-    """历史遗留目录 ``data/device/{device_id}/``（旧版 ``audio/``、``capture/fr/``）。"""
-    did = _normalize_device_id(device_id)
-    if not did or not did.strip(".") or not _DEVICE_ID_SAFE.match(did) or did in _RESERVED_DATA_DIRNAMES:
-        raise ValueError(f"invalid device_id: {did!r}")
-    return DATA_DIR / LEGACY_DEVICE_DIRNAME / did
 
 
 def global_llm_system_path() -> Path:

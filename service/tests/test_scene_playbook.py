@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import pytest
+
 from deskbot_server.dao.scene_playbooks_store import (
     collect_missing_expression_scenes,
     find_playbook_by_name,
@@ -76,36 +78,16 @@ def test_combined_chunk_speech_servo_expr():
     assert phases[0]["anims"] == [{"anim": "happy", "ms": 1000}]
 
 
-def test_recorded_temporary_pose_preset_is_discarded():
-    pb = normalize_playbook(
-        {
-            "name": "recorded",
-            "chunks": [
-                {"id": "c1", "text": "", "servo": {"preset": "pose_x93_y88", "ms": 90}},
-                {"id": "c2", "text": "", "servo": {"preset": "center", "ms": 200}},
-            ],
-        }
-    )
-    assert len(pb["chunks"]) == 1
-    assert pb["chunks"][0]["servo"] == {"preset": "center", "ms": 200}
-    phase = playbook_to_phases(pb)[0]
-    assert phase["moves"] == [{"move": "center", "ms": 200}]
-
-
-def test_legacy_format_migrated_to_chunks():
-    pb = normalize_playbook(
-        {
-            "name": "legacy",
-            "text": "你好",
-            "speech_start_ms": 3000,
-            "servo_track": [{"id": "s1", "preset": "look_left", "ms": 500}],
-            "expr_track": [{"id": "e1", "scene": "happy", "ms": 800}],
-        }
-    )
-    assert len(pb["chunks"]) == 1
-    assert pb["chunks"][0]["servo"]["preset"] == "look_left"
-    assert pb["chunks"][0]["expr"]["scene"] == "happy"
-    assert playbook_collect_text(pb) == "你好"
+@pytest.mark.parametrize("entry", [
+    {"name": "old", "text": "你好"},
+    {"name": "old", "expr_track": [{"scene": "happy"}]},
+    {"name": "mixed", "chunks": [{"text": "hi"}], "servo_track": []},
+    {"id": "old", "chunks": [{"text": "hi"}]},
+    {"name": "old", "chunks": [{"expr": {"name": "happy"}}]},
+])
+def test_reject_old_playbooks(entry):
+    with pytest.raises(ValueError):
+        normalize_playbook(entry)
 
 
 def test_playbook_collect_text():
@@ -143,16 +125,8 @@ def test_collect_missing_servo_presets(tmp_path, monkeypatch):
     missing = sps.collect_missing_servo_presets(pb, device_id="dev1")
     assert missing == ["preset_custom"]
 
-    # 校验入口也必须兼容磁盘里的旧三轨格式；录制器临时预设会被丢弃，
-    # 不应继续作为缺失资源上报。
-    legacy = {
-        "name": "legacy_dance",
-        "servo_track": [
-            {"id": "s1", "preset": "pose_x93_y88", "ms": 90},
-            {"id": "s2", "preset": "preset_custom", "ms": 500},
-        ],
-    }
-    assert sps.collect_missing_servo_presets(legacy, device_id="dev1") == ["preset_custom"]
+    with pytest.raises(ValueError, match="chunks"):
+        sps.collect_missing_servo_presets({"name": "old", "servo_track": []}, device_id="dev1")
 
 
 def test_collect_missing_expression_scenes(monkeypatch):

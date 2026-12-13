@@ -49,6 +49,8 @@ class FacePackageTest(unittest.TestCase):
             lambda d: d["library"]["lipsync"].update(open_phoneme=None),
             lambda d: d["library"]["lipsync"].update(closed_phoneme=42),
             lambda d: d["library"]["lipsync"].update(classifier="unsupported"),
+            lambda d: d["library"]["lipsync"].update(classifier="mfcc-vowel-v1"),
+            lambda d: d["library"]["lipsync"].update(profiles=[]),
             lambda d: d["library"].update(lipsync=[]),
             lambda d: d["library"]["idle"]["clips"][0].update(anim_id="missing"),
             lambda d: d["library"]["idle"]["clips"][1]["servo"][0].update(x=1000),
@@ -81,12 +83,6 @@ inline void heap_caps_free(void* p){free(p);}
             updated = copy.deepcopy(package)
             updated["library"]["version"] = "0123456789abcdef"
             updated["library"]["lipsync"]["open_phoneme"] = "i"
-            # Old cached packages still load without usable voice calibration.
-            # Only the closed/open endpoints are consumed by the ROM now.
-            updated["library"]["lipsync"].update(
-                classifier="mfcc-vowel-v1", profiles=None,
-                feature="obsolete", vowels={"A": "missing"},
-            )
             (p / "updated.json").write_text(json.dumps(updated, ensure_ascii=False))
             (p / "test.cpp").write_text(r"""
 #include "face_package.h"

@@ -17,14 +17,14 @@ const images=manifest.builds[0].parts.map(p=>{
   data.set('/static/rom/0.0.7/'+p.path,bytes);
   return {...p,size:bytes.length,sha256:hash('sha256',bytes),md5:hash('md5',bytes)};
 });
-let did='brfk_0123456789ab', controller;
+let did='brfk_0123456789ab', version='0.0.7', controller;
 const key='04'+'a'.repeat(128), nonce='b'.repeat(64), signature='c'.repeat(128);
 const port={
   open(){
     this.readable=new ReadableStream({start(c){controller=c;}});
     this.writable=new WritableStream({write(value){
       const cmd=new TextDecoder().decode(value).trim();
-      const line={'usb_info':'DESKBOT_USB '+did+' '+key+' 0.0.7 0',
+      const line={'usb_info':'DESKBOT_USB '+did+' '+key+' '+version+' 0',
         ['usb_proof reset '+nonce]:'DESKBOT_PROOF '+did+' '+nonce+' '+signature,
         ['usb_reset '+nonce]:'DESKBOT_RESET_QUEUED '+did}[cmd];
       assert.ok(line);
@@ -68,7 +68,12 @@ new Function('window','fetch','crypto','bundle',source.replace(/await import\([^
   assert.equal(await link.proof('reset',id,nonce),signature);
   await link.reset(id,nonce);
   did='brfk_0123456789ab5678';
-  assert.equal((await link.identify()).device_id,did);
+  await assert.rejects(link.identify(),/USB 维护需要/);
+  did=id.device_id;
+  version='0.0.6';
+  await assert.rejects(link.identify(),/USB 维护需要/);
+  version='0.0.7';
+  await assert.rejects(link.flash('0.0.6',{version:'0.0.6',images}),/固件清单无效/);
   did='brfk_ff23456789ab';
   await assert.rejects(link.proof('reset',id,nonce),/设备已变化/);
   const invalid=structuredClone(images);
@@ -78,6 +83,9 @@ new Function('window','fetch','crypto','bundle',source.replace(/await import\([^
   const progress=[];
   const burn=(device=id.device_id)=>link.flash('0.0.7',{version:'0.0.7',images},(_,p)=>progress.push(p),device);
   await assert.rejects(burn('brfk_ff23456789ab'),/芯片与选中的设备不一致/);
+  assert.equal(written,false);
+  await link.open();
+  await assert.rejects(burn(''),/仅允许首次烧录空白板/);
   assert.equal(written,false);
   await link.open();
   board='other';

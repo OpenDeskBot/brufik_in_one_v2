@@ -41,27 +41,27 @@ def test_missing_device_id_is_rejected_before_upstream(monkeypatch):
     bridge.assert_not_awaited()
 
 
-def test_migration_preserves_external_profiles_and_credentials():
-    from deskbot_server.db.init_db import _migrate_devices_schema
+def test_startup_preserves_external_profiles_and_credentials():
+    from deskbot_server.db.init_db import init_database
 
     user_mapper.create("u", "migration-only@example.com", "unused", False)
     for provider in ("local", "flecket", "moss-live"):
         device_mapper.insert("pk-" + provider, provider, "u", provider)
         set_conversation(provider, provider, '{"flecket":{"api_key":"preserve-me"}}')
-    _migrate_devices_schema(init_engine())
-    _migrate_devices_schema(init_engine())
+    init_database()
+    init_database()
     for provider in ("local", "flecket", "moss-live"):
         row = get_conversation(provider)
-        assert row["conversation_provider"] == ("flecket" if provider == "local" else provider)
+        assert row["conversation_provider"] == provider
         assert row["conversation_param"] == '{"flecket":{"api_key":"preserve-me"}}'
     assert conversation_provider("missing") == "flecket"
     assert set(conversation_status("missing")["profiles"]) == {"flecket", "moss-live"}
 
 
-def test_remove_saved_roles_and_prompts_preserves_other_settings():
+def test_startup_leaves_unmanaged_columns_and_prompts_untouched():
     from sqlalchemy import inspect
 
-    from deskbot_server.db.init_db import _remove_conversation_roles
+    from deskbot_server.db.init_db import init_database
 
     engine = init_engine()
     user_mapper.create("u", "role-migration@example.com", "unused", False)
@@ -74,12 +74,12 @@ def test_remove_saved_roles_and_prompts_preserves_other_settings():
     with engine.begin() as conn:
         conn.exec_driver_sql("ALTER TABLE devices ADD COLUMN agent_roles TEXT")
         conn.exec_driver_sql("UPDATE devices SET agent_roles=?", ('[{"enabled":true,"prompt":"old role"}]',))
-    _remove_conversation_roles(engine)
-    _remove_conversation_roles(engine)
-    assert "agent_roles" not in {col["name"] for col in inspect(engine).get_columns("devices")}
+    init_database()
+    init_database()
+    assert "agent_roles" in {col["name"] for col in inspect(engine).get_columns("devices")}
     row = get_conversation("robot")
     assert row["conversation_provider"] == "moss-live"
-    assert json.loads(row["conversation_param"]) == retained
+    assert json.loads(row["conversation_param"]) == old
 
 
 def test_runtime_does_not_import_or_bind_local_voice_services(tmp_path, monkeypatch):

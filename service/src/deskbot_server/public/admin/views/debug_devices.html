@@ -4361,7 +4361,7 @@
           if (!fr || typeof fr !== "object") {
             return JSON.parse(JSON.stringify(EXPR_DEFAULT_ANIM.elements || {}));
           }
-          const els = fr.elements || (fr.anim && fr.anim.elements);
+          const els = fr.elements;
           if (els && typeof els === "object") {
             return JSON.parse(JSON.stringify(els));
           }

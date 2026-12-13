@@ -73,7 +73,7 @@ pytest -q tests/test_sop_contract.py tests/test_controller_auth.py
 
 设备身份独立于账号。解绑转赠清除私人数据与设置，保留公钥和已登记的出厂授权，接收人凭机身屏幕绑定码认领。单独清除数据保留账号归属。控制台及调试订阅都校验当前设备所有权，开发者身份不免除设备归属校验。记忆和档案等业务接口缺少设备范围时拒绝执行，按资源 ID 查询、修改和删除的 SQL 同时限定设备。
 
-旧库在启动时由 `db/device_ownership.py` 迁移，迁移规则和验证方法见[设备数据归属](device-ownership.md)。
+启动时检查已有表的列并创建缺失的表，数据库要求和验证方法见[设备数据归属](device-ownership.md)。
 
 ## 结构化记忆
 

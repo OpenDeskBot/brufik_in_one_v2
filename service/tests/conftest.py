@@ -11,7 +11,7 @@ __all__ = ["bind_device_online", "mark_device_online"]
 
 @pytest.fixture(autouse=True)
 def isolated_database(tmp_path, monkeypatch):
-    """所有测试默认使用独立库；专用迁移 fixture 可继续覆盖，禁止复用已删除的临时库。"""
+    """所有测试默认使用独立库；专用 fixture 可继续覆盖，禁止复用已删除的临时库。"""
     import shutil
 
     from deskbot_server.auth import flecket_provisioning

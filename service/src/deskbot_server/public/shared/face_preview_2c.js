@@ -174,7 +174,7 @@
     const frames = Array.isArray(s.frames) && s.frames.length ? s.frames : FALLBACK_SCENE.frames;
     const idx = Math.max(0, Math.min(Math.floor(num(frameIndex, 0)), frames.length - 1));
     const frame = frames[idx] || null;
-    const elements = frame && (frame.elements || (frame.anim && frame.anim.elements));
+    const elements = frame && frame.elements;
     return elements && typeof elements === "object" ? elements : FALLBACK_SCENE.frames[0].elements;
   }
 

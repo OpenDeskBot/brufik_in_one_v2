@@ -89,15 +89,17 @@ def _owner(email: str = "wipe@example.com"):
 
 def _seed_all_tables(device_id: str = DID) -> dict[str, int]:
     """为各表插入该设备的行，返回期望删除数。"""
-    from deskbot_server.dao import device_memory_mapper, device_profile_face_mapper, device_profile_voice_mapper
+    from deskbot_server.dao import device_profile_face_mapper, device_profile_voice_mapper
     from deskbot_server.dao import device_session_mapper as session_mapper
     from deskbot_server.db.models import _new_id
     from deskbot_server.service.device_identity_service import ensure_device_identity
     from deskbot_server.service.scheduled_task_service import create_scheduled_task
 
     ensure_device_identity(device_id)
-    device_memory_mapper.insert(device_id, "住处", "", "我住在北京")
-    device_memory_mapper.insert(device_id, "喜好", "", "喜欢猫")
+    from deskbot_server.service.memory_service import add_memory
+
+    add_memory("我住在北京", device_id=device_id)
+    add_memory("喜欢猫", device_id=device_id)
     device_profile_face_mapper.insert(device_id, "小明", "[0.1,0.2,0.3,0.4]", "embedding")
     device_profile_voice_mapper.insert(device_id, "小明", "[0.1,0.2,0.3,0.4]", "voice")
 
@@ -126,7 +128,7 @@ def _count(device_id: str) -> dict[str, int]:
     session = get_session()
     out = {}
     for label, sql in (
-        ("memory", "SELECT COUNT(*) FROM device_memory WHERE device_id = :d"),
+        ("memory", "SELECT COUNT(*) FROM memory_entry WHERE device_id = :d"),
         ("face_profiles", "SELECT COUNT(*) FROM device_profile_face WHERE device_id = :d"),
         ("voice_profiles", "SELECT COUNT(*) FROM device_profile_voice WHERE device_id = :d"),
         ("sessions", "SELECT COUNT(*) FROM device_session WHERE device_id = :d"),
@@ -177,9 +179,14 @@ def test_clear_device_data_refuses_traversal_without_touching_disk(temp_db, data
 # ─────────────────────── 全量清理 ───────────────────────
 
 
-def test_clear_device_data_removes_all_db_rows(temp_db, data_root):
-    expected = _seed_all_tables()
+def test_clear_device_data_removes_only_current_db_rows(temp_db, data_root):
+    from deskbot_server.db.engine import init_engine
     from deskbot_server.service.device_data_service import clear_device_data
+
+    expected = _seed_all_tables()
+    with init_engine().begin() as db:
+        db.exec_driver_sql("CREATE TABLE device_memory (device_id TEXT, text TEXT)")
+        db.exec_driver_sql("INSERT INTO device_memory VALUES (?, '历史记录')", (DID,))
 
     result = clear_device_data(DID)
 
@@ -187,6 +194,8 @@ def test_clear_device_data_removes_all_db_rows(temp_db, data_root):
     for label, want in expected.items():
         assert result["deleted"][label] == want, label
     assert _count(DID) == dict.fromkeys(expected, 0)
+    with init_engine().connect() as db:
+        assert db.exec_driver_sql("SELECT text FROM device_memory WHERE device_id=?", (DID,)).scalar_one() == "历史记录"
 
 
 def test_clear_device_data_wipes_and_reseeds_device_dir(temp_db, data_root):
@@ -197,14 +206,14 @@ def test_clear_device_data_wipes_and_reseeds_device_dir(temp_db, data_root):
 
     assert result["errors"] == []
     assert result["files"]["dir_removed"] is True
-    assert result["files"]["legacy_dir_removed"] is True
+    assert "legacy_dir_removed" not in result["files"]
 
     ddir = data_root / DID
     # 用户数据清空
     assert not (ddir / "user_info_小明.txt").exists()
     assert not (ddir / "done_list_小明_20260910.txt").exists()
     assert not (ddir / "miot").exists()
-    assert not (data_root / "device" / DID).exists()
+    assert (data_root / "device" / DID / "audio" / "req_bot.wav").read_bytes() == b"RIFF"
     # 重新播种：等于「刚绑定」的状态，而非空目录
     assert (ddir / "servo.json").read_text(encoding="utf-8") == '{"seed": true}'
     assert (ddir / "device_volume.json").is_file()
@@ -334,7 +343,7 @@ def test_clear_device_data_forbidden_for_other_users_device(temp_db, data_root):
     from deskbot_server.service.memory_service import list_memory_for_device
 
     assert _count(DID)["memory"] == 2
-    assert list_memory_for_device(DID) == []
+    assert len(list_memory_for_device(DID)) == 2
     assert (data_root / DID / "user_info_小明.txt").is_file()
 
 

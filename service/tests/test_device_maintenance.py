@@ -61,6 +61,7 @@ def test_page_and_rom(dev):
     assert dev.get("/api/pages/device-maintenance").json()["context"]["active_nav"] == "maintenance"
     assert dev.get("/static/device-usb.js").status_code == 200
     assert dev.get(BASE + "/rom/never-published").status_code == 400
+    assert dev.get(BASE + "/rom/0.0.6").status_code == 400
     releases = dev.get("/static/rom/index.json").json()
     assert "0.0.7" in {row["version"] for row in releases}
     manifest = dev.get(BASE + "/rom/0.0.7").json()
@@ -108,8 +109,9 @@ def test_upgrade_requires_separate_enrollment_and_claim(dev):
     new = dev.post(BASE + "/complete", json=signed(dev, pair, "enroll")).json()
     assert new["registered"] and new["awaiting_claim"] and not new["bound"]
     assert device_key._authorize(DID, "main", key)
-    previous = dev.post(BASE + "/inspect", json=old_data).json()
-    assert previous["registered"] and previous["bound"]
+    assert dev.post(BASE + "/inspect", json=old_data).status_code == 400
+    for action in ("reset", "unbind"):
+        assert dev.post(BASE + "/challenge", json=dict(old_data, action=action, binding="a" * 64)).status_code == 400
     with transaction() as tx:
         assert tx.query(Device).filter_by(device_id=old).one().display_name == "原设备"
         assert tx.get(DevicePolicy, old).factory_flecket == '{"model":"previous"}'

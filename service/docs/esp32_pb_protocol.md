@@ -109,7 +109,7 @@ hardware/.venv/bin/python hardware/scripts/enroll_device.py --port /dev/cu.usbmo
 ```
 
 - 默认连接本机 `http://127.0.0.1:9000`，优先读环境变量 `DESKBOT_FLECKET_PROVISIONING_TOKEN`，本机也可读 `service/.env`。使用 `--server https://服务域名` 时必须显式设置环境变量。工具不跟随重定向。
-- 工具以 115200 波特率发送 `device_key`。若还在配网，可在工具等待读取期间按复位键，开机时会输出 `DESKBOT_KEY <device_id> <public_key>`。
+- 工具以 115200 波特率发送 `usb_info`，读取 `DESKBOT_USB <device_id> <public_key> <version> <reset_pending>`。设备须运行 0.0.7 或更高版本，编号为 `brfk_` 加 12 位小写十六进制 MAC 地址。
 - 受信任的登记程序用 Bearer 凭证请求 `PUT /api/internal/devices/{device_id}/key`，JSON 仅传 `public_key`，内容为 `04` 加 X、Y 两个各 64 位小写十六进制坐标。首次登记不绑定账号，不覆盖设备资料，不配置模型密钥。相同公钥重复登记不打断连接。
 - 使用 `--revoke DEVICE_ID` 调用对应的 DELETE 接口。吊销或替换公钥会关闭当前进程中的设备连接。物理串口命令 `device_key_rotate` 会删除本机密钥并重启，之后要重新登记。普通升级请保留 NVS，擦除后需要重新登记公钥。
 - 生产使用 HTTPS/WSS。签名用于证明设备持有私钥，传输加密和服务端身份验证由 TLS 提供。私钥存放在 NVS，量产时应单独评估 Flash 加密和物理访问保护。多进程部署还需跨进程广播吊销事件。

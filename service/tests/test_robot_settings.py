@@ -284,21 +284,3 @@ def test_apply_face_unknown_mode_rejected(tmp_path, monkeypatch):
         assert "未知的 FACE 能力" in str(exc)
     else:
         raise AssertionError("expected CapabilityError")
-
-def test_idle_mode_migration_preserves_off_and_runs_once():
-    from sqlalchemy import create_engine, inspect
-
-    from deskbot_server.db.init_db import _migrate_devices_schema
-
-    engine = create_engine("sqlite://")
-    with engine.begin() as conn:
-        conn.exec_driver_sql("CREATE TABLE devices (device_id TEXT PRIMARY KEY, live_mode BOOLEAN NOT NULL)")
-        conn.exec_driver_sql("INSERT INTO devices VALUES ('a',0),('b',1)")
-    _migrate_devices_schema(engine)
-    with engine.begin() as conn:
-        assert "live_mode" not in {col["name"] for col in inspect(conn).get_columns("devices")}
-        assert conn.exec_driver_sql("SELECT idle_mode FROM devices ORDER BY device_id").scalars().all() == ["off", "full"]
-        conn.exec_driver_sql("UPDATE devices SET idle_mode='face' WHERE device_id='a'")
-    _migrate_devices_schema(engine)
-    with engine.connect() as conn:
-        assert conn.exec_driver_sql("SELECT idle_mode FROM devices WHERE device_id='a'").scalar() == "face"

@@ -3,12 +3,10 @@ from __future__ import annotations
 
 
 def normalize_lipsync(raw: dict, phonemes: set[str]) -> dict:
-    # Accept old saved documents, but never export voice calibration data.
-    allowed = {"classifier", "closed_phoneme", "open_phoneme", "feature", "vowels", "profiles",
-               "hold_ms", "min_confidence", "max_distance", "silence_db"}
+    allowed = {"classifier", "closed_phoneme", "open_phoneme"}
     if not isinstance(raw, dict) or set(raw) - allowed:
         raise ValueError("unsupported lipsync configuration")
-    if raw.get("classifier", "rms-v1") not in ("rms-v1", "mfcc-vowel-v1"):
+    if raw.get("classifier", "rms-v1") != "rms-v1":
         raise ValueError("unsupported lipsync classifier")
     out = {"classifier": "rms-v1",
            "closed_phoneme": raw.get("closed_phoneme", "sil"),

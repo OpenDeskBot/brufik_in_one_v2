@@ -9,6 +9,7 @@ from typing import Any
 
 from deskbot_server.constants import FACE_DESIGN_FILE
 from deskbot_server.dao.face_expr_scenes_store import normalize_design_scene
+from deskbot_server.model.lipsync_profile import normalize_lipsync
 from deskbot_server.pb.shapes import simplify_phoneme_key
 from deskbot_server.service.device_data_paths import resolve_json_path
 
@@ -39,19 +40,22 @@ def normalize_face_design_doc(raw: object) -> dict[str, Any]:
     if not isinstance(raw, dict):
         raise ValueError("face design must be a JSON object")
     phonemes_raw = raw.get("phonemes")
-    if phonemes_raw is None and isinstance(raw.get("phoneme_expressions"), list):
-        phonemes_raw = raw.get("phoneme_expressions")
     emotions_raw = raw.get("emotions")
-    if emotions_raw is None and isinstance(raw.get("emotion_expressions"), list):
-        emotions_raw = raw.get("emotion_expressions")
     if not isinstance(phonemes_raw, list) or not isinstance(emotions_raw, list):
         raise ValueError("face design requires phonemes[] and emotions[]")
-    return {
+    phonemes = [_normalize_expression(x) for x in phonemes_raw]
+    doc = {
         "name": str(raw.get("name") or "deskbot-face").strip(),
         "description": str(raw.get("description") or "").strip(),
-        "phonemes": [_normalize_expression(x) for x in phonemes_raw],
+        "phonemes": phonemes,
         "emotions": [_normalize_expression(x) for x in emotions_raw],
     }
+    if "lipsync" in raw:
+        keys = {key for expr in phonemes for key in expression_match_keys(expr)}
+        doc["lipsync"] = normalize_lipsync(raw["lipsync"], keys)
+    if "idle" in raw:
+        doc["idle"] = copy.deepcopy(raw["idle"])
+    return doc
 
 
 def load_face_design_file(*, seed_if_missing: bool = False, device_id: str | None = None) -> dict[str, Any] | None:
@@ -176,7 +180,7 @@ def pick_expression_elements(expr: dict[str, Any] | None, *, at_ms: int = 0) -> 
 
 
 def merged_emotion_expressions(doc: dict[str, Any] | None, *, device_id: str | None = None) -> list[dict[str, Any]]:
-    """专属库完整替换设备资源，旧全局设计继续补齐内置场景。"""
+    """专属库完整替换设备资源，默认全局设计补齐内置场景。"""
     from deskbot_server.dao.face_install_store import installed
 
     package = installed(device_id)
@@ -200,7 +204,7 @@ def merged_emotion_expressions(doc: dict[str, Any] | None, *, device_id: str | N
 
 
 def emotions_as_scenes(doc: dict[str, Any] | None, *, device_id: str | None = None) -> list[dict[str, Any]]:
-    """``emotions`` → ``face_expr_scenes`` 兼容列表（保留 alias 供查表）。"""
+    """``emotions`` → ``face_expr_scenes`` 列表（保留 alias 供查表）。"""
     if not isinstance(doc, dict):
         return []
     out: list[dict[str, Any]] = []

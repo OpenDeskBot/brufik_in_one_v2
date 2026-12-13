@@ -1,22 +1,21 @@
-"""设备归属：隔离、换绑、数据库约束及旧库迁移。"""
+"""设备归属：隔离、换绑、数据库约束。"""
 import asyncio
 from types import SimpleNamespace
 from unittest.mock import AsyncMock
 
 import pytest
-from sqlalchemy import CheckConstraint, Column, ForeignKeyConstraint, MetaData, String, UniqueConstraint, inspect, text
+from sqlalchemy import text
 from sqlalchemy.exc import IntegrityError
 
 from deskbot_server.dao import device_mapper
-from deskbot_server.db.device_ownership import DEVICE_DATA_TABLES, migrate_device_ownership
-from deskbot_server.db.engine import init_engine, reset_engine
+from deskbot_server.db.engine import init_engine
 from deskbot_server.db.models import Base, Device, ScheduledTask, User
 from deskbot_server.service import face_profile_service as face
 from deskbot_server.service import memory_service as memory
 from deskbot_server.service import scheduled_task_service as reminder
 from deskbot_server.service import session_service as sessions
 from deskbot_server.service import voice_profile_service as voice
-from deskbot_server.service.device_data_paths import legacy_device_data_dir, safe_device_data_dir
+from deskbot_server.service.device_data_paths import safe_device_data_dir
 from deskbot_server.service.device_identity_service import ensure_device_identity
 from deskbot_server.service.user_service import UserService
 from tests.device_bind_helpers import bind_device_online
@@ -106,10 +105,10 @@ def test_missing_device_scope_is_rejected(call):
         call()
 
 
-@pytest.mark.parametrize("table", DEVICE_DATA_TABLES)
+@pytest.mark.parametrize("table", ["memory_device_state", "device_profile_face", "device_profile_voice", "device_session", "scheduled_tasks"])
 def test_database_rejects_unregistered_device(table):
     values = {
-        "device_memory": dict(title="记忆", parent="", text="不能成为孤儿"),
+        "memory_device_state": {},
         "device_profile_face": dict(name="小明", descriptor="[]"),
         "device_profile_voice": dict(name="小明", descriptor="[]"),
         "device_session": dict(title="对话"),
@@ -152,9 +151,9 @@ def test_database_rejects_reminder_from_another_devices_session():
 def test_failed_cleanup_retains_ownership(monkeypatch):
     from deskbot_server.service import device_data_service
     svc, owner, _ = _accounts()
-    legacy = legacy_device_data_dir(DID)
-    legacy.mkdir(parents=True, exist_ok=True)
-    (legacy / "sample.txt").write_text("private")
+    current = safe_device_data_dir(DID)
+    current.mkdir(parents=True, exist_ok=True)
+    (current / "sample.txt").write_text("private")
     def fail(_):
         raise OSError("unavailable")
     with monkeypatch.context() as ctx:
@@ -163,66 +162,7 @@ def test_failed_cleanup_retains_ownership(monkeypatch):
             asyncio.run(svc.unbind_device(owner.id, DID))
     assert svc.user_owns_device(owner.id, DID)
     assert asyncio.run(svc.unbind_device(owner.id, DID))
-    assert not legacy.exists()
-
-
-def _legacy_engine(tmp_path):
-    reset_engine()
-    engine = init_engine(tmp_path / "legacy.db")
-    metadata = MetaData()
-    for table in Base.metadata.tables.values():
-        table.to_metadata(metadata)
-    for table in metadata.tables.values():
-        for constraint in list(table.constraints):
-            if isinstance(constraint, (ForeignKeyConstraint, CheckConstraint)) or (table.name == "device_session" and isinstance(constraint, UniqueConstraint)):
-                table.constraints.remove(constraint)
-    metadata.tables["devices"].c.owner_user_id.nullable = False
-    metadata.tables["devices"].append_column(Column("legacy_note", String, server_default="kept"))
-    metadata.create_all(engine)
-    with engine.begin() as conn:
-        conn.execute(text("CREATE INDEX legacy_note_index ON devices(legacy_note)"))
-        conn.execute(metadata.tables["users"].insert().values(id="owner", email="owner@example.com", password_hash="hash"))
-        conn.execute(metadata.tables["devices"].insert().values(id="pk", device_id=DID, owner_user_id="owner", volume=27))
-        conn.execute(metadata.tables["device_memory"].insert().values(device_id="unbound_device", title="旧记忆", text="保留"))
-    return engine, metadata
-
-
-def test_migrate_legacy_database_preserves_data_and_is_idempotent(tmp_path):
-    engine, metadata = _legacy_engine(tmp_path)
-    with engine.begin() as conn:
-        conn.execute(metadata.tables["scheduled_tasks"].insert().values(device_id=DID, description="旧提醒", next_run_at=reminder.cst_now(), session_id="deleted-session"))
-    migrate_device_ownership(engine)
-    migrate_device_ownership(engine)
-    with engine.connect() as conn:
-        assert conn.execute(text("SELECT owner_user_id,volume,legacy_note FROM devices WHERE device_id=:did"), dict(did=DID)).one() == ("owner", 27, "kept")
-        assert conn.execute(text("SELECT owner_user_id FROM devices WHERE device_id='unbound_device'")).one() == (None,)
-        assert conn.execute(text("SELECT text FROM device_memory")).scalar() == "保留"
-        assert conn.execute(text("SELECT session_id FROM scheduled_tasks")).scalar() is None
-        assert conn.exec_driver_sql("PRAGMA foreign_keys").scalar() == 1
-        assert not conn.exec_driver_sql("PRAGMA foreign_key_check").all()
-    assert "legacy_note_index" in {item["name"] for item in inspect(engine).get_indexes("devices")}
-    with pytest.raises(IntegrityError), engine.begin() as conn:
-        conn.execute(metadata.tables["device_memory"].insert().values(device_id="new_orphan", title="拒绝", text="孤儿"))
-
-
-@pytest.mark.parametrize("invalid", ["missing_device", "cross_device_session", "orphan_message"])
-def test_migration_rolls_back_ambiguous_legacy_data(tmp_path, invalid):
-    engine, metadata = _legacy_engine(tmp_path)
-    with engine.begin() as conn:
-        if invalid == "missing_device":
-            conn.execute(metadata.tables["device_memory"].insert().values(device_id="", title="未知", text="人工核实"))
-        elif invalid == "cross_device_session":
-            conn.execute(metadata.tables["device_session"].insert().values(id="other-session", device_id=OTHER))
-            conn.execute(metadata.tables["scheduled_tasks"].insert().values(device_id=DID, description="归属矛盾", next_run_at=reminder.cst_now(), session_id="other-session"))
-        else:
-            conn.execute(metadata.tables["device_session_message"].insert().values(session_id="missing", role="user", content="保留"))
-    with pytest.raises(RuntimeError, match="迁移中止"):
-        migrate_device_ownership(engine)
-    assert next(c for c in inspect(engine).get_columns("devices") if c["name"] == "owner_user_id")["nullable"] is False
-    with engine.connect() as conn:
-        assert conn.exec_driver_sql("SELECT COUNT(*) FROM device_memory").scalar() >= 1
-        assert not conn.exec_driver_sql("SELECT name FROM sqlite_master WHERE name LIKE '_ownership_new_%'").all()
-        assert conn.exec_driver_sql("PRAGMA foreign_keys").scalar() == 1
+    assert not (current / "sample.txt").exists()
 
 
 def test_open_subscriber_loses_access_after_unbinding():
@@ -316,7 +256,7 @@ def test_concurrent_claims_do_not_overwrite_another_owner():
     assert svc.get_device(DID).owner_user_id == winners[0]
 
 
-def test_legacy_json_import_registers_device_without_claiming_a_user(tmp_path, monkeypatch):
+def test_startup_ignores_legacy_files(tmp_path, monkeypatch):
     import json
 
     from deskbot_server.db.init_db import init_database
@@ -333,15 +273,14 @@ def test_legacy_json_import_registers_device_without_claiming_a_user(tmp_path, m
     monkeypatch.setattr(device_data_paths, "DATA_DIR", root)
     init_database()
     init_database()
-    assert device_mapper.get_by_device_id(DID).owner_user_id is None
-    assert memory.list_memory_for_device(DID) == []
+    assert device_mapper.get_by_device_id(DID) is None
     assert json.loads((device_dir/"user_memory.json").read_text())["entries"][0]["text"]=="旧设备记忆"
-    assert [profile["name"] for profile in face.list_face_profiles_summary(device_id=DID)] == ["小明"]
+    assert json.loads((device_dir / "face_profiles.json").read_text())["profiles"][0]["name"] == "小明"
     with init_engine().connect() as conn:
         assert not conn.exec_driver_sql("PRAGMA foreign_key_check").all()
 
 
-def test_database_upgrade_removes_only_retired_usage_tables(tmp_path, monkeypatch):
+def test_startup_leaves_unmanaged_tables_untouched(tmp_path, monkeypatch):
     from sqlalchemy import inspect
 
     from deskbot_server.db import init_database
@@ -364,9 +303,9 @@ def test_database_upgrade_removes_only_retired_usage_tables(tmp_path, monkeypatc
         owner = conn.exec_driver_sql("SELECT owner_user_id FROM devices WHERE device_id=?", (DID,)).scalar_one()
     for _ in range(2):
         init_database()
-        assert set(inspect(engine).get_table_names()) == tables | {"api_keys"}
+        assert set(inspect(engine).get_table_names()) == tables | {"api_keys"} | retired
         with engine.connect() as conn:
-            assert conn.exec_driver_sql("SELECT * FROM api_keys").one() == (1, "test-hash")
+            assert conn.exec_driver_sql("SELECT * FROM api_keys").one() == (1, "test-hash", 1, 500)
             assert conn.exec_driver_sql("SELECT owner_user_id, conversation_param FROM devices WHERE device_id=?",
                                         (DID,)).one() == (owner, '{"camera":true}')
             assert conn.exec_driver_sql("SELECT COUNT(*) FROM device_session WHERE device_id=?", (DID,)).scalar() > 0

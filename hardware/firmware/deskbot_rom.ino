@@ -56,8 +56,7 @@ void setup() {
    * 独立运行（无 USB）时同样只多等 3s，不影响正常功能。 */
   delay(3000);
   Serial.printf("DESKBOT_BOOT version=%s reset_reason=%d\n", VERSION, (int)esp_reset_reason());
-  if (identity_ready) device_identity_print();
-  else log_error("[BOOT] device key unavailable");
+  if (!identity_ready) log_error("[BOOT] device key unavailable");
   log_set_level(LOG_LEVEL_WARN);
   if (!setup_usb_bench()) { log_error("[USB] allocation failed"); return; }
   log_info("Initializing Deskbot...");

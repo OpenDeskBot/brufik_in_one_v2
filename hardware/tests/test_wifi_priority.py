@@ -116,6 +116,7 @@ inline void boot_guide_wifi_on_connected(const char*,const char*){}
 #include "wifi_provision_internal.h"
 #include "utils/nvs_config_utils.h"
 #include <cassert>
+#include <Preferences.h>
 String g_wifi_ssid,g_wifi_password;
 bool g_wifi_was_up=false;
 bool wifi_connect_saved_then_default(const char*,int);
@@ -136,8 +137,16 @@ int main(){
   nvs_device_factory_reset();
   assert(nvs_get_ap_offer_timeout_ms()==15000);
   nvs_wifi_clear();
+  Preferences old;
+  old.begin("deskbot_wifi",false);
+  old.putString("ssid","old-network");
+  old.putString("pass","old-password");
+  NvsWifiCredential probe[1];
+  assert(nvs_wifi_list(probe,1)==0);
   assert(!nvs_wifi_move("missing",1));
   assert(nvs_wifi_upsert("Strong","strong-pass"));
+  assert(old.getString("ssid")=="old-network" && old.getString("pass")=="old-password");
+  old.end();
   assert(nvs_wifi_upsert("Weak","weak-pass"));
   assert(nvs_wifi_upsert("Hidden","hidden-pass"));
   check_order("Hidden","Weak","Strong");

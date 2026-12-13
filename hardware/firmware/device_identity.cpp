@@ -97,10 +97,6 @@ bool device_identity_init() {
   return ok;
 }
 
-void device_identity_print() {
-  if (public_hex[0]) Serial.printf("DESKBOT_KEY %s %s\n", get_device_id(), public_hex);
-}
-
 void device_server_connected() {
   event.store(IdentityEvent::connected);
 }

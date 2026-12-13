@@ -1,15 +1,12 @@
 /* One selected port for identification, signed operations and flashing. No server-side serial access. */
 (() => {
-  // Recognize older boards for USB maintenance and upgrades. Never strip a signed ID.
-  const device = '(brfk_[0-9a-f]{12}(?:[0-9]{4})?)';
-  const key = device + ' (04[0-9a-f]{128})';
-  const current = new RegExp('^DESKBOT_USB ' + key + ' ([0-9.]+) ([01])$');
-  const legacy = new RegExp('^DESKBOT_KEY ' + key + '$');
+  const device = '(brfk_[0-9a-f]{12})';
+  const info = new RegExp('^DESKBOT_USB ' + device + ' (04[0-9a-f]{128}) ([0-9.]+) ([01])$');
   const digits = bytes => Array.from(bytes, x => x.toString(16).padStart(2,'0')).join('');
   const layouts = [[0,0x8000],[0x8000,0x9000],[0xe000,0x10000],[0x10000,0x700000]];
   const partitionHash = 'fa70da6fa131b6712338008a85ebc5a8815c3d3ad79d190a9939618182ffb1e8';
   async function imagesFor(version, manifest) {
-    if (manifest.version !== version || !/^\d+\.\d+\.\d+$/.test(version) || manifest.images?.length !== 4)
+    if (manifest.version !== version || !DeviceUSB.supports(version) || manifest.images?.length !== 4)
       throw Error('固件清单无效');
     return Promise.all(manifest.images.map(async (part, index) => {
       const [address, end] = layouts[index];
@@ -29,6 +26,11 @@
   }
 
   class DeviceUSB {
+    static supports(version) {
+      if (!/^\d+\.\d+\.\d+$/.test(version)) return false;
+      const [major,minor,patch] = version.split('.').map(Number);
+      return major > 0 || minor > 0 || patch >= 7;
+    }
     constructor(port, lost) {
       this.port = port;
       this.lost = lost;
@@ -83,21 +85,22 @@
             fn(value);
           };
           const fail = err => end(reject,err);
-          const timer = setTimeout(()=>fail(Error('串口响应超时')),timeout);
+          const timer = setTimeout(()=>fail(new DOMException('串口响应超时','TimeoutError')),timeout);
           this.pending = {pattern, ok:value=>end(resolve,value), fail};
           writer.write(new TextEncoder().encode(command+'\n')).catch(fail);
         });
       } finally { writer.releaseLock(); }
     }
     async identify() {
-      let match;
-      try { match = await this.exchange('usb_info',current,5500); }
+      let reply;
+      try { reply = await this.exchange('usb_info',/^DESKBOT_USB .+$/,5500); }
       catch (err) {
-        if (!this.reader) throw err;
-        try { match = await this.exchange('device_key',legacy,2000); }
-        catch (_) { if (!this.reader) throw err; return null; }
+        if (err.name === 'TimeoutError' && this.reader) return null;
+        throw err;
       }
-      return {device_id:match[1],public_key:match[2],version:match[3] || '',pending:match[4]==='1'};
+      const match = info.exec(reply[0]);
+      if (!match || !DeviceUSB.supports(match[3])) throw Error('USB 维护需要 ROM 0.0.7 及以上版本和有效的设备 ID');
+      return {device_id:match[1],public_key:match[2],version:match[3],pending:match[4]==='1'};
     }
     async proof(action,identity,nonce) {
       if (!/^[0-9a-f]{64}$/.test(nonce) || !['enroll','unbind','reset'].includes(action)) throw Error('维护请求无效');
@@ -133,13 +136,14 @@
         preflight=true;
         if (deviceId) {
           const mac = (await loader.chip.readMac(loader)).replaceAll(':','').toLowerCase();
-          if (mac !== deviceId.slice(5,17)) throw Error('芯片与选中的设备不一致，已停止烧录');
+          if ('brfk_' + mac !== deviceId) throw Error('芯片与选中的设备不一致，已停止烧录');
         }
         // Refuse a different on-board layout before the first write. A blank
         // board needs the boot images too. Existing v2 boards normally need only app0.
         const table = manifest.images[1];
         const installed = await loader.flashMd5sum(table.offset,table.size);
         const blank = installed === '988a096f6bee866b744ec2be0247ba9e'; // MD5 of 3072 erased bytes
+        if (!deviceId && !blank) throw Error('未识别当前 ROM，仅允许首次烧录空白板');
         if (!blank && installed !== table.md5) throw Error('设备分区布局不匹配，已停止烧录');
         const files = [];
         for (const [i,part] of manifest.images.entries()) {

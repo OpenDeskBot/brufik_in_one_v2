@@ -6,16 +6,17 @@ import pytest
 from deskbot_server.model.lipsync_profile import normalize_lipsync
 from deskbot_server.model.pb_seq import PbSeq
 
-def test_volume_only_defaults_and_legacy_templates_are_stripped():
+def test_volume_only_defaults_and_legacy_templates_are_rejected():
     expected = {'classifier': 'rms-v1', 'closed_phoneme': 'sil', 'open_phoneme': 'a'}
     names = {'sil', 'a'}
     assert normalize_lipsync({}, names) == expected
     assert normalize_lipsync(expected, names) == expected
     legacy = {'classifier': 'mfcc-vowel-v1', 'profiles': [{'id': 'old-voice'}],
               'feature': 'obsolete', 'vowels': {'A': 'missing'}, 'hold_ms': True}
-    assert normalize_lipsync(legacy, names) == expected
-    assert legacy['classifier'] == 'mfcc-vowel-v1'
-    assert normalize_lipsync(dict(legacy, open_phoneme='sil'), names)['open_phoneme'] == 'sil'
+    for config in (legacy, {"classifier": "mfcc-vowel-v1"}, {"profiles": []}):
+        with pytest.raises(ValueError, match="lipsync"):
+            normalize_lipsync(config, names)
+    assert normalize_lipsync(dict(expected, open_phoneme="sil"), names)["open_phoneme"] == "sil"
 
 
 @pytest.mark.parametrize('config', [None, [], {'unexpected': 1}, {'classifier': 'other'},

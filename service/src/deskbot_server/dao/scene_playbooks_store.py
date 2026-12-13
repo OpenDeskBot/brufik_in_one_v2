@@ -17,7 +17,6 @@ from deskbot_server.constants import SCENE_PLAYBOOKS_FILE
 from deskbot_server.service.device_data_paths import resolve_json_path
 
 _NAME_RE = re.compile(r"^[a-z][a-z0-9_]*$", re.I)
-_TEMP_POSE_PRESET_RE = re.compile(r"^pose_x-?\d+_y-?\d+$", re.I)
 _CLIP_MS_MIN = 40
 _CLIP_MS_MAX = 120_000
 
@@ -37,9 +36,9 @@ def _normalize_ms(raw: object, *, default: int = 500) -> int:
 def _normalize_expr_part(raw: object) -> dict[str, Any] | None:
     if not isinstance(raw, dict):
         return None
-    scene = str(raw.get("scene") or raw.get("name") or "").strip()
+    scene = str(raw.get("scene") or "").strip()
     if not scene:
-        return None
+        raise ValueError("expr.scene required")
     return {"scene": scene, "ms": _normalize_ms(raw.get("ms"))}
 
 
@@ -49,10 +48,6 @@ def _normalize_servo_part(raw: object) -> dict[str, Any] | None:
     preset = str(raw.get("preset") or "").strip()
     ms = _normalize_ms(raw.get("ms"))
     if preset:
-        # 早期录制器写出的 pose_x90_y88 只是临时 id，从未进入 servo.json。
-        # 它们既不是可维护的预设，也不应被猜测还原成真机动作，加载时直接丢弃。
-        if _TEMP_POSE_PRESET_RE.fullmatch(preset):
-            return None
         return {"preset": preset, "ms": ms}
     if raw.get("x") is not None or raw.get("y") is not None:
         try:
@@ -68,7 +63,7 @@ def _normalize_servo_part(raw: object) -> dict[str, Any] | None:
     return None
 
 
-def _normalize_chunk(raw: object) -> dict[str, Any] | None:
+def _normalize_chunk(raw: object) -> dict[str, Any]:
     if not isinstance(raw, dict):
         raise ValueError("chunk must be an object")
     cid = str(raw.get("id") or _new_clip_id()).strip() or _new_clip_id()
@@ -76,9 +71,6 @@ def _normalize_chunk(raw: object) -> dict[str, Any] | None:
     expr = _normalize_expr_part(raw.get("expr"))
     servo = _normalize_servo_part(raw.get("servo"))
     if not text and not expr and not servo:
-        servo_raw = raw.get("servo")
-        if isinstance(servo_raw, dict) and _TEMP_POSE_PRESET_RE.fullmatch(str(servo_raw.get("preset") or "").strip()):
-            return None
         raise ValueError("chunk needs text, expr or servo")
     out: dict[str, Any] = {"id": cid, "text": text}
     if expr:
@@ -88,50 +80,12 @@ def _normalize_chunk(raw: object) -> dict[str, Any] | None:
     return out
 
 
-def _legacy_to_chunks(raw: dict[str, Any]) -> list[dict[str, Any]]:
-    """旧三轨格式 → ``chunks``。
-
-    三条旧轨道表达的是并行时间线，不能按“全部舵机→全部表情→全部文本”串行
-    展开。旧数据没有显式开始时间，只能按轨道内序号对齐；数量不等时较长轨道
-    继续生成后续 chunk。这比旧实现保留了同序号动作/表情/口播的并发语义。
-    """
-    chunks: list[dict[str, Any]] = []
-    servo_track = [x for x in (raw.get("servo_track") or []) if isinstance(x, dict)]
-    expr_track = [x for x in (raw.get("expr_track") or []) if isinstance(x, dict)]
-    text_track = [x for x in (raw.get("text_track") or []) if isinstance(x, dict)]
-    legacy_text = str(raw.get("text") or "").strip()
-    count = max(len(servo_track), len(expr_track), len(text_track), 1 if legacy_text else 0)
-    for index in range(count):
-        servo_clip = servo_track[index] if index < len(servo_track) else None
-        expr_clip = expr_track[index] if index < len(expr_track) else None
-        text_clip = text_track[index] if index < len(text_track) else None
-        chunk: dict[str, Any] = {"id": _new_clip_id(), "text": ""}
-        if servo_clip is not None:
-            chunk["id"] = str(servo_clip.get("id") or chunk["id"])
-            servo = _normalize_servo_part(servo_clip)
-            if servo:
-                chunk["servo"] = servo
-        if expr_clip is not None:
-            if servo_clip is None:
-                chunk["id"] = str(expr_clip.get("id") or chunk["id"])
-            expr = _normalize_expr_part(expr_clip)
-            if expr:
-                chunk["expr"] = expr
-        if text_clip is not None:
-            if servo_clip is None and expr_clip is None:
-                chunk["id"] = str(text_clip.get("id") or chunk["id"])
-            chunk["text"] = str(text_clip.get("text") or "").strip()
-        elif index == 0 and legacy_text:
-            chunk["text"] = legacy_text
-        if chunk["text"] or chunk.get("servo") or chunk.get("expr"):
-            chunks.append(chunk)
-    return chunks
-
-
 def normalize_playbook(raw: object) -> dict[str, Any]:
     if not isinstance(raw, dict):
         raise ValueError("playbook must be an object")
-    name = str(raw.get("name") or raw.get("id") or "").strip()
+    if set(raw) - {"name", "title", "chunks"}:
+        raise ValueError("playbook only supports name, title and chunks")
+    name = str(raw.get("name") or "").strip()
     if not name:
         raise ValueError("name required")
     if not _NAME_RE.match(name):
@@ -139,13 +93,9 @@ def normalize_playbook(raw: object) -> dict[str, Any]:
     title = str(raw.get("title") or name).strip()
 
     chunks_raw = raw.get("chunks")
-    if isinstance(chunks_raw, list) and chunks_raw:
-        chunks = [chunk for c in chunks_raw if (chunk := _normalize_chunk(c)) is not None]
-    else:
-        chunks = _legacy_to_chunks(raw)
-    if not chunks:
+    if not isinstance(chunks_raw, list) or not chunks_raw:
         raise ValueError("playbook needs at least one chunk")
-
+    chunks = [_normalize_chunk(c) for c in chunks_raw]
     return {"name": name, "title": title, "chunks": chunks}
 
 
@@ -212,12 +162,7 @@ def collect_missing_servo_presets(
     rows = playbooks if isinstance(playbooks, list) else [playbooks]
     missing: set[str] = set()
     for raw in rows:
-        if not isinstance(raw, dict):
-            continue
-        try:
-            playbook = normalize_playbook(raw)
-        except ValueError:
-            continue
+        playbook = normalize_playbook(raw)
         for chunk in playbook.get("chunks") or []:
             if not isinstance(chunk, dict):
                 continue
@@ -246,12 +191,7 @@ def collect_missing_expression_scenes(
     rows = playbooks if isinstance(playbooks, list) else [playbooks]
     missing: set[str] = set()
     for raw in rows:
-        if not isinstance(raw, dict):
-            continue
-        try:
-            playbook = normalize_playbook(raw)
-        except ValueError:
-            continue
+        playbook = normalize_playbook(raw)
         for chunk in playbook.get("chunks") or []:
             if not isinstance(chunk, dict):
                 continue

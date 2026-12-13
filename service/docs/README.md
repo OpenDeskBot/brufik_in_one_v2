@@ -13,7 +13,7 @@
 | 调试 MOSS Live 的音频、回执和打断 | [MOSS Live 接入](moss-live-integration.md) |
 | 定位上游响应或机器人首声延迟 | [语音延迟排查](voice-latency.md) |
 | 维护应用生命周期、控制台和存储 | [服务端架构](ARCHITECTURE.md) |
-| 迁移数据库，排查设备绑定与数据归属 | [设备数据归属](device-ownership.md) |
+| 检查数据库结构、设备绑定与数据归属 | [设备数据归属](device-ownership.md) |
 | 验证设备帧格式、媒体和播放行为 | [本地联调工具](../tools/README.md) |
 
 ## 协议设计草案

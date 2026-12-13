@@ -4,7 +4,6 @@
 #include <WebSocketsClient.h>
 
 bool device_identity_init();
-void device_identity_print();
 bool device_identity_rotate();
 bool device_sign_hello(WebSocketsClient& client, JsonObjectConst offer, const char* channel);
 

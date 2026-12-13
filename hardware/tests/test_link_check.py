@@ -42,7 +42,7 @@ def test_reboot_or_reconnect_fails_even_after_handshake(line):
 
 def test_log_omits_identity_and_retains_panic():
     log = StringIO()
-    link.diagnostic(b"DESKBOT_KEY private-data", log)
+    link.diagnostic(b"DESKBOT_USB private-data", log)
     link.diagnostic(b"Backtrace: 0x1234", log)
     assert log.getvalue() == "Backtrace: 0x1234\n"
 

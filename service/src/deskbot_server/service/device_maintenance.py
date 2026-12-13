@@ -39,13 +39,9 @@ def set_strict(strict, user_id):
     return settings()
 
 
-# Older ROMs can still be identified, reset and unbound before an upgrade.
-_USB_ID = re.compile(auth.ROM_DEVICE_ID.pattern + r"(?:[0-9]{4})?")
-
-
 def identity(data):
     did, key = data.get("device_id"), data.get("public_key")
-    if not isinstance(did, str) or not _USB_ID.fullmatch(did):
+    if not isinstance(did, str) or not auth.ROM_DEVICE_ID.fullmatch(did):
         raise ValueError("设备编号无效")
     auth.public_key(key)
     return did, key
@@ -65,8 +61,6 @@ def inspect_device(did, key):
 def challenge(user_id, data):
     did, key = identity(data)
     op = data.get("action")
-    if op == "enroll" and not auth.ROM_DEVICE_ID.fullmatch(did):
-        raise ValueError("请先升级到 ROM 0.0.7 或更高版本，再使用新设备 ID 登记")
     if op not in ("enroll", "unbind", "reset"):
         raise ValueError("未知维护操作")
     binding = data.get("binding") if op == "unbind" else None

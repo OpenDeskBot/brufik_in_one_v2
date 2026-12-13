@@ -87,9 +87,7 @@ void executeCommand(String cmd) {
 }
 
 void executeFactoryCommand(String cmd) {
-  if (cmd == "device_key") {
-    device_identity_print();
-  } else if (cmd == "device_key_rotate") {
+  if (cmd == "device_key_rotate") {
     if (!device_identity_rotate()) log_error("[CMD] key rotation failed");
   } else if (cmd.startsWith("ws_url ")) {
     if (device_reset_pending()) return;

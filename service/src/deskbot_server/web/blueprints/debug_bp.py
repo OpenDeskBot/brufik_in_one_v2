@@ -913,7 +913,7 @@ def api_scene_playbooks_post(request: Request, user: RequireUser):
     payload = get_json(request, silent=True)
     cfg_path = resolve_json_path(SCENE_PLAYBOOKS_FILE, device_id)
     try:
-        rows = normalize_scene_playbooks(payload if payload is not None else [])
+        rows = normalize_scene_playbooks(payload)
         save_scene_playbooks_file(rows, device_id=device_id)
     except ValueError as exc:
         return jsonify({"ok": False, "error": str(exc), "t": time.time()}), 400

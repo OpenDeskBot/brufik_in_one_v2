@@ -10,7 +10,6 @@ from deskbot_server.dao.memory_store import device_guard
 from deskbot_server.db.models import (
     Device,
     DeviceKey,
-    DeviceMemory,
     DevicePolicy,
     DeviceProfileFace,
     DeviceProfileVoice,
@@ -75,7 +74,7 @@ def release(device_id, *, owner=None, request_id=None, verified_key=None, expect
         device.owner_user_id = device.claimed_at = None
         # SQLite cascades messages, identities, details and memories from their parents.
         for model in (ScheduledTask, DeviceSession, DeviceProfileFace, DeviceProfileVoice,
-                      DeviceMemory, MemoryPerson, MemoryDeviceState):
+                      MemoryPerson, MemoryDeviceState):
             tx.execute(delete(model).filter_by(device_id=did))
         tx.flush()
         # A failed filesystem operation must not make the device claimable.

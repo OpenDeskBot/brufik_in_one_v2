@@ -85,20 +85,19 @@ def test_environment_key_is_server_only(device, monkeypatch):
     assert "env-secret" not in get_conversation(device)["conversation_param"]
 
 
-def test_migration_keeps_existing_local_models_and_is_idempotent(tmp_path):
-    from deskbot_server.db.init_db import _migrate_devices_schema
+def test_startup_rejects_missing_columns_without_upgrading(tmp_path, monkeypatch):
+    from deskbot_server.db import init_db
 
     engine = create_engine("sqlite:///" + str(tmp_path / "old.db"))
     with engine.begin() as c:
         c.execute(text("CREATE TABLE devices (device_id TEXT, llm_provider TEXT, tts_provider TEXT)"))
         c.execute(text("INSERT INTO devices VALUES ('old','realtime','macos')"))
-    _migrate_devices_schema(engine)
-    _migrate_devices_schema(engine)
+    monkeypatch.setattr(init_db, "init_engine", lambda: engine)
+    with pytest.raises(RuntimeError, match="devices"):
+        init_db.init_database()
     with engine.connect() as c:
-        r = c.execute(
-            text("SELECT conversation_provider,conversation_param,llm_provider,tts_provider FROM devices")
-        ).one()
-        assert tuple(r) == ("flecket", None, "realtime", "macos")
+        assert tuple(c.execute(text("SELECT * FROM devices")).one()) == ("old", "realtime", "macos")
+        assert c.exec_driver_sql("SELECT name FROM sqlite_master WHERE type='table'").all() == [("devices",)]
     engine.dispose()
 
 

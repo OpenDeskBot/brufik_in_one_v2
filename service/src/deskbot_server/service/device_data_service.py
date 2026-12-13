@@ -19,7 +19,6 @@ import shutil
 from collections.abc import Callable
 from typing import Any
 
-from deskbot_server.dao import device_memory_mapper
 from deskbot_server.dao import device_session_mapper as session_mapper
 from deskbot_server.dao.memory_store import device_guard
 from deskbot_server.service import (
@@ -29,14 +28,14 @@ from deskbot_server.service import (
     scheduled_task_service,
     voice_profile_service,
 )
-from deskbot_server.service.device_data_paths import legacy_device_data_dir, safe_device_data_dir
+from deskbot_server.service.device_data_paths import safe_device_data_dir
 
 logger = logging.getLogger("deskbot-server")
 
 def _db_steps(device_id: str) -> list[tuple[str, Callable[[], int]]]:
     """按序执行的删库步骤；每步返回删除行数，目标不存在时返回 0（天然幂等）。"""
     return [
-        ("memory", lambda: memory_service.clear_memory(device_id) + device_memory_mapper.delete_by_device(device_id)),
+        ("memory", lambda: memory_service.clear_memory(device_id)),
         ("face_profiles", lambda: face_profile_service.delete_device_profiles(device_id)),
         ("voice_profiles", lambda: voice_profile_service.delete_device_profiles(device_id)),
         ("scheduled_tasks", lambda: scheduled_task_service.delete_scheduled_tasks_for_device(device_id)),
@@ -47,22 +46,18 @@ def _db_steps(device_id: str) -> list[tuple[str, Callable[[], int]]]:
 
 
 def _wipe_files(device_id: str) -> dict[str, Any]:
-    """删除设备目录与历史目录，随后重新播种（让善后状态等于「刚绑定」）。
+    """删除设备目录，随后重新播种（让善后状态等于「刚绑定」）。
 
     重新播种而非留空：绑定被保留、设备很可能在线并正在读 ``servo.json`` /
     ``scene_playbooks.json``，缺失时只会降级到硬编码默认值，与刚绑定时的状态
     有细微差异。``ensure_device_data_initialized`` 只复制不存在的文件，
     不会覆盖设备刚写入的值。
     """
-    out: dict[str, Any] = {"dir_removed": False, "legacy_dir_removed": False, "seeded": False}
+    out: dict[str, Any] = {"dir_removed": False, "seeded": False}
     target = safe_device_data_dir(device_id)  # 非法 id 在此抛 ValueError
     if target.is_dir() and not target.is_symlink():
         shutil.rmtree(target)
         out["dir_removed"] = True
-    legacy = legacy_device_data_dir(device_id)
-    if legacy.is_dir() and not legacy.is_symlink():
-        shutil.rmtree(legacy)
-        out["legacy_dir_removed"] = True
     out["seeded"] = bool(device_data_paths.ensure_device_data_initialized(device_id))
     return out
 
@@ -86,7 +81,7 @@ def _clear_device_data_locked(device_id: str) -> dict[str, Any]:
     did = str(device_id or "").strip()
     deleted: dict[str, int] = {}
     errors: list[str] = []
-    files: dict[str, Any] = {"dir_removed": False, "legacy_dir_removed": False, "seeded": False}
+    files: dict[str, Any] = {"dir_removed": False, "seeded": False}
 
     if not did:
         return {"deleted": deleted, "files": files, "errors": ["device_id 不能为空"]}

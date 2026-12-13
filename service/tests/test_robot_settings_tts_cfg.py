@@ -21,7 +21,7 @@ def temp_db(monkeypatch):
         monkeypatch.setenv("DESKBOT_DB_PATH", str(db_path))
         reset_engine()
         init_engine(db_path)
-        init_database()  # 含 _migrate_devices_schema（tts_provider / tts_param 列）
+        init_database()
         yield db_path
 
 

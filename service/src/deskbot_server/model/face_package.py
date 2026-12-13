@@ -7,8 +7,6 @@ import json
 import re
 from copy import deepcopy
 
-from deskbot_server.pb.shapes import parse_color_to_rgb565
-
 LAYERS = ("bg", "nose", "mouth", "eye_l", "eye_r", "extra")
 SHAPES = (
     "none",
@@ -64,10 +62,6 @@ def compile_editor_document(doc):
                         for primitive in primitives:
                             if not isinstance(primitive, dict):
                                 continue
-                            if "color" in primitive:
-                                legacy_color = primitive.pop("color")
-                                if primitive.get("c") is None:
-                                    primitive["c"] = parse_color_to_rgb565(legacy_color)
                             shape = primitive.get("shape")
                             if shape in ("hline", "vline"):
                                 primitive["shape"] = "rect"

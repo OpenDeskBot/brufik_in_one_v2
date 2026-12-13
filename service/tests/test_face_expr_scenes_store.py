@@ -93,3 +93,15 @@ def test_save_preserves_custom_scene_and_reload(design_file: Path):
 def test_normalize_rejects_invalid_name():
     with pytest.raises(ValueError, match="invalid name"):
         normalize_face_expr_scenes([{"name": "Bad-Name", "frames": [{"ms": 500, "elements": {}}]}])
+
+
+def test_reject_old_wrappers_and_frames(design_file):
+    from deskbot_server.dao.face_mouth_config_store import normalize_face_mouth_groups
+
+    before = design_file.read_bytes()
+    for value in ({"scenes": []}, {"items": []}, [{"name": "old", "frames": [{"anim": {"elements": {}}}]}]):
+        with pytest.raises(ValueError):
+            save_face_expr_scenes_file(value)
+    with pytest.raises(ValueError):
+        normalize_face_mouth_groups({"mouth_by_phoneme_groups": []})
+    assert design_file.read_bytes() == before

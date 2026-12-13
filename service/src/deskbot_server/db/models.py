@@ -153,26 +153,6 @@ class DeviceProfileVoice(Base):
     updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow)
 
 
-class DeviceMemory(Base):
-    """历史记忆表。新记忆不导入、不读写此表。"""
-
-    __tablename__ = "device_memory"
-    __table_args__ = (
-        UniqueConstraint("device_id", "title", name="uq_device_memory_device_title"),
-    )
-
-    id: Mapped[int] = mapped_column(Integer, primary_key=True, autoincrement=True)
-    device_id: Mapped[str] = mapped_column(
-        String(128), ForeignKey("devices.device_id", onupdate="CASCADE", ondelete="RESTRICT"), nullable=False, index=True
-    )
-    title: Mapped[str] = mapped_column(String(128), nullable=False)
-    parent: Mapped[str] = mapped_column(String(128), nullable=False, default="")
-    text: Mapped[str] = mapped_column(Text, nullable=False)
-    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow)
-    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow)
-    retrieved_at: Mapped[datetime | None] = mapped_column(DateTime(timezone=True), nullable=True)
-
-
 class DeviceSession(Base):
     """设备对话 Session 头。"""
 
@@ -204,8 +184,6 @@ class MemoryDeviceState(Base):
     __tablename__ = "memory_device_state"
     device_id: Mapped[str] = mapped_column(ForeignKey("devices.device_id", onupdate="CASCADE"), primary_key=True)
     epoch: Mapped[str] = mapped_column(default=_new_id)
-    # Compatibility only. Earlier databases require this non-null column. No data import.
-    migrated: Mapped[bool] = mapped_column(default=False)
     last_interaction: Mapped[float] = mapped_column(default=0.0)
     last_greeting: Mapped[float] = mapped_column(default=0.0)
     care_day: Mapped[str] = mapped_column(default="")

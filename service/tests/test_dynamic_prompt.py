@@ -4,13 +4,11 @@ from datetime import UTC, date, datetime, timedelta
 from unittest.mock import AsyncMock
 
 import pytest
-from sqlalchemy import create_engine
 
 from deskbot_server.client.flecket_live import FlecketLiveClient
 from deskbot_server.client.moss_live import MossLiveClient
 from deskbot_server.dao import device_mapper, user_mapper
 from deskbot_server.dao.conversation_mapper import get_conversation, set_conversation
-from deskbot_server.db.init_db import _migrate_devices_schema
 from deskbot_server.model import dynamic_prompt as dp
 from deskbot_server.model.dynamic_prompt import DynamicPrompt
 from deskbot_server.model.system_event import SystemEvent
@@ -70,23 +68,6 @@ def test_offline_registration_does_not_activate_and_transfer_does_not_restart():
     assert release("robot", owner="u")
     service.connected_provider("robot")
     assert get_conversation("robot")["activated_at"] == stamp
-
-
-def test_legacy_activation_uses_evidence_not_creation_or_later_ownership():
-    engine = create_engine("sqlite://")
-    with engine.begin() as db:
-        db.exec_driver_sql("CREATE TABLE devices (device_id TEXT, created_at TEXT, claimed_at TEXT, last_seen_at TEXT)")
-        db.exec_driver_sql("""INSERT INTO devices VALUES
-            ('new','2020-01-01',NULL,NULL),
-            ('known','2020-01-01','2026-11-10','2026-10-31'),
-            ('old','2020-01-01','2026-10-05',NULL)""")
-    _migrate_devices_schema(engine)
-    with engine.begin() as db:
-        db.exec_driver_sql("UPDATE devices SET claimed_at='2026-12-18'")
-    _migrate_devices_schema(engine)
-    with engine.connect() as db:
-        dates = dict(db.exec_driver_sql("SELECT device_id, date(activated_at) FROM devices").all())
-        assert dates == {"new": None, "known": "2026-10-31", "old": "2026-10-05"}
 
 
 @pytest.mark.parametrize("content", ["enabled: false", "enabled: true", "foo: [", "null"])

@@ -48,6 +48,8 @@ def maintenance_manifest(version):
     """Allow only published v2 images with the known NVS and FFat boundaries."""
     import hashlib
 
+    if not re.fullmatch(r"[0-9]+\.[0-9]+\.[0-9]+", version) or tuple(map(int, version.split("."))) < (0, 0, 7):
+        raise ValueError("USB 维护仅支持 ROM 0.0.7 及以上版本")
     release = next((r for r in published_releases() if r["version"] == version), None)
     if not release:
         raise ValueError("unknown release")

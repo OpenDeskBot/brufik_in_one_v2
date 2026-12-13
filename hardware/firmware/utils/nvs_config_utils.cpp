@@ -17,8 +17,6 @@ constexpr char kWsActiveKey[] = "ws_active";
 constexpr char kWsCountKey[] = "ws_cnt";
 
 constexpr char kWifiCountKey[] = "cnt";
-constexpr char kLegacySsidKey[] = "ssid";
-constexpr char kLegacyPassKey[] = "pass";
 
 char s_ws_active_id[8] = "builtin";
 bool s_ws_active_cached = false;
@@ -88,22 +86,6 @@ void ws_refresh_active_cache() {
   ws_cache_active_id(active.c_str());
 }
 
-void migrate_legacy_wifi_prefs(Preferences& prefs) {
-  if (!prefs.isKey(kLegacySsidKey)) {
-    return;
-  }
-  String old_ssid = prefs.getString(kLegacySsidKey, "");
-  String old_pass = prefs.getString(kLegacyPassKey, "");
-  old_ssid.trim();
-  if (old_ssid.length() > 0 && prefs.getUChar(kWifiCountKey, 0) == 0) {
-    prefs.putString("s0", old_ssid);
-    prefs.putString("p0", old_pass);
-    prefs.putUChar(kWifiCountKey, 1);
-  }
-  prefs.remove(kLegacySsidKey);
-  prefs.remove(kLegacyPassKey);
-}
-
 bool persist_wifi_list(const NvsWifiCredential* list, int count) {
   if (list == nullptr || count < 0) {
     return false;
@@ -116,7 +98,6 @@ bool persist_wifi_list(const NvsWifiCredential* list, int count) {
   if (!prefs.begin(kWifiPrefsNs, false)) {
     return false;
   }
-  migrate_legacy_wifi_prefs(prefs);
   prefs.putUChar(kWifiCountKey, (uint8_t)count);
   for (int i = 0; i < count; ++i) {
     char key_s[4];
@@ -402,10 +383,9 @@ int nvs_wifi_list(NvsWifiCredential* out, int max_out) {
     return 0;
   }
   Preferences prefs;
-  if (!prefs.begin(kWifiPrefsNs, false)) {
+  if (!prefs.begin(kWifiPrefsNs, true)) {
     return 0;
   }
-  migrate_legacy_wifi_prefs(prefs);
   int n = prefs.getUChar(kWifiCountKey, 0);
   if (n > NVS_MAX_SAVED_WIFI) {
     n = NVS_MAX_SAVED_WIFI;

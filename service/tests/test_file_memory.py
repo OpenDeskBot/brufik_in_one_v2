@@ -229,12 +229,14 @@ def test_moss_refresh_uses_same_turn_speaker_and_private_snapshot(monkeypatch):
 
 
 def test_old_memory_stays_out_of_runtime_across_restarts():
-    from deskbot_server.dao import device_memory_mapper as old
+    from deskbot_server.db.engine import init_engine
     from deskbot_server.db.init_db import init_database
     from deskbot_server.service.device_identity_service import ensure_device_identity
 
     ensure_device_identity("robot")
-    old.insert("robot", "a", "", "旧资料")
+    with init_engine().begin() as db:
+        db.exec_driver_sql("CREATE TABLE device_memory (device_id TEXT, text TEXT)")
+        db.exec_driver_sql("INSERT INTO device_memory VALUES ('robot', '旧资料')")
     root = device_data_paths.DATA_DIR / "robot"
     (root / "memory").mkdir(parents=True, exist_ok=True)
     for path in ["user_memory.json", "memory/person_A.txt", "memory/chat_20261211.txt", "memory/_memory_state.json"]:
@@ -244,7 +246,8 @@ def test_old_memory_stays_out_of_runtime_across_restarts():
         init_database()
         memory.preload("robot")
         assert memory.list_memory_for_device("robot") == []
-        assert old.list_by_device("robot")[0].text == "旧资料"
+        with init_engine().connect() as db:
+            assert db.exec_driver_sql("SELECT text FROM device_memory").scalar_one() == "旧资料"
         assert all(f.read_text() == "旧资料，禁止解析和修改" for f in root.rglob("*") if f.is_file())
 
 

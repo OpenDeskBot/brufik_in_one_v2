@@ -4,6 +4,8 @@ from __future__ import annotations
 
 import json
 
+import pytest
+
 from deskbot_server.dao.face_design_store import (
     find_emotion_expression,
     find_phoneme_expression,
@@ -50,11 +52,16 @@ def test_find_emotion_expression_resolves_builtin():
     assert angry["title"] == "生气"
 
 
-def test_normalize_legacy_field_names():
+def test_reject_legacy_field_names():
+    with pytest.raises(ValueError, match="phonemes"):
+        normalize_face_design_doc({"phoneme_expressions": [], "emotion_expressions": []})
+
+
+def test_normalize_current_expression_aliases():
     doc = normalize_face_design_doc(
         {
             "name": "test",
-            "phoneme_expressions": [
+            "phonemes": [
                 {
                     "name": "a",
                     "alias": ["AA"],
@@ -64,7 +71,7 @@ def test_normalize_legacy_field_names():
                     ],
                 }
             ],
-            "emotion_expressions": [
+            "emotions": [
                 {
                     "name": "idle",
                     "alias": ["default"],
@@ -158,3 +165,16 @@ def test_resolve_face_design_path_uses_global(tmp_path, monkeypatch):
     from deskbot_server.dao.face_design_store import resolve_face_design_path
 
     assert resolve_face_design_path(device_id="dev1") == str(global_path)
+
+
+def test_current_template_preserves_idle_and_lipsync():
+    from deskbot_server.dao.face_design_store import resolve_face_design_path
+
+    with open(resolve_face_design_path(), encoding="utf-8") as f:
+        source = json.load(f)
+    doc = normalize_face_design_doc(source)
+    assert doc["idle"] == source["idle"]
+    assert doc["lipsync"] == source["lipsync"]
+    source["lipsync"]["classifier"] = "mfcc-vowel-v1"
+    with pytest.raises(ValueError, match="lipsync"):
+        normalize_face_design_doc(source)

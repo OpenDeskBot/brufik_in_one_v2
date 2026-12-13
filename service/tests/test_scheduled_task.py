@@ -169,53 +169,6 @@ def test_claim_due_tasks_lookback_window(temp_db):
     assert claimed[0]["description"] == "刚到期"
 
 
-def test_migrate_legacy_run_at_column(temp_db, monkeypatch):
-    from sqlalchemy import inspect, text
-
-    from deskbot_server.db.engine import init_engine
-    from deskbot_server.db.init_db import _migrate_scheduled_tasks_drop_legacy_run_at
-    from deskbot_server.service.scheduled_task_service import create_scheduled_task
-
-    engine = init_engine(temp_db)
-    with engine.begin() as conn:
-        conn.execute(text("DROP TABLE IF EXISTS scheduled_tasks"))
-        conn.execute(
-            text(
-                """
-                CREATE TABLE scheduled_tasks (
-                    id VARCHAR(36) NOT NULL PRIMARY KEY,
-                    device_id VARCHAR(128) NOT NULL,
-                    description TEXT NOT NULL,
-                    run_at DATETIME NOT NULL,
-                    status VARCHAR(16) NOT NULL,
-                    result_summary TEXT,
-                    created_at DATETIME NOT NULL,
-                    executed_at DATETIME
-                )
-                """
-            )
-        )
-        conn.execute(
-            text(
-                """
-                INSERT INTO scheduled_tasks (
-                    id, device_id, description, run_at, status, created_at
-                ) VALUES (
-                    'legacy1', 'deskbot_a', '旧任务', '2026-06-12 09:00:00', 'active', '2026-06-12 08:00:00'
-                )
-                """
-            )
-        )
-
-    _migrate_scheduled_tasks_drop_legacy_run_at(engine)
-    cols = {c["name"] for c in inspect(engine).get_columns("scheduled_tasks")}
-    assert "run_at" not in cols
-    assert "next_run_at" in cols
-
-    row = create_scheduled_task("deskbot_a", "提醒喝水", cron="44 15 12 6 *", task_kind="once")
-    assert row["description"] == "提醒喝水"
-
-
 def test_scheduled_reminder_tts_helpers():
     from deskbot_server.service.application.chat_flow import (
         _scheduled_reminder_tts,
@@ -285,21 +238,3 @@ def test_missed_window_distinguishes_delivery_failure_from_expiry(temp_db, monke
         now += timedelta(minutes=10)
         assert tasks.expire_overdue_active_tasks() == 1
         assert tasks.get_scheduled_task(task["id"], device_id="robot")["last_outcome"] == "expired"
-
-
-def test_migrate_historical_reminder_results(temp_db):
-    from deskbot_server.db.engine import init_engine
-    from deskbot_server.db.init_db import _migrate_scheduled_tasks_schema
-    from deskbot_server.service import scheduled_task_service as tasks
-
-    engine = init_engine(temp_db)
-    for reason in ("超过执行窗口未执行", "设备播报失败"):
-        row = tasks.create_scheduled_task("robot", reason, delay_seconds=10)
-        tasks.finish_scheduled_task(row["id"], ok=False, summary=reason)
-    with engine.begin() as conn:
-        conn.exec_driver_sql("ALTER TABLE scheduled_tasks DROP COLUMN last_outcome")
-    _migrate_scheduled_tasks_schema(engine)
-    for row in tasks.list_scheduled_tasks_for_device("robot"):
-        expected = "expired" if row["description"] == "超过执行窗口未执行" else "failed"
-        assert row["status"] == row["last_outcome"] == expected
-        assert not row["enabled"]

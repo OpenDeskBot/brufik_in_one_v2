@@ -52,12 +52,11 @@
   <template v-if="connected">
    <div class="box-usb">
     <template v-if="identity">
-     <strong>[[ identity.device_id ]] · ROM [[ identity.version || '旧版' ]]</strong>
+     <strong>[[ identity.device_id ]] · ROM [[ identity.version ]]</strong>
      <p v-if="state">公钥指纹 [[ state.fingerprint ]] · [[ state.conflict?'公钥冲突':state.registered?'已认证':'未认证' ]] · [[ state.bound?'已绑定':state.awaiting_claim?'待认领':'未绑定' ]]</p>
     </template>
     <p v-if="identity?.pending" class="warn-usb">设备有未完成的重置，完成后请重新读取。</p>
-    <p v-else-if="!identity?.version">未读到 USB 维护协议。请等待启动后重新读取，或先烧录 0.0.7 及以上版本，再重新连接。</p>
-    <p v-if="identity?.device_id.length===21" class="warn-usb">旧版 ID。升级到 0.0.7 及以上版本后，请重新读取、登记和绑定新 ID。旧数据和模型授权不会迁移。</p>
+    <p v-else-if="!identity">未识别设备。请等待启动后重新读取。USB 维护要求 ROM 0.0.7 及以上版本，未识别时只能首次烧录空白板。</p>
     <p v-if="state?.conflict" class="warn-usb">公钥与本站记录不符，已禁止覆盖原公钥和解绑。请核对设备。</p>
    </div>
    <div class="row-usb" style="margin-top:18px">
@@ -69,7 +68,7 @@
    </div>
    <div class="row-usb">
     <div><h3>设备认证</h3><p>验证机身签名并登记公钥。新设备仍需用户配对认领。</p></div>
-    <button class="btn ghost" :disabled="!ready || identity.device_id.length!==17 || state.registered || state.conflict" @click="perform('enroll')">[[ state?.registered?'已认证':'添加为认证设备' ]]</button>
+    <button class="btn ghost" :disabled="!ready || state.registered || state.conflict" @click="perform('enroll')">[[ state?.registered?'已认证':'添加为认证设备' ]]</button>
    </div>
    <div class="row-usb">
     <div><h3>恢复出厂设置</h3><p>清除机身 Wi-Fi、自定义服务器和表情缓存，保留设备 ID、密钥、账号绑定及云端数据。</p></div>
@@ -116,7 +115,7 @@
     mounted(){this.run(async()=>{
       this.policy=await api();
       const r=await fetch('/static/rom/index.json',{cache:'no-store'});
-      this.versions=(await r.json()).map(v=>v.version).filter(v=>/^\d+\.\d+\.\d+$/.test(v));
+      this.versions=(await r.json()).map(v=>v.version).filter(DeskbotUSB.supports);
       this.version=this.versions[0]||'';
       if(!this.version) throw Error('当前没有已发布的 ROM');
     });},
@@ -175,12 +174,13 @@
       refresh(){return this.run(()=>this.readIdentity());},
       async readIdentity(){
         this.identity=this.state=null;this.note='正在读取设备信息…';
-        const id=await link.identify();
+        let id;
+        try {id=await link.identify();}
+        finally {this.note='';}
         if(id && this.connected){
           this.identity=id;
           this.state=await api('/inspect',id);
         }
-        this.note='';
       },
       perform(action){
         if(!this.ready)return;
@@ -210,7 +210,7 @@
       },
       flash(){
         const v=this.version,usb=link;
-        const target=this.identity?.device_id || '未识别身份的串口设备';
+        const target=this.identity?.device_id || '仅限空白板首次烧录';
         this.ask('烧录 ROM '+v,target+' · 请确认连接的是小歪 v2。烧录期间请勿离开页面或拔线。',async()=>{
           if(!usb || usb!==link)throw Error('设备已断开');
           this.note='正在下载并校验 ROM…';

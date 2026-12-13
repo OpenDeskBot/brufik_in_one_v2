@@ -132,13 +132,10 @@ def builtin_emotion_scenes() -> list[dict[str, Any]]:
 
 
 def _extract_frame_elements(raw: dict[str, Any]) -> dict[str, Any]:
-    els = raw.get("elements")
-    if isinstance(els, dict):
-        return copy.deepcopy(els)
-    anim = raw.get("anim")
-    if isinstance(anim, dict) and isinstance(anim.get("elements"), dict):
-        return copy.deepcopy(anim["elements"])
-    raise ValueError("frame.elements required (legacy frame.anim.elements also accepted)")
+    elements = raw.get("elements")
+    if not isinstance(elements, dict):
+        raise ValueError("frame.elements required")
+    return copy.deepcopy(elements)
 
 
 def _normalize_design_frame(raw: object) -> dict[str, Any]:
@@ -150,18 +147,21 @@ def _normalize_design_frame(raw: object) -> dict[str, Any]:
         raise ValueError("frame.ms must be int") from exc
     ms = max(_FRAME_MS_MIN, min(_FRAME_MS_MAX, ms))
     elements = _extract_frame_elements(raw)
+    for layer in elements.values():
+        if isinstance(layer, list) and any(isinstance(p, dict) and "color" in p for p in layer):
+            raise ValueError("use c for RGB565 colors")
     return {"ms": ms, "elements": elements}
 
 
 def normalize_design_scene(raw: object) -> dict[str, Any]:
     if not isinstance(raw, dict):
         raise ValueError("scene entry must be an object")
-    name = str(raw.get("name") or raw.get("id") or "").strip()
+    name = str(raw.get("name") or "").strip()
     if not name:
         raise ValueError("name required")
     if not _NAME_RE.match(name):
         raise ValueError(f"invalid name {name!r} (use [a-z0-9_])")
-    title = str(raw.get("title") or raw.get("title_zh") or name).strip()
+    title = str(raw.get("title") or name).strip()
     frames_raw = raw.get("frames")
     if not isinstance(frames_raw, list) or not frames_raw:
         raise ValueError(f"scene {name!r} requires non-empty frames[]")
@@ -170,24 +170,9 @@ def normalize_design_scene(raw: object) -> dict[str, Any]:
 
 
 def normalize_face_expr_scenes(raw: object) -> list[dict[str, Any]]:
-    if isinstance(raw, list):
-        items = raw
-    elif isinstance(raw, dict):
-        inner = raw.get("scenes")
-        if isinstance(inner, list):
-            items = inner
-        elif isinstance(inner, dict):
-            items = []
-            for k, v in inner.items():
-                if isinstance(v, dict):
-                    items.append({**v, "name": k})
-                else:
-                    items.append({"name": k, "frames": v})
-        else:
-            items = raw.get("items") if isinstance(raw.get("items"), list) else []
-    else:
+    if not isinstance(raw, list):
         raise ValueError("body must be a JSON array")
-    return [normalize_design_scene(x) for x in items]
+    return [normalize_design_scene(x) for x in raw]
 
 
 def load_face_expr_scenes_file(

@@ -78,16 +78,9 @@ def collapse_simplified_groups(groups: list[Any]) -> list[dict[str, Any]]:
 
 
 def normalize_face_mouth_groups(raw: object) -> list[dict[str, Any]]:
-    """接受顶层数组，或旧版 ``{ mouth_by_phoneme_groups: [...] }``。"""
-    groups_raw: list[Any]
-    if isinstance(raw, list):
-        groups_raw = raw
-    elif isinstance(raw, dict):
-        inner = raw.get("mouth_by_phoneme_groups")
-        groups_raw = inner if isinstance(inner, list) else []
-    else:
-        raise ValueError("body must be a JSON array or legacy object with mouth_by_phoneme_groups")
-    return [_normalize_group(g) for g in groups_raw]
+    if not isinstance(raw, list):
+        raise ValueError("body must be a JSON array")
+    return [_normalize_group(g) for g in raw]
 
 
 def load_face_mouth_cfg_file(

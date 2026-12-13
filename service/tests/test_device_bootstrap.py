@@ -126,16 +126,14 @@ def test_package_version_includes_idle_and_mouth_mapping_and_is_deterministic():
         compile_document(doc)
 
 
-def test_legacy_voice_templates_do_not_change_exported_package_or_version():
+def test_reject_legacy_voice_templates():
     doc = json.loads((global_config_dir() / "deskbot-face.json").read_text())
-    expected = compile_document(doc)
     doc["lipsync"].update(
         classifier="mfcc-vowel-v1", feature="obsolete", profiles=[{"id": "unused"}],
         vowels={"A": "missing"}, hold_ms=40, min_confidence=.08,
     )
-    migrated = compile_document(doc)
-    assert migrated["lipsync"]["classifier"] == "rms-v1"
-    assert encode_package(migrated) == encode_package(expected)
+    with pytest.raises(ValueError, match="lipsync"):
+        compile_document(doc)
 
 
 def test_editor_hidden_layers_and_axis_lines_export_identically_over_http_and_build(client, tmp_path):
