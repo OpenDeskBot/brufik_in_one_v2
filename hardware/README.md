@@ -14,7 +14,7 @@
 
 Run `./hardware/release_rom.py` from the repository root on Linux or macOS. Releases start at `0.0.1`. Each release increments the highest patch number in `hardware/releases/deskbot-v2/`. Commit the new version directory (manifest and four flash images) together with `hardware/firmware/utils/rom_version.h`. Ordinary builds and USB uploads retain the current version. The service discovers releases from this directory at request time.
 
-Self-hosted servers automatically enroll new devices on their first signed connection. Enter the pairing code shown on the device. Existing devices and strict deployments require [USB enrollment](../service/docs/esp32_pb_protocol.md#3-设备登记与升级). Preserve NVS on upgrades.
+In normal mode, new devices can chat without account binding or enrollment once the server has model access. To bind, request a code in My Devices and enter the six digits on the screen within one minute. Strict deployments require [USB enrollment](../service/docs/esp32_pb_protocol.md#3-设备登记与升级). Preserve NVS on upgrades.
 
 ## Toolchain
 

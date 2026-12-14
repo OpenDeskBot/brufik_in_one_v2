@@ -43,7 +43,12 @@ def test_offline_provisioning_survives_first_connection_and_claim(api_client, mo
         assert api_client.put(path, headers=AUTH, json=BODY).status_code == 200
 
         api_client.portal.call(hub.register, NEW_DEVICE, AsyncMock())
-        claimed = UserService().bind_device("owner", NEW_DEVICE)
+        import pytest
+        from tests.device_bind_helpers import pairing_for
+        with pytest.raises(ValueError, match="验证码"):
+            UserService().bind_device("owner", NEW_DEVICE)
+        with pairing_for("owner", NEW_DEVICE) as code:
+            claimed = UserService().bind_device("owner", NEW_DEVICE, claim_code=code)
         assert claimed.id == device.id and claimed.owner_user_id == "owner"
         config = service.flecket_config(NEW_DEVICE)
         assert config.device_id == NEW_DEVICE and config.api_key == BODY["api_key"]

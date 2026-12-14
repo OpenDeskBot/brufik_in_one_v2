@@ -31,7 +31,7 @@ from deskbot_server.service.device_data_paths import safe_device_data_dir
 from deskbot_server.service.device_data_service import clear_device_data
 from deskbot_server.service.device_identity_service import ensure_device_identity
 from deskbot_server.service.device_ws_service import DeviceWsService, _DeviceEntry
-from deskbot_server.service.moss_live_service import FlecketBridge
+from deskbot_server.service.moss_live_service import DeviceLink, FlecketBridge
 from deskbot_server.service.user_service import UserService
 from deskbot_server.service.voiceprint_service import VoiceprintService, build_voiceprint_runtime
 from deskbot_server.utils.env import load_dotenv
@@ -39,6 +39,9 @@ from deskbot_server.utils.env import load_dotenv
 
 class Rom:
     closed = False
+
+    async def send(self, raw):
+        self.screen_code = json.loads(raw)["claim_code"]
 
     async def close(self, **kwargs):
         self.closed = True
@@ -236,7 +239,15 @@ async def verify(args):
         password = 'test-only-' + uuid.uuid4().hex
         user = UserService().register('memory-' + stamp + '@example.invalid', password)
         uid = user.id
-        UserService().bind_device(uid, device)
+        entry = harness.hub._devices[device]
+        link = entry.link = DeviceLink(harness.hub, harness.rom, entry)
+        try:
+            link.begin_pairing(uid)
+            await link.publish()
+            UserService().bind_device(uid, device, claim_code=str(harness.rom.screen_code))
+        finally:
+            link.finish_pairing()
+            entry.link = None
         enroll = await harness.say('enroll', args.audio)
         result['stages'].append(enroll)
         assert any(c['name'] == 'register_voiceprint' and c['output'].get('ok') for c in enroll['tools']), 'voice enrollment not executed'

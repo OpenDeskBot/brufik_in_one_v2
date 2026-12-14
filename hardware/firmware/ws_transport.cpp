@@ -33,7 +33,7 @@ WebSocketsClient ws_client;
 std::atomic<int> ws_state{static_cast<int>(WsState::kDisconnected)};
 std::atomic<bool> s_app_ready{false};
 std::atomic<bool> s_barge_pcm{false};
-std::atomic<uint32_t> s_mic{0}, s_camera_ms{0}, s_claim_code{0};
+std::atomic<uint32_t> s_mic{0}, s_camera_ms{0}, s_claim_code{0}, s_claim_until{0};
 std::atomic<media_wire::Conversation> s_conversation{media_wire::Conversation::offline};
 std::atomic<bool> s_signed{false};
 uint32_t s_connected_ms = 0;
@@ -154,7 +154,13 @@ static bool accept_control(uint8_t* payload, size_t length) {
   s_connect_fail_count = 0;
   s_last_reconnect_ms = 0;
   if (!s_app_ready.load()) device_server_connected();
-  s_claim_code.store(state.claim_code);
+  if (state.claim_code && state.claim_code != s_claim_code.load()) {
+    s_claim_until.store(millis() + state.claim_ms);
+    s_claim_code.store(state.claim_code);
+    pb_runtime_abort_session();
+  } else if (!state.claim_code) {
+    s_claim_code.store(0);
+  }
   pb_runtime_set_idle(state.claim_code ? IdleMode::off : IdleMode::full, state.absent);
   s_barge_pcm.store(state.raw);
   s_mic.store(state.mic);
@@ -173,6 +179,12 @@ static void task_loop_ws_transport(void* /*arg*/) {
     if (ws_transport_state() != WsState::kDisconnected) ws_client.loop();
     if (ws_transport_state() == WsState::kConnected && !s_app_ready.load() &&
         millis() - s_connected_ms >= 10000) ws_client.disconnect();
+    // The server normally restores state first. Never leave a stale code
+    // displayed or local idle disabled if the final state packet is delayed.
+    if (s_claim_code.load() && !ws_transport_claim_seconds()) {
+      s_claim_code.store(0);
+      pb_runtime_set_idle(IdleMode::full, false);
+    }
     const bool sent = ws_transport_drain_tx();
     /* 空闲让出 CPU，避免同核饿死 WiFi/其它任务；有 TX 或建连中则只 yield。 */
     if (sent || ws_transport_state() == WsState::kConnecting) {
@@ -269,7 +281,10 @@ bool ws_transport_ok(void) {
 }
 
 bool ws_transport_barge_pcm() { return s_barge_pcm.load(); }
-uint32_t ws_transport_claim_code() { return s_claim_code.load(); }
+uint32_t ws_transport_claim_seconds() {
+  return s_claim_code.load() ? media_wire::claim_seconds(millis(), s_claim_until.load()) : 0;
+}
+uint32_t ws_transport_claim_code() { return ws_transport_claim_seconds() ? s_claim_code.load() : 0; }
 uint32_t ws_transport_mic() { return s_mic.load(); }
 uint32_t ws_transport_camera_ms() { return s_camera_ms.load(); }
 media_wire::Conversation ws_conversation() { return s_conversation.load(); }

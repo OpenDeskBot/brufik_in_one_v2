@@ -19,12 +19,18 @@
       <button class="btn ghost" :disabled="!!busyAction" @click="openWipe(d)">清除数据</button>
     </div>
   </div>
-  <div style="display:flex;gap:8px;margin-top:16px;max-width:560px;flex-wrap:wrap">
-    <input class="tinput" v-model="newId" placeholder="设备 ID，例如 brfk_aabbccddeeff" @keyup.enter="bind">
-    <input class="tinput" v-model.trim="claimCode" inputmode="numeric" maxlength="8" placeholder="屏幕绑定码（未显示可留空）" @keyup.enter="bind">
-    <button :disabled="!!busyAction" class="btn primary" @click="bind">＋ 绑定新设备</button>
-  </div>
-  <p class="device-id-hint">设备须在线。请填写设备 ID 和机身屏幕上的 8 位绑定码。绑定码有效期 5 分钟。</p>
+  <section class="adv-panel">
+    <h2>绑定新设备</h2>
+    <p>配网后即可使用小歪。需要在后台管理时，请先下发验证码，再输入机器人屏幕上显示的 6 位数字。验证码 1 分钟内有效。</p>
+    <div style="display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px;max-width:520px">
+      <input class="tinput" data-transient v-model.trim="newId" :disabled="!!busyAction" aria-label="设备 ID" placeholder="设备 ID，例如 brfk_aabbccddeeff" @input="claimCode=''" @keyup.enter="bindRequestCode">
+      <button class="btn ghost" :disabled="!!busyAction || !newId || counting" @click="bindRequestCode">[[ counting ? seconds+' 秒后重发' : '下发验证码' ]]</button>
+      <input ref="code" class="tinput" data-transient v-model.trim="claimCode" aria-label="验证码" maxlength="6" inputmode="numeric" autocomplete="one-time-code" placeholder="6 位验证码" @keyup.enter="bind">
+      <button class="btn primary" :disabled="!!busyAction || !canBind" @click="bind">确认绑定</button>
+    </div>
+    <p role="status" v-if="counting">请查看机器人屏幕，验证码还剩 [[ seconds ]] 秒有效。</p>
+    <p role="status" v-if="msg">[[ msg ]]</p>
+  </section>
   <section class="adv-panel">
     <h2>固件维护</h2>
     <p>将小歪通过 USB 接到运行后台的电脑，即可选择固件并烧录。</p>
@@ -39,14 +45,45 @@
       <button type="button" class="btn danger" :disabled="!!busyAction" @click="clearDeviceData">确认清除</button></div>
   </dialog>
   <p v-if="busyAction" role="status">正在处理，请稍候…</p>
-  <p class="lead" v-if="msg">[[ msg ]]</p>
 </div>
 {% endblock %}
 {% block scripts %}
 <script>
 const { createApp } = Vue;
-createApp({ delimiters:['[[',']]'], data(){return{devices:[],current:'',newId:'',claimCode:'',busyAction:false,msg:'',msgOk:true,wipeDevice:null,wipeError:''};},
+createApp({ delimiters:['[[',']]'], data(){return{devices:[],current:'',newId:'',claimCode:'',sentId:'',seconds:0,timer:null,busyAction:false,msg:'',msgOk:true,wipeDevice:null,wipeError:''};},
+  computed:{
+    counting(){ return this.sentId===this.newId && this.seconds>0; },
+    canBind(){ return !!this.newId && /^[0-9]{6}$/.test(this.claimCode); }
+  },
   methods:{
+    stopCountdown(){
+      clearInterval(this.timer);
+      this.timer=null;
+      this.seconds=0;
+      this.sentId='';
+    },
+    async bindRequestCode(){
+      if(!this.newId || this.counting) return;
+      const id=this.newId;
+      const r=await (await fetch('/app/api/devices/claim-code',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({device_id:id})})).json();
+      if(!r.ok) throw new Error(r.error||'验证码下发失败');
+      this.stopCountdown();
+      this.claimCode='';
+      this.sentId=id;
+      this.seconds=r.expires_in;
+      const deadline=Date.now()+1000*this.seconds;
+      this.timer=setInterval(()=>{
+        this.seconds=Math.max(0, Math.ceil((deadline-Date.now())/1000));
+        if(!this.seconds){
+          this.stopCountdown();
+          if(this.newId===id){
+            this.claimCode='';
+            this.msg='验证码已过期，可重新下发。';
+          }
+        }
+      }, 500);
+      this.$refs.code.focus();
+    },
     async load(){ const r=await (await fetch('/app/api/devices')).json(); if(r.ok){ this.devices=r.devices||[]; this.current=r.current_device_id||''; } else { this.msgOk=false; this.msg=r.error||'加载失败'; } },
     receiveDevices(event){ this.devices = event.detail.devices; this.current = event.detail.current_device_id; },
     openWipe(device){
@@ -70,9 +107,9 @@ createApp({ delimiters:['[[',']]'], data(){return{devices:[],current:'',newId:''
     async select(d){ await DeskbotUI.switchDevice(d.device_id); },
     async bind(){
       const id=this.newId.trim();
-      if(!id){ this.msgOk=false; this.msg='绑定失败：请输入 device_id'; return; }
+      if(!this.canBind){ this.msg='请输入设备 ID 和 6 位验证码'; return; }
       const r=await (await fetch('/app/api/devices',{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({device_id:id,claim_code:this.claimCode})})).json();
-      if(r.ok){ this.newId=''; this.claimCode=''; this.msgOk=true; this.msg=r.message||'绑定成功'; await DeskbotUI.switchDevice(r.current_device_id||id); }
+      if(r.ok){ this.stopCountdown(); this.newId=''; this.claimCode=''; this.msgOk=true; this.msg=r.message||'绑定成功'; await DeskbotUI.switchDevice(r.current_device_id||id); }
       else { this.msgOk=false; this.msg=r.error||'绑定失败'; }
     },
     async unbind(d){
@@ -82,13 +119,13 @@ createApp({ delimiters:['[[',']]'], data(){return{devices:[],current:'',newId:''
         const r=await (await fetch('/app/api/devices/'+encodeURIComponent(d.device_id)+'?transfer=1',{method:'DELETE'})).json();
         if(!r.ok) throw new Error(r.error||'解绑失败');
         this.msgOk=true;
-        this.msg='已解绑 '+d.device_id+'，接收人可在设备上线后使用屏幕绑定码绑定。';
+        this.msg='已解绑 '+d.device_id+'，接收人可在设备上线后下发验证码进行绑定。';
         if(d.device_id===DeskbotUI.device) await DeskbotUI.reloadDevice('');
         else await this.load();
       } catch(error){ this.msgOk=false; this.msg=error.message; }
       finally { this.busyAction=false; }
     } },
   mounted(){ window.addEventListener('deskbot:devices-loaded', this.receiveDevices); this.load(); },
-  beforeUnmount(){ window.removeEventListener('deskbot:devices-loaded', this.receiveDevices); } }).mount('#app');
+  beforeUnmount(){ this.stopCountdown(); window.removeEventListener('deskbot:devices-loaded', this.receiveDevices); } }).mount('#app');
 </script>
 {% endblock %}

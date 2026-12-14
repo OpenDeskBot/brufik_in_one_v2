@@ -10,11 +10,17 @@ enum class Conversation : uint8_t { offline, connecting, ready, disabled, error 
 struct State {
   Conversation conversation = Conversation::offline;
   uint32_t claim_code = 0;
+  uint32_t claim_ms = 0;
   uint32_t mic = 0;
   uint32_t camera_ms = 0;
   bool raw = false;
   bool absent = false;
 };
+// Unsigned subtraction is safe across the 32-bit millis() rollover.
+inline uint32_t claim_seconds(uint32_t now, uint32_t deadline) {
+  const uint32_t left = deadline - now;
+  return left > 60000 ? 0 : (left + 999) / 1000;
+}
 inline bool decode_state(JsonObjectConst doc, State& out) {
   if (strcmp(doc["type"] | "", "state") || !doc["mic"].is<uint32_t>() ||
       !doc["camera_ms"].is<uint32_t>() || !doc["barge_pcm"].is<bool>()) return false;
@@ -37,7 +43,10 @@ inline bool decode_state(JsonObjectConst doc, State& out) {
   if (!doc["claim_code"].isNull()) {
     if (!doc["claim_code"].is<uint32_t>()) return false;
     next.claim_code = doc["claim_code"];
-    if (next.claim_code < 10000000 || next.claim_code > 99999999 ||
+    if (!doc["claim_ms"].is<uint32_t>()) return false;
+    next.claim_ms = doc["claim_ms"];
+    if (next.claim_code < 100000 || next.claim_code > 999999 ||
+        !next.claim_ms || next.claim_ms > 60000 ||
         next.conversation != Conversation::disabled || next.camera_ms) return false;
   }
   out = next;

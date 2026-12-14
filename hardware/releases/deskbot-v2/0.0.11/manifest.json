@@ -1,9 +1,9 @@
 {
   "name": "小歪 Deskbot v2",
-  "version": "0.0.1",
+  "version": "0.0.11",
   "new_install_improv_wait_time": 0,
-  "sha256": "b9e78e7f7b90b30cd89b0a9b2b6d99d9bbbaaa88e0d024312f4b7fffb1a478a9",
-  "released_at": 1796997784,
+  "sha256": "7089061901770ce21410b61c8302394878d77cf4a2c07ce4c1d7fcf61f107ff9",
+  "released_at": 1797258234,
   "new_install_prompt_erase": true,
   "builds": [
     {
@@ -22,7 +22,7 @@
           "offset": 57344
         },
         {
-          "path": "deskbot-v2-0.0.1.bin",
+          "path": "deskbot-v2-0.0.11.bin",
           "offset": 65536
         }
       ]

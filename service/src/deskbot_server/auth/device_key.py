@@ -1,4 +1,4 @@
-"""Proof of possession, first-use enrollment and signed device handover."""
+"""Proof of possession, guest access and signed device handover."""
 import asyncio
 import json
 import re
@@ -8,12 +8,14 @@ from contextlib import asynccontextmanager
 from cryptography.exceptions import InvalidSignature
 from cryptography.hazmat.primitives import hashes
 from cryptography.hazmat.primitives.asymmetric import ec, utils
+from sqlalchemy import select
 from websockets.exceptions import ConnectionClosed
 
+from deskbot_server.auth.guest import clear_guest, fingerprint, guest_pin
 from deskbot_server.config import get_config
 from deskbot_server.dao import device_mapper
 from deskbot_server.dao.device_key_mapper import get_key, remove_key, set_key
-from deskbot_server.db.models import DeviceAuthSetting, DevicePolicy
+from deskbot_server.db.models import Device, DeviceAuthSetting
 from deskbot_server.db.transaction import transaction
 from deskbot_server.pb.media_wire import MEDIA_PROFILE
 from deskbot_server.service import device_transfer
@@ -41,9 +43,10 @@ def _store(device_id, encoded):
         raise ValueError("invalid device ID")
     with transaction() as tx:
         if encoded is None:
-            return bool(remove_key(device_id, transaction=tx))
+            return clear_guest(tx, device_id) or bool(remove_key(device_id, transaction=tx))
         public_key(encoded)
         ensure_device_identity(device_id, transaction=tx)
+        clear_guest(tx, device_id)
         return bool(set_key(device_id, encoded, transaction=tx))
 
 
@@ -88,7 +91,7 @@ def verify_hello(raw, device_id, channel, nonce):
     message = f"deskbot/2|{channel}|{device_id}|{nonce}|{boot}|{anim}|{reset}".encode()
     der = utils.encode_dss_signature(int(signature[:64], 16), int(signature[64:], 16))
     public_key(encoded).verify(der, message, ec.ECDSA(hashes.SHA256()))
-    return {"boot_id": boot, "anim_version": anim}, encoded, reset
+    return {"boot_id": boot, "anim_version": anim, "claim_digits": data.get("claim_digits")}, encoded, reset
 
 
 def strict_auth(tx):
@@ -99,24 +102,27 @@ def strict_auth(tx):
 
 
 def _authorize(device_id, channel, encoded):
-    """Never adopt a previously known identity, including revoked or prepaid devices."""
+    """Verify an enrolled key or a non-privileged guest proof. Never auto-enroll."""
     with transaction() as tx:
         row = get_key(device_id, transaction=tx)
         if row:
             if row["public_key"] != encoded:
                 raise ValueError("key mismatch")
-            policy = tx.get(DevicePolicy, device_id)
-            return bool(policy and policy.awaiting_claim)
-        if channel != "main" or not ROM_DEVICE_ID.fullmatch(device_id):
-            raise ValueError("unknown device")
-        # Serialize the existence check with first registration across processes, too.
-        tx.connection().exec_driver_sql("BEGIN IMMEDIATE")
-        if strict_auth(tx) or device_mapper.get_by_device_id(device_id, transaction=tx):
+            return
+        if not ROM_DEVICE_ID.fullmatch(device_id) or strict_auth(tx):
             raise ValueError("device requires explicit enrollment")
-        ensure_device_identity(device_id, transaction=tx)
-        set_key(device_id, encoded, transaction=tx)
-        tx.add(DevicePolicy(device_id=device_id, awaiting_claim=True))
-        return True
+        # Only a genuinely new main channel can create a guest profile.
+        # Keep a fingerprint in the existing device record so another board
+        # cannot inherit conversations, ownership, or a revoked credential.
+        tx.connection().exec_driver_sql("BEGIN IMMEDIATE")
+        device = tx.scalar(select(Device).filter_by(device_id=device_id))
+        pin = fingerprint(encoded)
+        if device is None and channel == "main":
+            ensure_device_identity(device_id, transaction=tx)
+            device = tx.scalar(select(Device).filter_by(device_id=device_id))
+            device.access_token_hash = pin
+        elif guest_pin(device) != pin:
+            raise ValueError("unknown or conflicting identity")
 
 
 @asynccontextmanager
@@ -130,7 +136,7 @@ async def authenticated_device(ws, device_id, channel):
             raw = await ws.recv()
             ws.device_hello, encoded, reset = verify_hello(raw, device_id, channel, nonce)
         async with device_lock(device_id):
-            waiting = await run_blocking(_authorize, device_id, channel, encoded)
+            await run_blocking(_authorize, device_id, channel, encoded)
             if reset:
                 if not await run_blocking(device_transfer.transferred, device_id, reset):
                     await _disconnect(device_id)
@@ -140,9 +146,6 @@ async def authenticated_device(ws, device_id, channel):
                 await ws.send(json.dumps({"type": "reset_done", "id": reset}))
                 await ws.close(code=1000, reason="reset_done")
             else:
-                if waiting and channel != "main":
-                    raise ValueError("unclaimed device")
-                ws.awaiting_claim = waiting
                 _active.setdefault(device_id, set()).add(ws)
     except (InvalidSignature, ValueError, TimeoutError, ConnectionClosed, RecursionError, OSError):
         await ws.close(code=1008, reason="device_auth_failed")

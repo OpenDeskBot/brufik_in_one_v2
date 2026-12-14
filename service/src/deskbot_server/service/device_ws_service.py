@@ -154,6 +154,8 @@ class DeviceWsService(metaclass=SingletonMeta):
 
     def __init__(self) -> None:
         # ── 设备索引 ──
+        from deskbot_server.service.device_pairing import PairingLimits
+        self.pairing_limits = PairingLimits()
         self._devices: dict[str, _DeviceEntry] = {}
         self._lock = asyncio.Lock()
         # 每设备最近一帧 camera_frame（mono_ts, jpeg bytes），供实时对话按轮采样贴图

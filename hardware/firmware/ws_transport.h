@@ -47,6 +47,7 @@ void ws_transport_print_status();
 
 bool ws_transport_barge_pcm();
 uint32_t ws_transport_claim_code();
+uint32_t ws_transport_claim_seconds();
 uint32_t ws_transport_mic();
 uint32_t ws_transport_camera_ms();
 media_wire::Conversation ws_conversation();

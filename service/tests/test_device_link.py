@@ -28,13 +28,15 @@ def enroll(api_client, key):
     return api_client.put(PATH, json={"public_key":pub.hex()}, headers=HEADERS).json()
 
 
-def answer(sock, key, channel, did=DEVICE, reset=""):
+def answer(sock, key, channel, did=DEVICE, reset="", digits=6):
     challenge = sock.receive_json()
     assert challenge["type"] == "challenge" and challenge["profile"] == 2
     msg = f"deskbot/2|{channel}|{did}|{challenge['nonce']}|11|abc|{reset}".encode()
     r, s = utils.decode_dss_signature(key.sign(msg, ec.ECDSA(hashes.SHA256())))
     proof = {"type":"hello", "boot_id":11, "anim_version":"abc", "signature":f"{r:064x}{s:064x}"}
     proof["public_key"] = key.public_key().public_bytes(serialization.Encoding.X962, serialization.PublicFormat.UncompressedPoint).hex()
+    if digits:
+        proof["claim_digits"] = digits
     if reset:
         proof["reset_id"] = reset
     sock.send_json(proof)
@@ -214,11 +216,14 @@ def test_idle_is_local_and_cannot_be_disabled_by_behavior_api(api_client, monkey
         api_client.portal.call(hub.shutdown)
 
 
-def test_auto_enroll_requires_new_identity_main_proof_and_screen_code(api_client, monkeypatch):
+def test_guest_interacts_until_account_requests_screen_code(api_client, monkeypatch):
     from deskbot_server.auth import device_key
     did = "brfk_0123456789ab"
     path = "/asr_chat?device_id=" + did
     key = ec.generate_private_key(ec.SECP256R1())
+    DeviceWsService.reset_instance()
+    monkeypatch.setattr("deskbot_server.service.moss_live_service.MossLiveClient", lambda config: FakeClient())
+    monkeypatch.setattr("deskbot_server.client.flecket_live.FlecketLiveClient", lambda config: FakeClient())
     hub = DeviceWsService()
     monkeypatch.setenv("DESKBOT_FLECKET_PROVISIONING_TOKEN", "test-provision")
 
@@ -238,18 +243,40 @@ def test_auto_enroll_requires_new_identity_main_proof_and_screen_code(api_client
         with api_client.websocket_connect(path) as sock:
             answer(sock, key, "main", did)
             state = sock.receive_json()
-            assert state["conversation"] == "disabled" and not state["mic"] and not state["camera_ms"]
-            assert 10000000 <= state["claim_code"] <= 99999999
+            assert "claim_code" not in state and state["idle_mode"] == "full"
+            if state["conversation"] == "connecting":
+                state = sock.receive_json()
+            assert state["conversation"] == "ready" and state["mic"]
             activated_at = device_mapper.get_by_device_id(did).activated_at
             assert activated_at is not None
             refused(path, "main", ec.generate_private_key(ec.SECP256R1()))
-            refused("/camera_uplink?device_id=" + did, "camera")
-            device_mapper.set_auto_reply(did, False)
+            refused("/camera_uplink?device_id=" + did, "camera", ec.generate_private_key(ec.SECP256R1()))
+            url = "/app/api/devices/claim-code"
+            response = api_client.post(url, json={"device_id":did})
+            assert response.status_code == 200, response.text
+            assert set(response.json()) == {"ok", "expires_in"}
+            assert 0 < response.json()["expires_in"] <= 60
             for _ in range(5):
-                assert api_client.post("/app/api/devices", json={"device_id":did, "claim_code":"00000000"}).status_code == 400
-            code = sock.receive_json()["claim_code"]
-            assert api_client.post("/app/api/devices", json={"device_id":did, "claim_code":code}).status_code == 200
-            assert "claim_code" not in sock.receive_json()
+                state = sock.receive_json()
+                if "claim_code" in state:
+                    break
+            assert state["conversation"] == "disabled" and not state["mic"] and not state["camera_ms"]
+            code = state["claim_code"]
+            assert 100000 <= code <= 999999 and 0 < state["claim_ms"] <= 60000
+            assert api_client.post(url, json={"device_id":did}).status_code == 400
+            _login(api_client, "other")
+            payload = {"device_id":did, "claim_code":code}
+            assert api_client.post("/app/api/devices", json=payload).status_code == 400
+            _login(api_client)
+            assert api_client.post("/app/api/devices", json={**payload, "claim_code":"000000"}).status_code == 400
+            assert api_client.post("/app/api/devices", json=payload).status_code == 200
+            resumed = sock.receive_json()
+            assert "claim_code" not in resumed and resumed["idle_mode"] == "full"
+            if resumed["conversation"] == "connecting":
+                resumed = sock.receive_json()
+            assert resumed["conversation"] == "ready" and resumed["mic"]
+            assert api_client.post("/app/api/devices", json=payload).status_code == 400
+            assert api_client.post(url, json={"device_id":did}).status_code == 400
             assert api_client.delete("/app/api/devices/"+did+"?transfer=1").status_code == 200
             with pytest.raises(WebSocketDisconnect):
                 sock.receive_json()
@@ -293,10 +320,12 @@ def test_signed_reset_is_idempotent_and_only_restores_provisioned_grant(api_clie
         device_mapper.set_auto_reply(DEVICE, False)
         with api_client.websocket_connect(path) as sock:
             answer(sock, key, "main")
-            code = sock.receive_json()["claim_code"]
+            assert "claim_code" not in sock.receive_json()
             _login(api_client, "owner")
             assert api_client.post("/app/api/devices", json={"device_id":DEVICE}).status_code == 400
             _login(api_client, "other")
+            assert api_client.post("/app/api/devices/claim-code", json={"device_id":DEVICE}).status_code == 200
+            code = sock.receive_json()["claim_code"]
             assert api_client.post("/app/api/devices", json={"device_id":DEVICE, "claim_code":code}).status_code == 200
             assert "claim_code" not in sock.receive_json()
             device_mapper.update_volume(DEVICE, 32)
@@ -305,5 +334,59 @@ def test_signed_reset_is_idempotent_and_only_restores_provisioned_grant(api_clie
             assert device.owner_user_id == "other" and device.volume == 32
             sock.close()
             api_client.portal.call(until, lambda: not hub.is_device_online(DEVICE))
+    finally:
+        api_client.portal.call(hub.shutdown)
+
+
+@pytest.mark.parametrize("reason", ["timeout", "wrong", "disconnect", "legacy"])
+def test_pairing_exit_without_binding(api_client, monkeypatch, reason):
+    from deskbot_server.service import device_pairing
+    DeviceWsService.reset_instance()
+    hub = DeviceWsService()
+    did = "brfk_0123456789ab"
+    path = "/asr_chat?device_id=" + did
+    key = ec.generate_private_key(ec.SECP256R1())
+    monkeypatch.setattr("deskbot_server.client.flecket_live.FlecketLiveClient", lambda config: FakeClient())
+    monkeypatch.setattr("deskbot_server.service.moss_live_service.MossLiveClient", lambda config: FakeClient())
+    if reason == "timeout":
+        monkeypatch.setattr(device_pairing, "TTL", 1)
+    url = "/app/api/devices/claim-code"
+    data = {"device_id":did}
+    assert api_client.post(url, json=data).status_code == 401
+    _login(api_client)
+    assert api_client.post(url, json=data).status_code == 400
+    try:
+        with api_client.websocket_connect(path) as sock:
+            answer(sock, key, "main", did, digits=None if reason == "legacy" else 6)
+            assert sock.receive_json()["conversation"] == "connecting"
+            assert sock.receive_json()["mic"]
+            result = api_client.post(url, json=data)
+            if reason == "legacy":
+                assert result.status_code == 400 and "ROM" in result.text
+                assert hub._devices[did].link.wire.mic
+                sock.close()
+                api_client.portal.call(until, lambda: not hub.is_device_online(did))
+                return
+            assert result.status_code == 200
+            state = sock.receive_json()
+            code = state["claim_code"]
+            if reason == "wrong":
+                for _ in range(5):
+                    assert api_client.post("/app/api/devices", json=dict(data, claim_code="000000")).status_code == 400
+            if reason != "disconnect":
+                api_client.portal.call(until, lambda: hub._devices[did].link.wire.mic)
+                resumed = sock.receive_json()
+                assert "claim_code" not in resumed and resumed["idle_mode"] == "full"
+                assert sock.receive_json()["mic"]
+                if reason == "wrong":
+                    assert api_client.post(url, json=data).status_code == 400
+            else:
+                sock.close()
+                api_client.portal.call(until, lambda: not hub.is_device_online(did))
+            assert api_client.post("/app/api/devices", json=dict(data, claim_code=code)).status_code == 400
+            assert not device_mapper.get_by_device_id(did).owner_user_id
+            if reason != "disconnect":
+                sock.close()
+                api_client.portal.call(until, lambda: not hub.is_device_online(did))
     finally:
         api_client.portal.call(hub.shutdown)

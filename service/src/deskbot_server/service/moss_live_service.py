@@ -7,7 +7,6 @@ import contextlib
 import json
 import logging
 import re
-import secrets
 import struct
 import time
 import uuid
@@ -1026,9 +1025,8 @@ class DeviceLink:
         self.bridge = None
         self.stop = asyncio.Event()
         self.finished = asyncio.Event()
-        self.claim_code = 0
-        if getattr(websocket, "awaiting_claim", False):
-            self.rotate_claim()
+        self.pairing = None
+        self.pairing_timer = None
         self.changed = asyncio.Event()
         self.reload = True
         self.enabled = False
@@ -1053,16 +1051,26 @@ class DeviceLink:
             self.wire.mic = 0
         self.changed.set()
 
-    def rotate_claim(self):
-        self.claim_code = 10000000 + secrets.randbelow(90000000)
-        self.claim_deadline = time.monotonic() + 300
-        self.claim_attempts = 0
+    @property
+    def claim_code(self):
+        return self.pairing.code if self.pairing else 0
 
-    def verify_claim(self, code):
-        if not self.claim_code or time.monotonic() >= self.claim_deadline or self.claim_attempts >= 5:
-            return False
-        self.claim_attempts += 1
-        return code.isascii() and secrets.compare_digest(code, str(self.claim_code))
+    def begin_pairing(self, account):
+        from deskbot_server.service.device_pairing import Pairing
+        self.pairing = Pairing(account)
+        self.pairing_timer = asyncio.get_running_loop().call_later(
+            self.pairing.remaining(), self.finish_pairing)
+        self.refresh()
+        return self.pairing
+
+    def finish_pairing(self):
+        if self.pairing_timer:
+            self.pairing_timer.cancel()
+            self.pairing_timer = None
+        if self.pairing:
+            self.pairing = None
+            if not self.stop.is_set():
+                self.refresh()
 
     def _camera_interval(self):
         if self.claim_code:
@@ -1090,23 +1098,29 @@ class DeviceLink:
         from deskbot_server.service.application.face_snapshot_cache import recently_empty
         from deskbot_server.utils.ws_utils import WsUtils
 
-        ready = self.status == "ready" and not self.reload
+        challenge = self.pairing
+        ready = not challenge and self.status == "ready" and not self.reload
         self.camera_ms = self._camera_interval()
         self.wire.mic = self.mic if ready else 0
         # Keep barge_pcm present for the ROM handshake. True bypasses on-device
         # AEC during playback and its tail. Flecket controls barge-in independently.
         state = dict(type="state", idle_mode="off" if self.claim_code else "full",
                      absent=bool(self.camera_ms and recently_empty(self.device_id)),
-                     conversation=self.status, mic=self.wire.mic,
+                     conversation="disabled" if challenge else self.status, mic=self.wire.mic,
                      barge_pcm=False, camera_ms=self.camera_ms)
-        if self.claim_code:
-            if time.monotonic() >= self.claim_deadline or self.claim_attempts >= 5:
-                self.rotate_claim()
-            state["claim_code"] = self.claim_code
+        if challenge:
+            state["claim_code"] = challenge.code
+            # Send the remaining lifetime once. Repeated state ticks must not
+            # extend the display timer or retransmit a secret every 500 ms.
+            if challenge.sent.is_set():
+                return
+            state["claim_ms"] = max(1, int(challenge.remaining() * 1000))
         if state != self.last_state:
             if not await WsUtils.safe_send(self.websocket, json.dumps(state)):
                 raise ConnectionError("ROM state update failed")
             self.last_state = state
+            if challenge and self.pairing is challenge:
+                challenge.sent.set()
 
     async def retire(self):
         bridge, self.bridge = self.bridge, None
@@ -1138,7 +1152,7 @@ class DeviceLink:
         from deskbot_server.service.conversation_service import conversation_provider
         from deskbot_server.service.device_preferences import preferences
 
-        while self.connected():
+        while self.connected() and not self.stop.is_set():
             self.changed.clear()
             if self.reload:
                 self.reload = False
@@ -1243,6 +1257,8 @@ async def handle_moss_connection(hub, websocket, device_id, *, provider="moss-li
         logger.warning("ROM connection ended device=%s kind=%s", device_id, type(exc).__name__)
     finally:
         try:
+            link.stop.set()
+            link.finish_pairing()
             for task in tasks:
                 task.cancel()
             await asyncio.gather(*tasks, return_exceptions=True)

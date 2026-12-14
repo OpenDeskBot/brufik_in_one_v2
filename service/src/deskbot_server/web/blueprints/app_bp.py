@@ -112,10 +112,29 @@ def api_list_devices(request: Request, user: RequireUser):
     )
 
 
+@router.post("/api/devices/claim-code")
+@access('user')
+async def api_request_claim_code(request: Request, user: RequireUser):
+    from deskbot_server.service.device_pairing import request_pairing
+    from deskbot_server.service.device_ws_service import DeviceWsService
+
+    payload = get_json(request, silent=True) or {}
+    if not isinstance(payload, dict):
+        return jsonify({"ok": False, "error": "请求格式有误"}), 400
+    did = str(payload.get("device_id") or "").strip()
+    try:
+        seconds = await request_pairing(DeviceWsService.instance(), user.id, did)
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    return jsonify({"ok": True, "expires_in": seconds})
+
+
 @router.post("/api/devices")
 @access('user')
 async def api_bind_device(request: Request, user: RequireUser):
     payload = get_json(request, silent=True) or {}
+    if not isinstance(payload, dict):
+        return jsonify({"ok": False, "error": "请求格式有误"}), 400
     device_id = str(payload.get("device_id") or form_get(request, "device_id") or "").strip()
     display_name = str(payload.get("display_name") or "").strip() or None
     if not device_id:
@@ -126,12 +145,19 @@ async def api_bind_device(request: Request, user: RequireUser):
         from deskbot_server.utils.async_helpers import run_blocking
 
         async with device_lock(device_id):
-            device = await run_blocking(UserService().bind_device, user.id, device_id,
-                                        display_name=display_name, claim_code=str(payload.get("claim_code") or ""))
-            entry = DeviceWsService.instance()._devices.get(device_id)
-            if entry and entry.link and entry.link.claim_code:
-                entry.link.claim_code = 0
-                entry.link.refresh()
+            from deskbot_server.service.device_pairing import MAX_ATTEMPTS
+            hub = DeviceWsService.instance()
+            entry = hub._devices.get(device_id) if hub else None
+            link = entry.link if entry else None
+            try:
+                device = await run_blocking(UserService().bind_device, user.id, device_id,
+                                            display_name=display_name, claim_code=str(payload.get("claim_code") or ""))
+            except ValueError:
+                if link and link.pairing and link.pairing.attempts >= MAX_ATTEMPTS:
+                    link.finish_pairing()
+                raise
+            if link:
+                link.finish_pairing()
     except ValueError as exc:
         return jsonify({"ok": False, "error": str(exc)}), 400
     set_current_device_id(request, device.device_id)

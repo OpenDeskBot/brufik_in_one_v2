@@ -61,8 +61,8 @@ def test_offline_release_clears_private_data_and_keeps_hardware():
     assert unbound.id == original.id and unbound.owner_user_id is None and unbound.volume == 80
     assert unbound.conversation_param is None
     assert [d.device_id for d in svc.list_devices(owner.id)] == [OTHER]
-    with pytest.raises(ValueError, match="绑定码"):
-        bind_device_online(other.id, DID)
+    with pytest.raises(ValueError, match="验证码"):
+        bind_device_online(other.id, DID, claim_code="")
     assert memory.get_memory(data["memory"]["id"], device_id=DID) is None
     assert memory.list_memory_for_device(OTHER)
     assert not face.list_face_profiles_summary(device_id=DID)
@@ -219,14 +219,11 @@ def test_console_access_follows_device_after_rebinding():
     # Even a developer can only access devices currently bound to that account.
     assert old_client.delete(f"/app/api/devices/{DID}").status_code == 400
     assert old_client.delete(f"/app/api/devices/{DID}?transfer=1").status_code == 200
-    from deskbot_server.service.device_ws_service import DeviceWsService
-    from tests.device_bind_helpers import mark_device_online
+    from tests.device_bind_helpers import mark_device_online, pairing_for
     mark_device_online(DID)
-    entry = DeviceWsService()._devices[DID]
-    entry.link = SimpleNamespace(claim_code=12345678, verify_claim=lambda c: c=="12345678", refresh=lambda: None)
-    assert new_client.post("/app/api/devices", json=dict(device_id=DID)).status_code == 400
-    assert new_client.post("/app/api/devices", json=dict(device_id=DID, claim_code="12345678")).status_code == 200
-    entry.link = None
+    with pairing_for(other.id, DID) as code:
+        assert new_client.post("/app/api/devices", json=dict(device_id=DID)).status_code == 400
+        assert new_client.post("/app/api/devices", json=dict(device_id=DID, claim_code=code)).status_code == 200
     for name in endpoints:
         assert old_client.get(f"/app/api/{name}?device_id={DID}").status_code == 403
         assert new_client.get(f"/app/api/{name}?device_id={DID}").status_code == 200
@@ -239,20 +236,21 @@ def test_concurrent_claims_do_not_overwrite_another_owner():
 
     svc = UserService()
     users = [svc.register(f"claim-{n}@example.com", "password1234") for n in range(2)]
-    from tests.device_bind_helpers import mark_device_online
+    from tests.device_bind_helpers import mark_device_online, pairing_for
 
     mark_device_online(DID)
+
     def claim(user):
         try:
-            svc.bind_device(user.id, DID)
+            svc.bind_device(user.id, DID, claim_code=code)
             return user.id
         except ValueError as exc:
-            assert "其他账号" in str(exc)
+            assert "其他账号" in str(exc) or "验证码" in str(exc)
             return None
-    with ThreadPoolExecutor(max_workers=2) as pool:
+    with pairing_for(users[0].id, DID) as code, ThreadPoolExecutor(max_workers=2) as pool:
         outcomes = list(pool.map(claim, users))
     winners = [outcome for outcome in outcomes if outcome]
-    assert len(winners) == 1
+    assert winners == [users[0].id]
     assert svc.get_device(DID).owner_user_id == winners[0]
 
 

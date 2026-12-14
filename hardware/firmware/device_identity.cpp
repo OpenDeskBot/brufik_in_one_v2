@@ -217,6 +217,7 @@ bool device_sign_hello(WebSocketsClient& client, JsonObjectConst offer, const ch
   hello["signature"] = encoded;
   hello["boot_id"] = boot_id;
   hello["anim_version"] = anim;
+  hello["claim_digits"] = 6;
   String json;
   serializeJson(hello, json);
   return !hello.overflowed() && client.sendTXT(json);

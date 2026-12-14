@@ -6,6 +6,7 @@ from contextlib import suppress
 
 from sqlalchemy import delete, select
 
+from deskbot_server.auth.guest import fingerprint, guest_pin
 from deskbot_server.dao.memory_store import device_guard
 from deskbot_server.db.models import (
     Device,
@@ -52,7 +53,10 @@ def release(device_id, *, owner=None, request_id=None, verified_key=None, expect
             raise ValueError("设备绑定已变化，请重新读取设备")
         if request_id:
             key = tx.get(DeviceKey, did)
-            if not key or key.public_key != verified_key:
+            if not verified_key:
+                raise ValueError("设备凭证已失效")
+            matches = key.public_key == verified_key if key else guest_pin(device) == fingerprint(verified_key)
+            if not matches:
                 raise ValueError("设备凭证已失效")
             if tx.get(DeviceReset, (did, request_id)):
                 return True
@@ -66,7 +70,8 @@ def release(device_id, *, owner=None, request_id=None, verified_key=None, expect
         grant = json.loads(policy.factory_flecket) if policy.factory_flecket else None
         device.conversation_param = json.dumps({"flecket": grant}, ensure_ascii=False) if grant else None
         device.conversation_provider = "flecket"
-        device.asr_param = device.tts_param = device.llm_param = device.access_token_hash = None
+        device.asr_param = device.tts_param = device.llm_param = None
+        device.access_token_hash = guest_pin(device)
         device.asr_provider = device.tts_provider = device.llm_provider = device.decision_llm_provider = ""
         device.display_name = did
         device.volume, device.fps = 80, 10

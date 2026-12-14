@@ -629,25 +629,39 @@ static void task_loop_display(void*) {
       log_warn("[DISPLAY] boot wake unavailable: %s", error);
     }
   }
-  uint32_t shown_code = 0;
+  uint32_t shown_code = 0, shown_seconds = 0;
   for (;;) {
-    uint32_t code = ws_transport_claim_code();
+    const uint32_t seconds = ws_transport_claim_seconds();
+    const uint32_t code = seconds ? ws_transport_claim_code() : 0;
     if (code || device_reset_pending()) {
-      if (shown_code != code || !code) {
+      (void)poll_cancel();
+      if (shown_code != code || shown_seconds != seconds || !code) {
         auto* screen = display_guide_target_begin(true);
-        display_text_draw(screen, 10, 24, code ? "Pair device" : "Reset pending", 1, DESKBOT_DISPLAY_COLOR_WHITE);
-        display_text_draw(screen, 10, 52, get_device_id(), 1, DESKBOT_DISPLAY_COLOR_WHITE);
-        char label[16];
-        snprintf(label, sizeof(label), "%08lu", (unsigned long)code);
-        display_text_draw(screen, 10, 86, code ? label : "Connect to server", code ? 2 : 1, DESKBOT_DISPLAY_COLOR_WHITE);
+        if (code) {
+          display_text_draw(screen, 22, 24, "设备绑定验证码", 2, DESKBOT_DISPLAY_COLOR_WHITE);
+          display_text_draw(screen, 22, 65, get_device_id(), 1, DESKBOT_DISPLAY_COLOR_WHITE);
+          char label[32];
+          snprintf(label, sizeof(label), "%06lu", (unsigned long)code);
+          display_text_draw(screen, 22, 97, label, 3, DESKBOT_DISPLAY_COLOR_YELLOW);
+          snprintf(label, sizeof(label), "剩余 %lu 秒", (unsigned long)seconds);
+          display_text_draw(screen, 22, 148, label, 1, DESKBOT_DISPLAY_COLOR_WHITE);
+          display_text_draw(screen, 22, 183, "请勿向他人透露验证码", 1, DESKBOT_DISPLAY_COLOR_WHITE);
+        } else {
+          display_text_draw(screen, 10, 24, "Reset pending", 1, DESKBOT_DISPLAY_COLOR_WHITE);
+          display_text_draw(screen, 10, 52, get_device_id(), 1, DESKBOT_DISPLAY_COLOR_WHITE);
+          display_text_draw(screen, 10, 86, "Connect to server", 1, DESKBOT_DISPLAY_COLOR_WHITE);
+        }
         display_guide_target_end();
         shown_code = code;
+        shown_seconds = seconds;
       }
       vTaskDelay(pdMS_TO_TICKS(code ? 50 : 1000));
       continue;
     }
     if (shown_code) {
-      shown_code = 0;
+      shown_code = shown_seconds = 0;
+      display_guide_target_begin(true);
+      display_guide_target_end();
       s_have_shown = false;
       s_assets_changed.store(true);
     }

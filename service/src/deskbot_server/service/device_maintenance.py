@@ -12,6 +12,7 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.sqlite import insert
 
 from deskbot_server.auth import device_key as auth
+from deskbot_server.auth.guest import clear_guest, fingerprint, guest_pin
 from deskbot_server.dao.device_key_mapper import set_key
 from deskbot_server.db.models import Device, DeviceAuthSetting, DeviceKey, DevicePolicy
 from deskbot_server.db.transaction import transaction
@@ -50,10 +51,14 @@ def identity(data):
 def inspect_device(did, key):
     with transaction() as tx:
         row = tx.get(DeviceKey, did)
-        binding = device_transfer.binding_revision(tx.scalar(select(Device).filter_by(device_id=did)))
+        device = tx.scalar(select(Device).filter_by(device_id=did))
+        binding = device_transfer.binding_revision(device)
+        pin = guest_pin(device)
         policy = tx.get(DevicePolicy, did)
         return dict(device_id=did, registered=bool(row and row.public_key == key),
-                    conflict=bool(row and row.public_key != key), bound=bool(binding), binding=binding,
+                    guest=bool(pin and pin == fingerprint(key)),
+                    conflict=bool((row and row.public_key != key) or (pin and pin != fingerprint(key))),
+                    bound=bool(binding), binding=binding,
                     awaiting_claim=bool(policy and policy.awaiting_claim),
                     fingerprint=hashlib.sha256(bytes.fromhex(key)).hexdigest()[:16])
 
@@ -86,8 +91,9 @@ def _enroll(did, key):
                 raise ValueError("公钥冲突，未替换已登记的设备")
             return False
         ensure_device_identity(did, transaction=tx)
+        clear_guest(tx, did, matching=key)
         set_key(did, key, transaction=tx)
-        # Registration alone must not grant an unowned device access to factory credentials.
+        # Record unowned status for maintenance, without blocking normal interaction.
         if not tx.scalar(select(Device.owner_user_id).filter_by(device_id=did)):
             policy = tx.get(DevicePolicy, did)
             if policy:
@@ -117,7 +123,7 @@ async def complete(user_id, data):
                 await auth._disconnect(did)
         elif op == "unbind":
             state = await run_blocking(inspect_device, did, key)
-            if not state["registered"] or not state["bound"]:
+            if not (state["registered"] or state["guest"]) or not state["bound"]:
                 raise ValueError("设备未绑定或公钥不匹配，未执行解绑")
             if state["binding"] != ticket[4]:
                 raise ValueError("设备绑定已变化，请重新读取设备")

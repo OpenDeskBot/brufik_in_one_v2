@@ -47,7 +47,7 @@ def signed(client, pair, action):
 def test_maintenance_permissions(api_client):
     for status in (401, 403):
         assert api_client.get(BASE).status_code == status
-        assert api_client.get(BASE + "/rom/0.0.7").status_code == status
+        assert api_client.get(BASE + "/rom/0.0.11").status_code == status
         assert api_client.get("/api/pages/device-maintenance").status_code == status
         assert api_client.post(BASE + "/auth", headers=HEADERS, json={"strict": False}).status_code == status
         _login(api_client)
@@ -63,11 +63,12 @@ def test_page_and_rom(dev):
     assert dev.get(BASE + "/rom/never-published").status_code == 400
     assert dev.get(BASE + "/rom/0.0.6").status_code == 400
     releases = dev.get("/static/rom/index.json").json()
-    assert "0.0.7" in {row["version"] for row in releases}
-    manifest = dev.get(BASE + "/rom/0.0.7").json()
+    assert releases
+    version = releases[0]["version"]
+    manifest = dev.get(BASE + "/rom/" + version).json()
     assert [p["offset"] for p in manifest["images"]] == [0, 0x8000, 0xe000, 0x10000]
     for p in manifest["images"]:
-        assert len(dev.get("/static/rom/0.0.7/" + p["path"]).content) == p["size"]
+        assert len(dev.get(f"/static/rom/{version}/" + p["path"]).content) == p["size"]
 
 
 def test_policy_controls_only_new_devices(dev):
@@ -80,12 +81,14 @@ def test_policy_controls_only_new_devices(dev):
     assert not dev.post(BASE + "/auth", json={"strict": False}).json()["strict"]
     with pytest.raises(ValueError):
         device_key._authorize(DID, "camera", key)
-    assert device_key._authorize(DID, "main", key)
-    assert dev.post(BASE + "/auth", json={"strict": True}).json()["registered"] == 1
-    assert device_key._authorize(DID, "main", key)
+    device_key._authorize(DID, "main", key)
+    assert dev.post(BASE + "/auth", json={"strict": True}).json()["registered"] == 0
+    with pytest.raises(ValueError):
+        device_key._authorize(DID, "main", key)
     assert not dev.post(BASE + "/auth", json={"strict": False}).json()["strict"]
     with pytest.raises(ValueError):
         device_key._authorize(DID, "main", identity()[1]["public_key"])
+    device_key._authorize(DID, "camera", key)
     device_key._store(DID, None)
     with pytest.raises(ValueError):
         device_key._authorize(DID, "main", key)
@@ -108,7 +111,7 @@ def test_upgrade_requires_separate_enrollment_and_claim(dev):
         device_key._authorize(DID, "main", key)
     new = dev.post(BASE + "/complete", json=signed(dev, pair, "enroll")).json()
     assert new["registered"] and new["awaiting_claim"] and not new["bound"]
-    assert device_key._authorize(DID, "main", key)
+    device_key._authorize(DID, "main", key)
     assert dev.post(BASE + "/inspect", json=old_data).status_code == 400
     for action in ("reset", "unbind"):
         assert dev.post(BASE + "/challenge", json=dict(old_data, action=action, binding="a" * 64)).status_code == 400
@@ -186,3 +189,21 @@ def test_expired_proof_and_other_developer_cannot_enroll(dev, monkeypatch):
     monkeypatch.setattr(device_maintenance, "time", SimpleNamespace(monotonic=lambda: float("inf")))
     assert dev.post(BASE + "/complete", json=proof).status_code == 400
     assert dev.get(BASE).json()["registered"] == 0
+
+def test_usb_guest_unbind_and_explicit_enrollment(dev, monkeypatch):
+    monkeypatch.setattr(device_transfer, "stop_runtime", AsyncMock())
+    pair = identity()
+    key = pair[1]["public_key"]
+    dev.post(BASE + "/auth", json={"strict": False})
+    device_key._authorize(DID, "main", key)
+    with transaction() as tx:
+        tx.execute(update(Device).filter_by(device_id=DID).values(owner_user_id="owner"))
+    assert dev.post(BASE + "/complete", json=signed(dev, identity(), "unbind")).status_code == 400
+    assert dev.post(BASE + "/complete", json=signed(dev, identity(), "enroll")).status_code == 400
+    result = dev.post(BASE + "/complete", json=signed(dev, pair, "unbind")).json()
+    assert result["guest"] and not result["registered"] and not result["bound"]
+    device_key._authorize(DID, "main", key)
+    result = dev.post(BASE + "/complete", json=signed(dev, pair, "enroll")).json()
+    assert result["registered"] and not result["guest"] and not result["bound"]
+    assert dev.post(BASE + "/auth", json={"strict": True}).json()["registered"] == 1
+    device_key._authorize(DID, "main", key)

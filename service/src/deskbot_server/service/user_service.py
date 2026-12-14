@@ -164,10 +164,14 @@ class UserService(metaclass=SingletonMeta):
             ensure_device_identity(did, transaction=tx)
             existing = device_mapper.get_by_device_id(did, transaction=tx)
             policy = tx.get(DevicePolicy, did)
-            if policy and policy.awaiting_claim:
-                entry = svc._devices.get(did)
-                if not entry or not entry.link or not entry.link.verify_claim(claim_code):
-                    raise ValueError("请输入机器人屏幕上的有效 8 位绑定码")
+            if existing.owner_user_id:
+                raise ValueError("该设备已被其他账号绑定或已在当前账号中")
+            entry = svc._devices.get(did)
+            link = entry.link if entry else None
+            challenge = link.pairing if link else None
+            if not challenge or not link.connected() or not challenge.verify(user_id, claim_code):
+                raise ValueError("验证码不正确或已失效，请使用当前账号下发的 6 位验证码")
+            if policy:
                 policy.awaiting_claim = False
             name = (display_name or "").strip() or existing.display_name or did
             if not device_mapper.claim(did, user_id, name, transaction=tx):

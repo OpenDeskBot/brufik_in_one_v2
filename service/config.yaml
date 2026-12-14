@@ -20,7 +20,7 @@ debug:
   asr_auto_reply: true
   camera_servo_auto_mode: ''
 server:
-  # 自建环境首次连接自动登记。公开服务请设为 strict，仅接受预登记的设备。
+  # 普通模式允许新设备签名接入，不自动加入认证名单。公开服务请设为 strict，仅接受预登记的设备。
   device_auth: auto
   host: 0.0.0.0
   port: 9000

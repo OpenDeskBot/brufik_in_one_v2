@@ -40,7 +40,7 @@
    <div><h2>严格设备认证</h2><p>全站生效，从下一次握手开始执行。[[ policy ? '已登记 '+policy.registered+' 台设备。' : '' ]]</p></div>
    <label><input type="checkbox" role="switch" aria-label="严格设备认证" :checked="!!policy?.strict" :disabled="busy || !policy" @change="toggle">[[ !policy?'未读取':policy.strict?'已开启':'已关闭' ]]</label>
   </div>
-  <p class="box-usb">开启后只接受已登记公钥的设备。关闭后，全新设备首次连接并通过签名校验时自动登记。两种模式都会验证签名，已登记设备必须匹配原公钥。</p>
+  <p class="box-usb">开启后只接受已登记公钥的设备。关闭后，新设备通过签名校验后即可使用，无需登记或绑定。两种模式都会验证签名，已登记设备必须匹配原公钥。</p>
  </section>
  <section>
   <div class="row-usb">
@@ -53,7 +53,7 @@
    <div class="box-usb">
     <template v-if="identity">
      <strong>[[ identity.device_id ]] · ROM [[ identity.version ]]</strong>
-     <p v-if="state">公钥指纹 [[ state.fingerprint ]] · [[ state.conflict?'公钥冲突':state.registered?'已认证':'未认证' ]] · [[ state.bound?'已绑定':state.awaiting_claim?'待认领':'未绑定' ]]</p>
+     <p v-if="state">公钥指纹 [[ state.fingerprint ]] · [[ state.conflict?'公钥冲突':state.registered?'已认证':'未认证' ]] · [[ state.bound?'已绑定':'未绑定' ]]</p>
     </template>
     <p v-if="identity?.pending" class="warn-usb">设备有未完成的重置，完成后请重新读取。</p>
     <p v-else-if="!identity">未识别设备。请等待启动后重新读取。USB 维护要求 ROM 0.0.7 及以上版本，未识别时只能首次烧录空白板。</p>
@@ -67,7 +67,7 @@
     <button class="btn primary" :disabled="busy || !version || identity?.pending" @click="flash">保留数据烧录</button>
    </div>
    <div class="row-usb">
-    <div><h3>设备认证</h3><p>验证机身签名并登记公钥。新设备仍需用户配对认领。</p></div>
+    <div><h3>设备认证</h3><p>验证机身签名并登记公钥。账号绑定可在「我的设备」中单独操作。</p></div>
     <button class="btn ghost" :disabled="!ready || state.registered || state.conflict" @click="perform('enroll')">[[ state?.registered?'已认证':'添加为认证设备' ]]</button>
    </div>
    <div class="row-usb">
@@ -76,7 +76,7 @@
    </div>
    <div class="row-usb">
     <div><h3>解除账号绑定</h3><p>永久清除本站原主人的会话、记忆、人脸、声纹、媒体和个人配置。保留设备认证和出厂授权，机身 Wi-Fi 不变。</p></div>
-    <button class="btn ghost warn-usb" :disabled="!ready || !state.registered || !state.bound" @click="perform('unbind')">解绑设备</button>
+    <button class="btn ghost warn-usb" :disabled="!ready || !(state.registered || state.guest) || !state.bound" @click="perform('unbind')">解绑设备</button>
    </div>
   </template>
   <div v-if="note || error" class="box-usb" role="status" :class="{'warn-usb':error}">[[ error || note ]]<progress v-if="percent!==null" :value="percent" max="100"></progress></div>
@@ -151,7 +151,7 @@
         const strict=event.target.checked;
         event.target.checked=this.policy.strict;
         this.ask(strict?'开启严格认证':'关闭严格认证',
-          strict?'未登记的设备下次连接将被拒绝。':'全新设备通过签名验证后可自动登记。',
+          strict?'未登记的设备下次连接将被拒绝。':'全新设备通过签名验证后即可使用，不会自动登记。',
           async()=>{this.policy=await api('/auth',{strict});});
       },
       async disconnect(){
