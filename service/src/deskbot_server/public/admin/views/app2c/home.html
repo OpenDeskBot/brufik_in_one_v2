@@ -38,7 +38,8 @@
           <img v-if="tvPower && camera.imageUrl" :src="camera.imageUrl" alt="摄像头实时画面">
           <div v-else-if="tvPower" class="home-camera-empty">
             <b>[[ camera.statusText ]]</b>
-            <small>[[ bound ? '等待设备上行 camera_view 画面' : '绑定并选择设备后显示实时画面' ]]</small>
+            <small v-if="!bound">绑定并选择设备后显示实时画面</small>
+            <small v-else-if="camera.status === 'connected'">请确认机器人在线并开启了摄像头画面发送</small>
           </div>
           <div v-else class="home-tv-standby">
             <span>待机</span>
@@ -112,16 +113,6 @@
 {% block scripts %}
 <script>
 const { createApp } = Vue;
-/** WS 基址与当前页面 host 对齐（避免用 127.0.0.1 打开页面却连局域网 IP）。 */
-function alignWsBaseToPageHost(base) {
-  const raw = String(base || '').trim();
-  if (!raw) return raw;
-  try {
-    const u = new URL(raw);
-    if (window.location.hostname) u.hostname = window.location.hostname;
-    return u.toString().replace(/\/$/, '');
-  } catch (_) { return raw; }
-}
 createApp({
   delimiters: ['[[', ']]'],
   data(){ return {
@@ -131,7 +122,8 @@ createApp({
     scenes:[], emotionMap:{},
     simScene:null, frameIndex:0,
     quick:{servo:{presets:[],busy:false},pb:{scenes:[],selected:'',busy:false},msg:''},
-    cameraViewWsBase: alignWsBaseToPageHost({{ camera_view_ws_base|tojson }}),
+    // Use the browser origin, including its public port, even behind HTTPS termination.
+    cameraViewWsBase: new URL('/camera_view', window.location.href).href.replace(/^http/, 'ws'),
     camera:{ws:null,status:'idle',statusText:'选择设备后显示摄像头画面',imageUrl:'',frameBytes:0},
   }; },
   computed:{
@@ -157,53 +149,83 @@ createApp({
   methods:{
     async j(u){ try{ return await (await fetch(u)).json(); }catch(e){ return {}; } },
     async api(u){ const r=await fetch(u,{cache:'no-store'}); return await r.json(); },
+    clearHomeFrame(){
+      clearTimeout(this._frameTimer);
+      if(this.camera.imageUrl) URL.revokeObjectURL(this.camera.imageUrl);
+      this.camera.imageUrl = '';
+      this.camera.frameBytes = 0;
+    },
     closeHomeCamera(){
-      if(this.camera.ws){ try{ this.camera.ws.close(); }catch(_e){} }
+      clearTimeout(this._cameraRetry);
+      const ws = this.camera.ws;
       this.camera.ws = null;
+      if(ws){
+        ws.onopen = ws.onclose = ws.onerror = ws.onmessage = null;
+        ws.close();
+      }
+      this.clearHomeFrame();
+      this.camera.status = 'idle';
+      this.camera.statusText = '选择设备后显示摄像头画面';
     },
     toggleTvPower(){
       this.tvPower = !this.tvPower;
       try{ sessionStorage.setItem('home_tv_power', this.tvPower ? '1' : '0'); }catch(_e){}
-      if(this.tvPower){
-        this.openHomeCamera();
-      }else{
-        this.closeHomeCamera();
-        if(this.camera.imageUrl){ URL.revokeObjectURL(this.camera.imageUrl); this.camera.imageUrl = ''; }
-        this.camera.status = 'idle';
-      }
+      if(this.tvPower) this.openHomeCamera();
+      else this.closeHomeCamera();
     },
-    async openHomeCamera(){
-      if(!this.bound || !this.deviceId || !this.cameraViewWsBase){
-        this.closeHomeCamera();
-        this.camera.status='idle';
-        this.camera.statusText='选择设备后显示摄像头画面';
+    openHomeCamera(attempt = 0){
+      this.closeHomeCamera();
+      if(!this.tvPower || this._homeUnmounted || !this.bound || !this.deviceId) return;
+      const url = new URL(this.cameraViewWsBase);
+      url.searchParams.set('device_id', this.deviceId);
+      this.camera.status = 'connecting';
+      this.camera.statusText = '正在连接摄像头预览';
+      let ws;
+      try{
+        ws = new WebSocket(url.toString());
+      }catch(_e){
+        this.camera.status = 'error';
+        this.camera.statusText = '浏览器无法建立预览连接，请检查网页地址';
         return;
       }
-      this.closeHomeCamera();
-      try{
-        const url = new URL(this.cameraViewWsBase);
-        url.searchParams.set('device_id', this.deviceId);
-        this.camera.status='connecting';
-        this.camera.statusText='正在连接摄像头';
-        const ws = new WebSocket(url.toString());
-        ws.binaryType = 'blob';
-        ws.onopen = () => { this.camera.status='connected'; this.camera.statusText='等待摄像头画面'; };
-        ws.onclose = () => { this.camera.status='closed'; this.camera.statusText='摄像头连接已断开'; };
-        ws.onerror = () => { this.camera.status='error'; this.camera.statusText='摄像头连接失败'; };
-        ws.onmessage = (ev) => {
-          if(ev.data instanceof Blob){
-            if(this.camera.imageUrl) URL.revokeObjectURL(this.camera.imageUrl);
-            this.camera.frameBytes = ev.data.size;
-            this.camera.imageUrl = URL.createObjectURL(ev.data);
-            this.camera.status='streaming';
-            this.camera.statusText='实时画面';
-          }
-        };
-        this.camera.ws = ws;
-      }catch(_e){
-        this.camera.status='error';
-        this.camera.statusText='摄像头连接失败';
-      }
+      this.camera.ws = ws;
+      ws.binaryType = 'blob';
+      const waiting = () => {
+        this.clearHomeFrame();
+        this.camera.status = 'connected';
+        this.camera.statusText = '预览已连接，等待机器人画面';
+      };
+      ws.onopen = () => { this.camera.statusText = '正在验证预览权限'; };
+      ws.onclose = (event) => {
+        this.camera.ws = null;
+        this.clearHomeFrame();
+        this.camera.status = 'closed';
+        if(event.code === 1008){
+          this.camera.statusText = event.reason === 'auth_required'
+            ? '登录已过期，请重新登录' : '无法订阅画面，请检查设备绑定和查看权限';
+          return;
+        }
+        const delay = Math.min(15000, 1000 * 2 ** attempt);
+        this.camera.statusText = '预览连接中断，' + delay/1000 + ' 秒后重连';
+        this._cameraRetry = setTimeout(() => this.openHomeCamera(attempt + 1), delay);
+      };
+      ws.onmessage = (ev) => {
+        if(typeof ev.data === 'string'){
+          try{
+            const msg = JSON.parse(ev.data);
+            if(msg.type === 'ready' && msg.channel === 'camera_view') waiting();
+          }catch(_e){}
+          return;
+        }
+        if(!(ev.data instanceof Blob) || !ev.data.size) return;
+        attempt = 0;
+        this.clearHomeFrame();
+        this.camera.frameBytes = ev.data.size;
+        this.camera.imageUrl = URL.createObjectURL(ev.data);
+        this.camera.status = 'streaming';
+        this.camera.statusText = '实时画面';
+        this._frameTimer = setTimeout(waiting, 15000);
+      };
     },
     setGreeting(){
       const h=new Date().getHours();
@@ -300,8 +322,10 @@ createApp({
         return;
       }
       const devices = dv.devices;
+      const previous = this.deviceId;
       this.deviceId = dv.current_device_id || '';
       this.bound = !!this.deviceId;
+      if(previous !== this.deviceId && this.tvPower) this.openHomeCamera();
       const cur = devices.find(x => x.device_id === this.deviceId);
       this.deviceName = cur ? (cur.display_name || cur.device_id) : (devices.length ? '未选择' : '未绑定');
       this.showBind = !devices.length;
@@ -327,7 +351,7 @@ createApp({
         this.emotionMap = em.map || {};
       }
       if(this._homeUnmounted) return;
-      if(this.tvPower) await this.openHomeCamera(); // 旋钮关闭时不建立摄像头 WS
+      if(this.tvPower && this.camera.status === 'idle') this.openHomeCamera();
     },
   },
   mounted(){
@@ -340,7 +364,6 @@ createApp({
     this._homeUnmounted = true;
     clearTimeout(this._faceTimer);
     this.closeHomeCamera();
-    if(this.camera.imageUrl) URL.revokeObjectURL(this.camera.imageUrl);
   },
 }).mount('#home');
 </script>
