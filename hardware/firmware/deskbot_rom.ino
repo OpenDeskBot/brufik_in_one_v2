@@ -105,6 +105,7 @@ void setup() {
   wifi_provision_set_link_handlers(on_wifi_link_down, on_wifi_link_up);
   if (!setup_device_bootstrap() || !task_setup_device_bootstrap()) {
     log_error("[BOOT] HTTP bootstrap task unavailable");
+    boot_guide_server_result(false, "获取配置...ERROR");
     return;
   }
 
@@ -117,17 +118,9 @@ void setup() {
     log_error("[BOOT] pb_runtime setup failed");
   }
   pb_runtime_set_idle(IdleMode::full, false);  // 本机自主待机，配对界面除外
-  if (!setup_ws_transport()) {
-    log_error("[BOOT] ws_transport setup failed");
-    boot_guide_server_result(false, "初始化失败");
-    delay(1200);
-  } else if (!task_setup_ws_transport()) {
-    log_error("[BOOT] ws_transport task_setup failed");
-    boot_guide_server_result(false, "任务启动失败");
-    delay(1200);
-  } else {
-    (void)boot_guide_wait_ws_ready(DESKBOT_WS_CONNECT_TIMEOUT_MS);
-  }
+  const bool voice_started = setup_ws_transport() && task_setup_ws_transport();
+  if (!voice_started) log_error("[BOOT] voice transport startup failed");
+  boot_guide_wait_ws_ready(DESKBOT_WS_CONNECT_TIMEOUT_MS, voice_started);
 
   /* WiFi 后重新初始化相机。 */
   if (camera_probed) {
@@ -149,15 +142,10 @@ void setup() {
     log_error("[BOOT] pb_runtime task_setup failed");
   }
 
-  if (s_camera_ok) {
-    if (setup_camera_ws_transport() && task_setup_camera_ws_transport()) {
-      task_setup_camera();
-    } else {
-      log_error("[BOOT] camera websocket startup failed");
-    }
-  } else {
-    log_warn("[BOOT] Skipping camera uplink (no camera)");
-  }
+  const bool video_started = s_camera_ok && setup_camera_ws_transport() &&
+                             task_setup_camera_ws_transport() && task_setup_camera();
+  boot_guide_camera_started(video_started);
+  if (!video_started) log_warn("[BOOT] Camera or upload task unavailable");
 
   log_info("[BOOT] firmware=%s %s %s", VERSION, __DATE__, __TIME__);
   char ws_url[server_endpoint::kUrlCapacity];

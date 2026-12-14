@@ -61,10 +61,20 @@ bool get_http(const String& url,size_t max,Buffer& out,int* status=nullptr) {
   if (!client) return false;
   bool ok=false;
   do {
-    if (esp_http_client_open(client,0)!=ESP_OK) break;
+    const auto opened=esp_http_client_open(client,0);
+    if (opened!=ESP_OK) {
+      if (status && (opened==ESP_ERR_TIMEOUT || opened==ESP_ERR_HTTP_CONNECTING ||
+                     opened==ESP_ERR_HTTP_EAGAIN || esp_http_client_get_errno(client)==ETIMEDOUT))
+        *status=-3;
+      break;
+    }
     const auto length=esp_http_client_fetch_headers(client);
     const int code=esp_http_client_get_status_code(client);
     if (status) *status=code;
+    if (length==-ESP_ERR_HTTP_EAGAIN || length==-ESP_ERR_HTTP_READ_TIMEOUT) {
+      if (status) *status=-3;
+      break;
+    }
     if (code!=200 || length>(int64_t)max) break;
     out.data=(uint8_t*)psram_malloc(max+1);
     if (!out.data) break;
@@ -78,6 +88,8 @@ bool get_http(const String& url,size_t max,Buffer& out,int* status=nullptr) {
     }
     ok=n>=0 && out.size && esp_http_client_is_complete_data_received(client);
     if (ok) out.data[out.size]=0;
+    else if (status && (n==-ESP_ERR_HTTP_EAGAIN || n==-ESP_ERR_HTTP_READ_TIMEOUT ||
+                         (int32_t)(deadline-millis())<=0)) *status=-3;
   } while(false);
   esp_http_client_close(client);esp_http_client_cleanup(client);
   return ok;
@@ -142,6 +154,7 @@ void sync_once() {
   deskbot_ws_format_active_url(configured,sizeof(configured));
   server_endpoint::Url target;
   if (!server_endpoint::bootstrap(configured,target)) {
+    s_discovery_status.store(-2);
     s_result="invalid_address";
     log_error("[BOOTSTRAP] configure a complete HTTP(S) discovery endpoint");
     return;
@@ -159,7 +172,7 @@ void sync_once() {
   Buffer config;
   int status=0;
   if (!get_http(String(server_endpoint::with_device(configured,get_device_id()).c_str()),16*1024,config,&status)) {
-    s_discovery_status.store(status>0 && status!=200 ? status : -1);
+    s_discovery_status.store(status==-3 || (status>0 && status!=200) ? status : -1);
     s_result="http_unavailable";
     log_warn("[BOOTSTRAP] discovery failed HTTP=%d; keeping pack %s",status,face_assets_version());
     if(store)prefs.end();return;

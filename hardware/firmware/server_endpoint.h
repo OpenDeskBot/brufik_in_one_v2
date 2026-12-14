@@ -76,10 +76,18 @@ inline bool resolve(const Url& base, const char* value, bool websocket, std::str
   const std::string scheme = websocket ? (base.secure() ? "wss" : "ws") : base.scheme;
   result = ref[0] == '/' ? scheme + "://" + base.authority + ref : ref;
   Url target;
-  return parse(result, target) &&
-      (websocket ? (target.scheme == "ws" || target.scheme == "wss") :
-                   (target.scheme == "http" || target.scheme == "https")) &&
-      (!base.secure() || target.secure()) &&
-      target.path.find("device_id=") == std::string::npos;
+  if (!parse(result, target) || target.path.find("device_id=") != std::string::npos) return false;
+  if (!websocket) {
+    return (target.scheme == "http" || target.scheme == "https") &&
+           (!base.secure() || target.secure());
+  }
+  if (target.scheme != "ws" && target.scheme != "wss") return false;
+  // The discovery origin owns the transport for both local media channels.
+  // Preserve explicit TLS on independent hosts/ports. Never send plaintext
+  // after HTTPS discovery, even for an absolute ws:// advertisement.
+  if (base.secure() || target.authority == base.authority) {
+    result = scheme + "://" + target.authority + target.path;
+  }
+  return result.size() < kUrlCapacity;
 }
 }  // namespace server_endpoint

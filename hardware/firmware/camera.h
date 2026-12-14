@@ -10,7 +10,7 @@ bool setup_camera();
 void camera_deinit();
 
 /** 创建 camera_task：按自适应间隔抓帧并提交给独立 camera WS。 */
-void task_setup_camera();
+bool task_setup_camera();
 
 /**
  * 条件满足时抓一帧 JPEG，直接交给相机连接。

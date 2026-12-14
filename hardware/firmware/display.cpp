@@ -5,6 +5,7 @@
 #include "face_transition.h"
 #include "face_assets.h"
 #include "device_bootstrap.h"
+#include "boot_guide.h"
 #include "ws_transport.h"
 #include "device_identity.h"
 #include "pb_model.h"
@@ -617,6 +618,7 @@ static void execute_display_job(DisplayRequest& req) {
 static void task_loop_display(void*) {
   DisplayRequest req{};
   if (!usb_bench_active()) {
+    boot_guide_finish_video(DESKBOT_WS_CONNECT_TIMEOUT_MS);
     pb_anim_frame* wake = nullptr;
     size_t count = 0;
     const char* error = nullptr;

@@ -171,6 +171,15 @@ void check(const char* path,Result expected,bool compatible,bool camera) {
       assert(server_endpoint::resolve(base,doc["data"]["camera"]["url"],true,expected));
       assert(!strcmp(settings.camera_endpoint,expected.c_str()));
     }
+    if (camera && !strcmp(doc["data"]["realtime"]["url"],"/asr_chat") &&
+        !strcmp(doc["data"]["camera"]["url"],"/camera_uplink")) {
+      assert(!strcmp(settings.stream_endpoint,"ws://bootstrap.example:9000/asr_chat"));
+      assert(!strcmp(settings.camera_endpoint,"ws://bootstrap.example:9000/camera_uplink"));
+      Settings secure;
+      assert(decode(doc.as<JsonVariantConst>(),"rom-test","https://www.xiaowaibot.com/api/device/bootstrap",secure)==Result::ready);
+      assert(!strcmp(secure.stream_endpoint,"wss://www.xiaowaibot.com/asr_chat"));
+      assert(!strcmp(secure.camera_endpoint,"wss://www.xiaowaibot.com/camera_uplink"));
+    }
     assert(settings.package.size>0 && strlen(settings.package.sha256)==64);
     assert(strlen(settings.package.version)==16);
     assert(server_endpoint::resolve(base,doc["data"]["face_pack"]["url"],false,expected));

@@ -41,7 +41,11 @@ int main() {
   assert(resolve(base,"wss://camera.example:8444/v2/upload",true,result));
   assert(parse(result,target) && target.host=="camera.example" && target.port==8444);
   assert(resolve(base,"https://cdn.example/assets/version.json",false,result));
-  assert(!resolve(base,"ws://voice.example/audio",true,result));
+  assert(resolve(base,"ws://voice.example/audio",true,result));
+  assert(result=="wss://voice.example/audio" && parse(result,target) && target.port==443);
+  assert(resolve(base,"ws://discovery.example:9443/camera?zone=cn",true,result));
+  assert(result=="wss://discovery.example:9443/camera?zone=cn");
+  assert(!resolve(base,("ws://voice.example/"+std::string(492,'x')).c_str(),true,result));
   assert(!resolve(base,"http://cdn.example/face",false,result));
   assert(!resolve(base,"//other.example/audio",true,result));
   assert(!resolve(base,"relative/audio",true,result));
@@ -51,6 +55,13 @@ int main() {
   assert(resolve(base,"/audio",true,result) && result=="ws://local.example/audio");
   assert(resolve(base,"wss://voice.example/audio",true,result));
   assert(resolve(base,"https://cdn.example/face",false,result));
+  assert(bootstrap("http://10.1.2.3:9000",base));
+  assert(resolve(base,"wss://10.1.2.3:9000/asr_chat",true,result));
+  assert(result=="ws://10.1.2.3:9000/asr_chat");
+  assert(resolve(base,"/camera_uplink",true,result));
+  assert(result=="ws://10.1.2.3:9000/camera_uplink");
+  assert(resolve(base,"wss://10.1.2.3:9443/camera",true,result));
+  assert(result=="wss://10.1.2.3:9443/camera");
   assert(!bootstrap(("http://host/"+std::string(512,'x')).c_str(),target));
 }
 '''

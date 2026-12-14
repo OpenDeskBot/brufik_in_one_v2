@@ -3,7 +3,7 @@
 
 bool setup_device_bootstrap();
 bool task_setup_device_bootstrap();
-// 0 pending, -1 transport/read failure, -2 invalid response, otherwise HTTP status.
+// 0 pending, -1 transport/read failure, -2 invalid response, -3 timeout, otherwise HTTP status.
 int device_bootstrap_discovery_status();
 bool device_bootstrap_done();
 bool device_bootstrap_stream_enabled();

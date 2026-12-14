@@ -21,14 +21,15 @@ void boot_guide_server_result(bool ok, const char* detail);
 /** 上电首屏：两道青色眼缝。 */
 void boot_guide_show_eyes();
 
-/** 开机阶段等待 ASR WS 就绪（屏幕提示）。 */
-bool boot_guide_wait_ws_ready(unsigned timeout_ms);
+/** Setup owns the screen until the display task starts. */
+void boot_guide_wait_ws_ready(unsigned timeout_ms, bool voice_started);
+void boot_guide_camera_started(bool ok);
+/** Runs only on the display task and yields to playback. */
+void boot_guide_finish_video(unsigned timeout_ms);
 
 /* ========== 当前云服务器（builtin + NVS）========== */
 
 void deskbot_ws_format_builtin_url(char* buf, size_t buf_sz);
-
-bool deskbot_ws_is_active_configured();
 
 void deskbot_ws_format_active_url(char* buf, size_t buf_sz);
 

@@ -290,13 +290,13 @@ void camera_deinit() {
   s_task_ready = false;
 }
 
-void task_setup_camera() {
+bool task_setup_camera() {
   if (!s_camera_ok) {
     log_warn("[CAMERA] task_setup_camera skipped (setup_camera not ok)");
-    return;
+    return false;
   }
   if (s_task) {
-    return;
+    return true;
   }
   s_task_ready = true;
   BaseType_t rc = utils_task_create_pinned(task_loop_camera, "camera", kCameraTaskStack, nullptr,
@@ -305,10 +305,11 @@ void task_setup_camera() {
     log_error("[CAMERA] task create failed rc=%d", (int)rc);
     s_task = nullptr;
     s_task_ready = false;
-    return;
+    return false;
   }
   log_warn("[CAMERA] task OK stack=%u prio=%u interval=%ums", (unsigned)kCameraTaskStack,
            (unsigned)kCameraTaskPrio, (unsigned)camera_ws_capture_interval_ms());
+  return true;
 }
 
 bool camera_try_capture_jpeg(uint8_t** packed, size_t* packed_len) {

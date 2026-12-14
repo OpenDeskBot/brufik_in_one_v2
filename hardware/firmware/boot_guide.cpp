@@ -1,4 +1,7 @@
 #include "boot_guide.h"
+#include "boot_steps.h"
+#include "camera_ws_transport.h"
+#include <atomic>
 #include "device_bootstrap.h"
 #include "device_identity.h"
 #include "server_endpoint.h"
@@ -237,25 +240,61 @@ void boot_guide_wifi_result(bool ok, const char* ssid, const char* detail) {
   phase_draw_lines(line2, line3, nullptr, nullptr);
 }
 
-static void show_endpoint(const char* title, const char* url, const char* detail = nullptr) {
-  Adafruit_GFX* target = phase_target(true);
-  phase_append_line(target, title);
-  if (detail) phase_append_line(target, detail, DESKBOT_DISPLAY_COLOR_YELLOW);
-  server_endpoint::Url parsed;
-  if (url && server_endpoint::parse(url, parsed)) {
-    const std::string origin = parsed.scheme + "://" + parsed.authority;
-    const std::string path = parsed.path.substr(0, parsed.path.find('?'));
-    constexpr size_t columns = (DESKBOT_DRAW_W - DESKBOT_DISPLAY_BOOT_SX) / 6;
-    for (const auto* part : {&origin, &path}) {
-      for (size_t i = 0; i < part->size(); i += columns) {
-        if (s_phase_next_y + display_text_line_height(1) > DESKBOT_DRAW_H) break;
-        phase_append_line(target, part->substr(i, columns).c_str());
-      }
+namespace {
+using boot_steps::Status;
+using boot_steps::Steps;
+// Written by setup, then owned exclusively by display_render.
+Steps s_steps;
+char s_config_host[64]{};
+std::atomic<Status> s_camera_start{Status::pending};
+
+void show_steps(const Steps& next) {
+  if (next == s_steps) return;
+  s_steps = next;
+  auto* screen = display_guide_target_begin(true);
+  int16_t y;
+  draw_brufik_logo(screen, &y);
+  constexpr int16_t left = DESKBOT_DISPLAY_BOOT_SX + 4;
+  constexpr int16_t right = DESKBOT_DRAW_W - left;
+  constexpr int16_t status_x = right - 7 * 6;
+  constexpr uint16_t white = DESKBOT_DISPLAY_COLOR_WHITE;
+  constexpr uint16_t yellow = DESKBOT_DISPLAY_COLOR_YELLOW;
+  const size_t length = strlen(s_config_host);
+  // Keep the entire hostname visible, even at the 63-character URL limit.
+  constexpr size_t columns = (right - left) / 6;
+  // Draw the ASCII host at a fixed 6 px per glyph. Leave space for five
+  // Chinese characters, the dots and padding before the status column.
+  const bool separate = length > (status_x - left - 5 * 12 - 36) / 6;
+  if (separate) {
+    for (size_t i = 0; i < length; i += columns) {
+      char part[columns + 1];
+      snprintf(part, sizeof(part), "%.*s", (int)columns, s_config_host + i);
+      display_text_draw(screen, left, y, part, 1, white);
+      y += 16;
     }
   }
+  y += 12;
+  auto row = [&](const char* text, Status value, int16_t x) {
+    display_text_draw(screen, x, y, text, 1, white);
+    const uint16_t color = value == Status::ok ? DESKBOT_DISPLAY_COLOR_GREEN :
+        value == Status::error || value == Status::timeout ? DESKBOT_DISPLAY_COLOR_RED : yellow;
+    display_text_draw(screen, status_x, y + 3, boot_steps::label(value), 1, color);
+    y += 33;
+  };
+  if (!separate && length) {
+    display_text_draw(screen, left, y, "从", 1, white);
+    display_text_draw(screen, left + 16, y + 3, s_config_host, 1, white);
+    row("获取配置...", next.config, left + 20 + 6 * length);
+  } else {
+    row("获取配置...", next.config, left);
+  }
+  row("建立语音连接...", next.voice, left);
+  row("建立视频连接...", next.video, left);
   display_guide_target_end();
-  phase_end();
+  log_warn("[BOOT_LINK] host=%s config=%s voice=%s video=%s", s_config_host,
+           boot_steps::label(next.config), boot_steps::label(next.voice), boot_steps::label(next.video));
 }
+}  // namespace
 
 void boot_guide_server_result(bool ok, const char* detail) {
   phase_draw_lines(ok ? "云服务器已连接" : "云服务器连接失败", detail, nullptr, nullptr);
@@ -269,60 +308,66 @@ void boot_guide_show_eyes() {
   display_guide_target_end();
 }
 
-bool boot_guide_wait_ws_ready(unsigned timeout_ms) {
-  char ws_url[server_endpoint::kUrlCapacity];
-  deskbot_ws_format_active_url(ws_url, sizeof(ws_url));
-
-  if (!deskbot_ws_is_active_configured()) {
-    boot_guide_server_result(false, "请填写 HTTP(S) 启动接口");
-    delay(1200);
-    return false;
+void boot_guide_wait_ws_ready(unsigned timeout_ms, bool voice_started) {
+  phase_end();
+  char url[server_endpoint::kUrlCapacity];
+  deskbot_ws_format_active_url(url, sizeof(url));
+  server_endpoint::Url base;
+  if (!server_endpoint::bootstrap(url, base)) {
+    show_steps({Status::error, Status::skipped, Status::skipped});
+    return;
   }
-
-  show_endpoint("读取启动配置", ws_url);
-  bool showing_stream = false;
-  const unsigned long started_ms = millis();
-  while (millis() - started_ms < timeout_ms) {
+  strlcpy(s_config_host, base.host.c_str(), sizeof(s_config_host));
+  const uint32_t start = millis();
+  for (;;) {
     device_identity_poll();
-    if (!showing_stream && device_bootstrap_stream_enabled()) {
-      show_endpoint("连接语音服务", device_bootstrap_stream_url());
-      showing_stream = true;
-    }
-    const auto state = ws_conversation();
-    if (ws_transport_ready() && state != media_wire::Conversation::connecting) {
-      const char* label = state == media_wire::Conversation::ready ? "语音服务已连接" :
-                          state == media_wire::Conversation::disabled ? "自动回复已关闭" : "语音服务重试中";
-      show_endpoint(label, device_bootstrap_stream_url());
-      delay(800);
-      return true;
-    }
-    delay(100);
+    const bool expired = millis() - start >= timeout_ms;
+    const auto next = boot_steps::connections(device_bootstrap_discovery_status(), voice_started,
+                                              ws_transport_ready(), ws_conversation(), expired);
+    show_steps(next);
+    if (next.config != Status::working && next.voice != Status::working) return;
+    delay(80);
   }
+}
 
-  if (device_bootstrap_stream_enabled()) {
-    show_endpoint(ws_transport_ready() ? "语音服务准备中" : "设备连接超时", device_bootstrap_stream_url());
-  } else {
-    const int status = device_bootstrap_discovery_status();
-    char detail[32]{};
-    if (status > 0 && status != 200) snprintf(detail, sizeof(detail), "HTTP %d", status);
-    else if (status == -2) snprintf(detail, sizeof(detail), "启动配置无效");
-    else if (status == -1) snprintf(detail, sizeof(detail), "网络请求失败");
-    show_endpoint(detail[0] ? "读取启动配置失败" : "正在准备语音连接", ws_url, detail);
+void boot_guide_camera_started(bool ok) {
+  s_camera_start.store(ok ? Status::ok : Status::error, std::memory_order_release);
+}
+
+void boot_guide_finish_video(unsigned timeout_ms) {
+  // The camera is initialized after voice. Never hold up mic, PB or the main
+  // loop to paint these rows. Pairing, reset and playback take precedence.
+  const uint32_t start = millis();
+  uint32_t finished = 0;
+  while (!display_render_input_queue_depth() && !display_cancel_pending() &&
+         !ws_transport_claim_code() && !device_reset_pending()) {
+    const uint32_t now = millis();
+    Steps next = s_steps;
+    if (next.config == Status::ok && next.video != Status::skipped) {
+      if (!ws_transport_ready()) {
+        next.voice = Status::error;
+        next.video = Status::skipped;
+      } else {
+        next.voice = boot_steps::voice_state(ws_conversation(), true);
+        next.video = boot_steps::video(device_bootstrap_camera_enabled() && ws_transport_camera_ms(),
+            s_camera_start.load(std::memory_order_acquire), camera_ws_transport_ready(),
+            now - start >= timeout_ms);
+      }
+    }
+    show_steps(next);
+    if (next.video != Status::working) {
+      if (!finished) finished = now;
+      if (now - finished >= 900) return;
+    } else {
+      finished = 0;
+    }
+    vTaskDelay(pdMS_TO_TICKS(40));
   }
-  delay(1200);
-  return false;
 }
 
 void deskbot_ws_format_builtin_url(char* buf, size_t buf_sz) {
   if (!buf || !buf_sz) return;
   snprintf(buf, buf_sz, "%s", DESKBOT_BOOTSTRAP_URL);
-}
-
-bool deskbot_ws_is_active_configured() {
-  char url[server_endpoint::kUrlCapacity];
-  deskbot_ws_format_active_url(url, sizeof(url));
-  server_endpoint::Url target;
-  return server_endpoint::bootstrap(url, target);
 }
 
 void deskbot_ws_format_active_url(char* buf, size_t buf_sz) {
