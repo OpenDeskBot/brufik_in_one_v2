@@ -14,9 +14,16 @@ class CameraTlsMemoryTest(unittest.TestCase):
             (root / "freertos").mkdir()
             (root / "mbedtls").mkdir()
             (root / "freertos/FreeRTOS.h").write_text("using TaskHandle_t = void*;")
-            (root / "freertos/task.h").write_text("TaskHandle_t xTaskGetCurrentTaskHandle();")
+            (root / "freertos/task.h").write_text("""
+TaskHandle_t xTaskGetCurrentTaskHandle();
+void vTaskDelay(unsigned);
+#define pdMS_TO_TICKS(ms) (ms)
+""")
+            (root / "mbedtls/ssl.h").write_text("struct mbedtls_ssl_context {};")
             (root / "esp_heap_caps.h").write_text("""
 constexpr unsigned MALLOC_CAP_SPIRAM=1, MALLOC_CAP_8BIT=2;
+constexpr unsigned MALLOC_CAP_INTERNAL=4, MALLOC_CAP_DMA=8;
+size_t heap_caps_get_largest_free_block(unsigned);
 void* heap_caps_calloc(size_t,size_t,unsigned);
 void heap_caps_free(void*);
 """)
@@ -46,11 +53,51 @@ void* heap_caps_calloc(size_t n,size_t s,unsigned caps) {
   return spiram ? calloc(n,s) : nullptr;
 }
 void heap_caps_free(void* p) { free(p); }
+static size_t dma=4096, requested;
+static unsigned waits;
+static int result;
+void vTaskDelay(unsigned n) { assert(n==10); ++waits; }
+size_t heap_caps_get_largest_free_block(unsigned caps) {
+  assert(caps==(MALLOC_CAP_INTERNAL|MALLOC_CAP_DMA|MALLOC_CAP_8BIT));
+  return dma;
+}
+static const unsigned char* last_data;
+extern "C" int __real_mbedtls_ssl_write(mbedtls_ssl_context*,const unsigned char* data,size_t len) {
+  requested=len;
+  last_data=data;
+  return result ? result : int(len);
+}
 int main() {
   assert(camera_tls_memory_init());
+  unsigned char jpeg[14231]={};
+  assert(__wrap_mbedtls_ssl_write(nullptr,jpeg,4096)==4096);
   assert(!alloc_fn(1,16800));
   current=&camera;
   camera_tls_register_task();
+  dma=1200;
+  result=-0x6880; // WANT_WRITE
+  assert(__wrap_mbedtls_ssl_write(nullptr,jpeg,4096)==result && requested==768 && waits==3);
+  dma=4096;
+  result=300;
+  size_t sent=0;
+  while(sent<sizeof(jpeg)) {
+    size_t left=sizeof(jpeg)-sent;
+    int n=__wrap_mbedtls_ssl_write(nullptr,jpeg+sent,left>4096?4096:left);
+    assert(last_data==jpeg+sent && requested==(left>768?768:left));
+    assert(n>0 && n<=768);
+    sent+=n;
+    result=0;
+  }
+  assert(sent==sizeof(jpeg) && waits==3);
+  auto stats=camera_tls_take_stats();
+  assert(stats.min_dma_block==1200 && stats.max_write==768 && stats.waits==3);
+  dma=500;
+  current=&voice;
+  assert(__wrap_mbedtls_ssl_write(nullptr,jpeg,4096)==4096 && waits==3);
+  assert(camera_tls_take_stats().max_write==0);
+  current=&camera;
+  result=-1;
+  assert(__wrap_mbedtls_ssl_write(nullptr,jpeg,64)==-1 && waits==3);
   for(int i=0; i<100; ++i) {
     auto* rx=(unsigned char*)alloc_fn(1,16800);
     auto* tx=(unsigned char*)alloc_fn(2,8400);

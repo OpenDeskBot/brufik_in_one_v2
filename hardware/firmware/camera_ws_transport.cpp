@@ -174,6 +174,7 @@ void task_loop(void*) {
   uint32_t ewma_ms = 0;
   uint32_t last_change_ms = 0;
   uint8_t good_sends = 0;
+  uint32_t sent_frames = 0;
 
   for (;;) {
     if (s_disconnect_requested.exchange(false, std::memory_order_acq_rel)) {
@@ -210,6 +211,14 @@ void task_loop(void*) {
     const bool ok = s_client.sendBIN(frame.data, frame.len);
     const uint32_t send_ms = millis() - started;
     free(frame.data);
+    if (ok) ++sent_frames;
+    if (!ok || s_first_frame || sent_frames % 10 == 0) {
+      const auto stats = camera_tls_take_stats();
+      log_warn("[CAMERA_WS] frames_ok=%u tls_max_write=%u dma_min_block=%u dma_waits=%u",
+               (unsigned)sent_frames, (unsigned)stats.max_write,
+               stats.min_dma_block == SIZE_MAX ? 0u : (unsigned)stats.min_dma_block,
+               stats.waits);
+    }
     if (ok && s_first_frame) {
       s_first_frame = false;
       log_warn("[CAMERA_WS] first frame sent bytes=%u", (unsigned)frame.len);
