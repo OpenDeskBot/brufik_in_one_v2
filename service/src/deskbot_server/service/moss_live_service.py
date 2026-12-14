@@ -24,7 +24,6 @@ from deskbot_server.service import memory_service as memory
 from deskbot_server.service.application.memory_session import MemorySession
 from deskbot_server.service.conversation_service import moss_config
 from deskbot_server.service.pipeline.opus_uplink import decode_opus_batch
-from deskbot_server.utils.audio_resample import upsample_pcm16_mono
 from deskbot_server.utils.streaming_pcm import Pcm48To16
 
 logger = logging.getLogger("deskbot-server")
@@ -80,7 +79,6 @@ class MossLiveBridge:
         self.closed = False
         self.failed = False
         self.changed = asyncio.Event()
-        self.was_pcm = False
         self.ready = False
         self.startup_audio_skipped = 0
         self.uploaded_frames = 0
@@ -179,18 +177,9 @@ class MossLiveBridge:
             return
         if data.get("ch") != 1 or data.get("frames") != 2:
             raise ValueError("invalid microphone frame count")
-        if data.get("codec") == "s16le" and data.get("sr") == 8000:
-            if self.provider != "flecket" or not self.client.config.allow_barge_in or len(media) != 640:
-                raise ValueError("unexpected playback microphone")
-            pcm = upsample_pcm16_mono(media, 8000, 16000)
-            self.was_pcm = True
-        elif data.get("codec") == "opus" and data.get("sr") == 16000:
-            if self.was_pcm:
-                self.decoder = opuslib_next.Decoder(16000, 1)
-                self.was_pcm = False
-            pcm = decode_opus_batch(self.decoder, media, sample_rate=16000, opus_frames=2)
-        else:
-            raise ValueError("invalid microphone format")
+        if data.get("codec") != "opus" or data.get("sr") != 16000:
+            raise ValueError("expected 16 kHz Opus microphone audio")
+        pcm = decode_opus_batch(self.decoder, media, sample_rate=16000, opus_frames=2)
         if len(pcm) != 1280:
             raise ValueError("invalid microphone duration")
         self.queue_pcm(pcm)
@@ -1102,16 +1091,14 @@ class DeviceLink:
         from deskbot_server.utils.ws_utils import WsUtils
 
         ready = self.status == "ready" and not self.reload
-        raw = bool(ready and self.bridge.provider == "flecket"
-                   and getattr(self.bridge.client.config, "allow_barge_in", False))
         self.camera_ms = self._camera_interval()
         self.wire.mic = self.mic if ready else 0
-        self.wire.barge_pcm = raw
-        # The published 0.0.4 decoder requires this field. New ROM owns its idle policy.
+        # Keep barge_pcm present for the ROM handshake. True bypasses on-device
+        # AEC during playback and its tail. Flecket controls barge-in independently.
         state = dict(type="state", idle_mode="off" if self.claim_code else "full",
                      absent=bool(self.camera_ms and recently_empty(self.device_id)),
                      conversation=self.status, mic=self.wire.mic,
-                     barge_pcm=raw, camera_ms=self.camera_ms)
+                     barge_pcm=False, camera_ms=self.camera_ms)
         if self.claim_code:
             if time.monotonic() >= self.claim_deadline or self.claim_attempts >= 5:
                 self.rotate_claim()
@@ -1124,7 +1111,6 @@ class DeviceLink:
     async def retire(self):
         bridge, self.bridge = self.bridge, None
         self.wire.mic = 0
-        self.wire.barge_pcm = False
         if bridge:
             if self.entry.conversation_session is bridge:
                 self.entry.conversation_session = None
@@ -1221,7 +1207,7 @@ class DeviceLink:
                 try:
                     self.bridge.offer_audio(data, frame.bin)
                 except (ValueError, opuslib_next.OpusError):
-                    self.bridge.was_pcm = True  # Reset the decoder at the next Opus packet.
+                    self.bridge.decoder = opuslib_next.Decoder(16000, 1)
                     continue
             elif data["type"] == "pb_ack":
                 ack = _normalize_incoming_pb_ack(data)

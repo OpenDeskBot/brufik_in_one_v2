@@ -27,7 +27,6 @@ class MediaWire:
 
     def __init__(self):
         self.mic = 0
-        self.barge_pcm = False
         self.epochs: OrderedDict[int, tuple[str, int]] = OrderedDict()
         self.meta: tuple | None = None
         self.uplink_idx = -1
@@ -88,7 +87,7 @@ class MediaWire:
             return None
         if raw[:3] != MAGIC or len(raw) < 4:
             return None
-        if raw[3] in (2, 4):
+        if raw[3] == 2:  # Only processed Opus. Type 4 carries the raw microphone.
             if not self.mic or not AUDIO_HEADER.size < len(raw) <= AUDIO_HEADER.size + 4096:
                 return None
             _, _, _, epoch, idx, pts, duration, frames, size = AUDIO_HEADER.unpack_from(raw)
@@ -96,22 +95,17 @@ class MediaWire:
             if (epoch != self.mic or idx <= self.uplink_idx or frames != MIC_FRAMES
                     or duration != frames * 20 or size != len(media)):
                 return None
-            pcm = raw[3] == 4
-            if pcm:
-                if not self.barge_pcm or size != duration * 16:
+            pos = 0
+            for _ in range(frames):
+                n = int.from_bytes(media[pos:pos+2], "big")
+                pos += 2 + n
+                if not 1 <= n <= 256 or pos > size:
                     return None
-            else:
-                pos = 0
-                for _ in range(frames):
-                    n = int.from_bytes(media[pos:pos+2], "big")
-                    pos += 2 + n
-                    if not 1 <= n <= 256 or pos > size:
-                        return None
-                if pos != size:
-                    return None
+            if pos != size:
+                return None
             self.uplink_idx = idx
-            return PackedFrame(dict(type="audio", codec="s16le" if pcm else "opus",
-                                    sr=8000 if pcm else 16000, ch=1, frames=frames,
+            return PackedFrame(dict(type="audio", codec="opus",
+                                    sr=16000, ch=1, frames=frames,
                                     pts_ms=pts), size, media)
         if raw[3] == 3 and len(raw) == ACK_HEADER.size:
             _, _, _, epoch, idx, played, buffered, device, space, code, flags, wait = ACK_HEADER.unpack(raw)

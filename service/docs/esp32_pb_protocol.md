@@ -131,7 +131,7 @@ hardware/.venv/bin/python hardware/scripts/enroll_device.py --port /dev/cu.usbmo
 3. 不满足登记策略、公钥不匹配、签名无效或超时关闭连接，关闭码 1008。只有校验通过的主连接可以替换同 ID 的旧主连接。相机收到独立的 TEXT `ready` 后才发送 JPEG。主连接直接收到 TEXT `state`，后续仅在字段变化时推送。
 
 ```json
-{"type":"state","conversation":"ready","mic":1,"barge_pcm":true,"camera_ms":500,"idle_mode":"full","absent":false}
+{"type":"state","conversation":"ready","mic":1,"barge_pcm":false,"camera_ms":500,"idle_mode":"full","absent":false}
 ```
 
 - `conversation` 取 `connecting`、`ready`、`disabled` 或 `error`。仅 ready 时 `mic` 为非零的上行会话编号，每次进入 ready 递增。其他状态停止上行音频，后台仍可下发播放和设备命令。
@@ -174,7 +174,7 @@ hardware/.venv/bin/python hardware/scripts/enroll_device.py --port /dev/cu.usbmo
 |---|---:|---|
 | 0 | 2 | ASCII `DB` |
 | 2 | 1 | 版本 1 |
-| 3 | 1 | 类型：1 下行纯音频续包，2 上行 Opus，4 上行打断 PCM |
+| 3 | 1 | 类型：1 下行纯音频续包，2 上行 Opus，4 原始麦克风 PCM（服务端丢弃） |
 | 4 | 4 | 上行为当前 mic 编号，下行为非零播放 epoch |
 | 8 | 4 | idx；下行共用 PB 序号，上行连接内递增且允许跳号 |
 | 12 | 4 | pts_ms |
@@ -184,7 +184,11 @@ hardware/.venv/bin/python hardware/scripts/enroll_device.py --port /dev/cu.usbmo
 
 下行只能用于已经登记首包的纯音频 `pb_chunk`，编码由首包继承，需匹配 epoch、连续 idx 和非倒退时间戳，媒体尾部必须精确等长。带表情、舵机、音量等额外控制的包仍走基础格式。`pb_end/pb_single/pb_cancel` 不使用此头。
 
-每个上行包固定 2 帧，共 40ms，单声道。常规使用 16kHz Opus，每帧前加 u16be 字节长度。仅 Flecket 启用打断且 `barge_pcm=true` 时，在播放及回声尾段改用 8kHz s16le，每包 640 字节。两种编码互斥，不能附加第二份音频。上行 idx 在同一主连接内递增，允许跳号。过期 mic 编号、重复序号、尺寸错误或旧 JSON 音频直接丢弃。
+每个上行包固定 2 帧，共 40ms，单声道 16kHz Opus，每帧前加 u16be 字节长度。服务端始终下发 `barge_pcm=false`，使 ROM 在播放期间及回声尾段继续使用 AEC 处理后的音频。播放期间及尾段若 AEC 输出不可用，ROM 用静音兜底。服务端丢弃类型 4 的原声包。
+
+Flecket 的 `allow_barge_in` 独立控制插话。开启时转发解码后的音频，关闭时在播放及保护期内向 Flecket 发送静音。两种设置均保持同一条 Opus 音频流。
+
+上行 idx 在同一主连接内递增，允许跳号。过期 mic 编号、重复序号、尺寸错误或旧 JSON 音频直接丢弃。
 
 ## 8. 执行回执、流控与取消
 

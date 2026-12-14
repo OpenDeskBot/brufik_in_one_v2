@@ -66,9 +66,9 @@ def test_binary_only_microphone_requires_active_epoch_and_exact_batch():
     assert w.uplink(packet(idx=1, media=opus[:-1])) is None
     assert w.uplink(packet(idx=1, frames=3)) is None
     assert w.uplink(packet(4, idx=1, media=bytes(640))) is None
-    w.barge_pcm = True
     assert w.uplink(packet(4, idx=1, media=bytes(639))) is None
-    assert w.uplink(packet(4, idx=1, media=bytes(640))).doc["sr"] == 8000
+    # A rejected raw packet must not consume the next Opus sequence number.
+    assert w.uplink(packet(idx=1)).doc["codec"] == "opus"
     w.mic = 2
     assert w.uplink(packet(idx=2)) is None
     assert w.uplink(packet(epoch=2, idx=3)).doc["sr"] == 16000
