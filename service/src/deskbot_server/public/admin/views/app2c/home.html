@@ -95,7 +95,7 @@
 
     <div class="home-quick-panel">
       <div class="home-quick-hd"><b>换个表情</b><small>仅下发预置表情</small></div>
-      <select v-model="quick.pb.selected" :disabled="!bound || quick.pb.busy">
+      <select data-transient v-model="quick.pb.selected" :disabled="!bound || quick.pb.busy">
         <option value="">选择预置表情</option>
         <option v-for="s in quick.pb.scenes" :key="s" :value="s">[[ pbSceneTitle(s) ]]</option>
       </select>

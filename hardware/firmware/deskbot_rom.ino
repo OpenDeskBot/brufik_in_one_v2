@@ -4,6 +4,7 @@
 #include "usb_bench.h"
 #include "camera.h"
 #include "camera_ws_transport.h"
+#include "camera_tls_memory.h"
 #include "deskbot_config.h"
 #include "wifi_provision.h"
 #include "display.h"
@@ -46,6 +47,7 @@ void setup() {
   // buffer. HWCDC otherwise retries 20 * 100ms per write under backpressure.
   Serial.setTxTimeoutMs(0);
   // 首先向双轴写入配置中位；机械归中与亮屏、USB 枚举并行。
+  if (!camera_tls_memory_init()) log_error("[BOOT] TLS allocator setup failed");
   const bool identity_ready = device_identity_init();
   setup_head();
   setup_display();

@@ -164,7 +164,7 @@ async function render(html, payload, device, commit = () => {}, signal) {
  if (reuse) window.dispatchEvent(new CustomEvent('deskbot:device-changed', {detail:{deviceId:scope.device}}));
  return true;
 }
-document.addEventListener('focusin',event=>{const el=event.target;if(el.matches('.shell main input,.shell main textarea,.shell main select')&&!changed.has(el))changed.set(el,field(el));});
+document.addEventListener('focusin',event=>{const el=event.target;if(!el.hasAttribute('data-transient')&&el.matches('.shell main input,.shell main textarea,.shell main select')&&!changed.has(el))changed.set(el,field(el));});
 window.addEventListener('beforeunload',event=>{if(dirty()||writes){event.preventDefault();event.returnValue='';}});
 window.DeskbotUI={nativeFetch,render,notice,canLeave,patchVue,
  async duringWrite(fn){writes++;try{return await fn();}finally{writes--;}},

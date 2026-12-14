@@ -1,0 +1,31 @@
+{
+  "name": "小歪 Deskbot v2",
+  "version": "0.0.8",
+  "new_install_improv_wait_time": 0,
+  "sha256": "1844088439fbb58517586974a0f282ce025024cb4c2e413ce8f3b921fef084ef",
+  "released_at": 1797245714,
+  "new_install_prompt_erase": true,
+  "builds": [
+    {
+      "chipFamily": "ESP32-S3",
+      "parts": [
+        {
+          "path": "bootloader.bin",
+          "offset": 0
+        },
+        {
+          "path": "partitions.bin",
+          "offset": 32768
+        },
+        {
+          "path": "boot_app0.bin",
+          "offset": 57344
+        },
+        {
+          "path": "deskbot-v2-0.0.8.bin",
+          "offset": 65536
+        }
+      ]
+    }
+  ]
+}

@@ -1,5 +1,6 @@
 #include "device_identity.h"
 #include "camera_ws_transport.h"
+#include "camera_tls_memory.h"
 #include "device_bootstrap.h"
 #include "server_tls.h"
 
@@ -37,6 +38,8 @@ Frame s_latest;
 TaskHandle_t s_task = nullptr;
 bool s_setup_ok = false;
 bool s_signed = false;
+bool s_first_frame = false;
+size_t s_tls_start_bytes = 0;
 bool s_bootstrap_path_ready = false;
 uint32_t s_connect_started_ms = 0;
 uint32_t s_last_attempt_ms = 0;
@@ -147,7 +150,10 @@ void ensure_connected() {
     ++s_fail_count;
   }
   s_client.disconnect();
-  s_client.setReconnectInterval(0);
+  // The library cleans up a failed TCP connection on its next loop. Avoid
+  // launching a second TLS handshake in that same cleanup iteration.
+  s_client.setReconnectInterval(kReconnectMinMs);
+  s_tls_start_bytes = camera_tls_external_bytes();
   if (s_target.is_wss) {
     server_begin_wss(s_client,s_target,s_path.c_str());
   } else {
@@ -155,12 +161,15 @@ void ensure_connected() {
   }
   s_state.store(LinkState::kConnecting, std::memory_order_release);
   s_connect_started_ms = millis();
-  log_warn("[CAMERA_WS] connect %s://%s:%u%s backoff=%ums",
+  log_warn("[CAMERA_WS] connect %s://%s:%u%s backoff=%ums largest_internal=%u largest_psram=%u",
            s_target.is_wss ? "wss" : "ws", s_target.host,
-           (unsigned)s_target.port, s_path.c_str(), (unsigned)backoff);
+           (unsigned)s_target.port, s_path.c_str(), (unsigned)backoff,
+           (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_INTERNAL | MALLOC_CAP_8BIT),
+           (unsigned)heap_caps_get_largest_free_block(MALLOC_CAP_SPIRAM | MALLOC_CAP_8BIT));
 }
 
 void task_loop(void*) {
+  camera_tls_register_task();
   uint32_t seen_overwrites = 0;
   uint32_t ewma_ms = 0;
   uint32_t last_change_ms = 0;
@@ -201,6 +210,10 @@ void task_loop(void*) {
     const bool ok = s_client.sendBIN(frame.data, frame.len);
     const uint32_t send_ms = millis() - started;
     free(frame.data);
+    if (ok && s_first_frame) {
+      s_first_frame = false;
+      log_warn("[CAMERA_WS] first frame sent bytes=%u", (unsigned)frame.len);
+    }
     adapt_rate(ok, send_ms, seen_overwrites, ewma_ms, good_sends, last_change_ms);
     if (!ok) {
       s_client.disconnect();
@@ -238,7 +251,9 @@ bool setup_camera_ws_transport() {
       s_connect_started_ms = 0;
       s_last_attempt_ms = 0;
       s_fail_count = 0;
-      log_warn("[CAMERA_WS] connected");
+      s_first_frame = true;
+      log_warn("[CAMERA_WS] connected tls_psram_allocated=%u",
+               (unsigned)(camera_tls_external_bytes() - s_tls_start_bytes));
     } else if (type == WStype_DISCONNECTED) {
       s_state.store(LinkState::kDown, std::memory_order_release);
       s_connect_started_ms = 0;
