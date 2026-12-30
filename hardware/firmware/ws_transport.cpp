@@ -1,4 +1,5 @@
 #include "ws_transport.h"
+#include "audio_frontend_esp_sr.h"
 #include "device_identity.h"
 #include "media_wire.h"
 #include "device_bootstrap.h"
@@ -33,6 +34,7 @@ WebSocketsClient ws_client;
 std::atomic<int> ws_state{static_cast<int>(WsState::kDisconnected)};
 std::atomic<bool> s_app_ready{false};
 std::atomic<bool> s_barge_pcm{false};
+std::atomic<bool> s_half_duplex{false};
 std::atomic<uint32_t> s_mic{0}, s_camera_ms{0}, s_claim_code{0}, s_claim_until{0};
 std::atomic<media_wire::Conversation> s_conversation{media_wire::Conversation::offline};
 std::atomic<bool> s_signed{false};
@@ -46,6 +48,7 @@ static void reset_session_state() {
   s_camera_ms.store(0);
   s_conversation.store(media_wire::Conversation::offline);
   s_barge_pcm.store(false);
+  s_half_duplex.store(false);
   s_app_ready.store(false);
   s_audio_sent=0;
   s_uplink_idx=0; s_uplink_pts=0;
@@ -162,7 +165,8 @@ static bool accept_control(uint8_t* payload, size_t length) {
     s_claim_code.store(0);
   }
   pb_runtime_set_idle(state.claim_code ? IdleMode::off : IdleMode::full, state.absent);
-  s_barge_pcm.store(state.raw);
+  s_half_duplex.store(state.half_duplex);
+  s_barge_pcm.store(state.raw && !state.half_duplex);
   s_mic.store(state.mic);
   s_camera_ms.store(state.camera_ms);
   s_conversation.store(state.conversation);
@@ -285,7 +289,14 @@ uint32_t ws_transport_claim_seconds() {
   return s_claim_code.load() ? media_wire::claim_seconds(millis(), s_claim_until.load()) : 0;
 }
 uint32_t ws_transport_claim_code() { return ws_transport_claim_seconds() ? s_claim_code.load() : 0; }
-uint32_t ws_transport_mic() { return s_mic.load(); }
+bool ws_transport_mic_blocked() {
+  return s_half_duplex.load() &&
+         (speaker_is_speaking() || audio_frontend_playback_or_tail_active());
+}
+uint32_t ws_transport_mic() {
+  const uint32_t mic = s_mic.load();
+  return mic && !ws_transport_mic_blocked() ? mic : 0;
+}
 uint32_t ws_transport_camera_ms() { return s_camera_ms.load(); }
 media_wire::Conversation ws_conversation() { return s_conversation.load(); }
 
@@ -411,7 +422,7 @@ bool ws_transport_enqueue_state(const char* json) {
 
 bool ws_transport_enqueue_mic(const uint8_t* bin, size_t len, uint32_t mic, bool raw) {
   WsTxItem item;
-  if (!mic || mic != s_mic.load() || !ws_transport_ok() || !bin || !len || len > kMaxTxAudioBin ||
+  if (!mic || mic != ws_transport_mic() || !ws_transport_ok() || !bin || !len || len > kMaxTxAudioBin ||
       (raw && (!s_barge_pcm.load() || len != media_wire::kMicBatchFrames * 320u))) return false;
   item.type=WsTxType::kAudio;
   item.mic=mic;
@@ -436,7 +447,7 @@ bool ws_transport_drain_tx(void) {
   WsTxItem item{};
   const bool control = xQueueReceive(s_control_q, &item, 0) == pdTRUE;
   if (control || xQueueReceive(s_tx_q, &item, 0) == pdTRUE) {
-    if (item.session != s_ws_session.load() || (!control && item.mic != s_mic.load())) { ws_tx_free_item(&item); return true; }
+    if (item.session != s_ws_session.load() || (!control && item.mic != ws_transport_mic())) { ws_tx_free_item(&item); return true; }
     const uint32_t t0 = millis();
     const size_t plen = item.packed_len;
     const bool ok = ws_transport_send(item.packed, plen);

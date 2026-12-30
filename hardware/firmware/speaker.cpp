@@ -280,7 +280,7 @@ static bool play(int16_t* data, size_t length) {
   if (MAX98357_SD >= 0) digitalWrite(MAX98357_SD, HIGH);
   const float vol = s_volume.load(std::memory_order_relaxed);
 
-  /* 全双工（AEC）：播放不再挡麦，仅标记"正在播音"。 */
+  /* 保持到 DMA 排空或取消，半双工据此暂停麦克风上行。 */
   s_is_speaking.store(true, std::memory_order_release);
 
   if (vol != 1.0f) {
@@ -355,9 +355,9 @@ static void stop_output(bool graceful, bool force) {
   i2s_idle(/*drain=*/graceful);
   if (MAX98357_SD >= 0) digitalWrite(MAX98357_SD, LOW);
   s_stream_active.store(false, std::memory_order_release);
-  s_is_speaking.store(false, std::memory_order_release);
   /* AEC 参考时间线收尾：让声学尾音自然衰减。 */
   audio_frontend_set_playback_active(false);
+  s_is_speaking.store(false, std::memory_order_release);
 }
 
 static bool play_wav(uint8_t* data, size_t len) {

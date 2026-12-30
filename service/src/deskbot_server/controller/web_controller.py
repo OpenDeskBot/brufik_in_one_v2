@@ -102,6 +102,7 @@ def _push_preferences(device_id, settings, *, restart):
     hub = DeviceWsService.instance()
     entry = hub._devices.get(device_id) if hub else None
     if entry and entry.link:
+        entry.link.duplex = settings["duplex"]
         entry.link.follow = bool(settings["camera_servo_auto_mode"])
         entry.link.refresh(restart=restart)
 
@@ -170,7 +171,7 @@ async def api_debug_prefs(request: Request) -> JSONResponse:
     denied = await run_blocking(device_access_denied, request.state.user_id, device_id)
     if denied is not None:
         return denied
-    updates = {field: qargs.get(field) for field in ("asr_auto_reply", "camera_servo_auto_mode")}
+    updates = {field: qargs.get(field) for field in ("asr_auto_reply", "camera_servo_auto_mode", "duplex")}
     try:
         result = (
             await run_blocking(update_preferences, device_id, **updates)

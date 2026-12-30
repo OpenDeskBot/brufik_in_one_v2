@@ -133,10 +133,11 @@ hardware/.venv/bin/python hardware/scripts/enroll_device.py --port /dev/cu.usbmo
 3. 不满足登记策略、公钥不匹配、签名无效或超时关闭连接，关闭码 1008。只有校验通过的主连接可以替换同 ID 的旧主连接。相机收到独立的 TEXT `ready` 后才发送 JPEG。主连接直接收到 TEXT `state`，后续仅在字段变化时推送。
 
 ```json
-{"type":"state","conversation":"ready","mic":1,"barge_pcm":false,"camera_ms":500,"idle_mode":"full","absent":false}
+{"type":"state","conversation":"ready","mic":1,"duplex":"full","barge_pcm":false,"camera_ms":500,"idle_mode":"full","absent":false}
 ```
 
 - `conversation` 取 `connecting`、`ready`、`disabled` 或 `error`。仅 ready 时 `mic` 为非零的上行会话编号，每次进入 ready 递增。其他状态停止上行音频，后台仍可下发播放和设备命令。
+- `duplex` 取 `full`（默认，全双工）或 `half`（半双工）。在机器人设置中切换后，服务端按设备保存并推送新状态，保持当前 `mic` 编号。旧服务端省略此字段时 ROM 默认全双工。旧 ROM 忽略此字段，需升级才能使用半双工。
 - 上游故障仅重建模型会话。重试基准 1、2、4、8、16、30 秒，附加 ±10% 抖动，稳定 30 秒后重置。切换配置可立即重试。Flecket 和 MOSS Live 默认分别预缓冲 160 和 240 毫秒音频。
 - `camera_ms` 为零时停止采集与相机连接。预览、抓拍、跟随或视觉输入通常请求 500 毫秒，仅主动招呼时可用 1000 毫秒。拥塞时 ROM 降帧并只保留最新帧。相机连接每条 BIN 直接传一张 JPEG，服务端校验同一开机编号和当前需求。
 
@@ -186,7 +187,10 @@ hardware/.venv/bin/python hardware/scripts/enroll_device.py --port /dev/cu.usbmo
 
 下行只能用于已经登记首包的纯音频 `pb_chunk`，编码由首包继承，需匹配 epoch、连续 idx 和非倒退时间戳，媒体尾部必须精确等长。带表情、舵机、音量等额外控制的包仍走基础格式。`pb_end/pb_single/pb_cancel` 不使用此头。
 
-每个上行包固定 2 帧，共 40ms，单声道 16kHz Opus，每帧前加 u16be 字节长度。服务端始终下发 `barge_pcm=false`，使 ROM 在播放期间及回声尾段继续使用 AEC 处理后的音频。播放期间及尾段若 AEC 输出不可用，ROM 用静音兜底。服务端丢弃类型 4 的原声包。
+每个上行包固定 2 帧，共 40ms，单声道 16kHz Opus，每帧前加 u16be 字节长度。服务端始终下发 `barge_pcm=false`，并丢弃类型 4 的原声包。
+
+- 全双工在播放和尾音期间继续上行 AEC 处理后的音频，AEC 输出不可用时用静音兜底。
+- 半双工由 ROM 在本地暂停麦克风上行，清空未完成的音频包。播放时持续排空 PDM 缓冲，向音频前端送静音。收到 `pb_end` 后，须等扬声器队列和 I2S DMA 排空，或取消播放并清空输出，再经过 500 毫秒尾音保护，才恢复收音。播放回执和控制消息不受影响。
 
 Flecket 的 `allow_barge_in` 独立控制插话。开启时转发解码后的音频，关闭时在播放及保护期内向 Flecket 发送静音。两种设置均保持同一条 Opus 音频流。
 

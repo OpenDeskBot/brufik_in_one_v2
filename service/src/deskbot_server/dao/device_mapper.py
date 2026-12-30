@@ -249,6 +249,15 @@ def normalize_camera_servo_auto_mode(raw: object) -> str:
     return mode if mode in _VALID_SERVO_AUTO_MODES else ""
 
 
+@db_update("""
+    UPDATE devices
+    SET conversation_param = json_set(COALESCE(NULLIF(conversation_param, ''), '{}'), '$.duplex', :duplex)
+    WHERE device_id = :device_id
+""")
+def update_duplex(device_id: str, duplex: str) -> int:
+    """仅更新设备共用的双工模式，保留各服务的模型、音色和密钥。"""
+
+
 def get_auto_reply(device_id: str) -> bool:
     dev = get_by_device_id(device_id)
     return bool(dev.auto_reply) if dev else True

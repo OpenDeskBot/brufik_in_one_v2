@@ -296,10 +296,10 @@ void reset_feed_processing_state() {
 }
 
 bool vad_playback_or_tail_active() {
-  return s_speaker_active.load(std::memory_order_acquire) ||
-         static_cast<int32_t>(
-             s_vad_playback_tail_until_ms.load(std::memory_order_acquire) -
-             millis()) > 0;
+  if (s_speaker_active.load(std::memory_order_acquire)) return true;
+  // A stale deadline must not mute half-duplex input after 2^31 ms uptime.
+  const uint32_t remaining = s_vad_playback_tail_until_ms.load(std::memory_order_acquire) - millis();
+  return remaining > 0 && remaining <= kVadPlaybackTailMs;
 }
 
 void reset_vad_stabilizer() {

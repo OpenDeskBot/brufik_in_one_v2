@@ -59,6 +59,7 @@ def api_speaker_status(request: Request, user: RequireUser):
 
 def _behavior(settings):
     return {
+        "duplex": settings["duplex"],
         "auto_reply": settings["asr_auto_reply"],
         "follow_mode": settings["camera_servo_auto_mode"],
     }
@@ -67,25 +68,28 @@ def _behavior(settings):
 @router.post("/api/robot-settings/behavior")
 @access('user')
 async def api_robot_settings_behavior(request: Request, user: RequireUser):
-    """原子保存行为设置，跟随变化无需重建语音会话。"""
+    """原子保存行为设置，跟随和双工模式变化无需重建语音会话。"""
     body = get_json(request) or {}
     device_id = get_current_device_id(request)
     if not device_id:
         return jsonify({"ok": False, "error": "请先在顶栏选择设备"}), 400
-    if not isinstance(body, dict) or not body or body.keys() - {"auto_reply", "follow_mode"}:
-        return jsonify({"ok": False, "error": "请指定 auto_reply 或 follow_mode"}), 400
+    if not isinstance(body, dict) or not body or body.keys() - {"auto_reply", "follow_mode", "duplex"}:
+        return jsonify({"ok": False, "error": "请指定 auto_reply、follow_mode 或 duplex"}), 400
+    if "duplex" in body and body["duplex"] is None:
+        return jsonify({"ok": False, "error": "invalid duplex"}), 400
     if "auto_reply" in body and not isinstance(body["auto_reply"], bool):
         return jsonify({"ok": False, "error": "invalid auto_reply"}), 400
     if "follow_mode" in body and body["follow_mode"] not in ("", "follow", "follow_frontal", "gaze"):
         return jsonify({"ok": False, "error": "invalid follow_mode"}), 400
     try:
         settings = update_preferences(device_id, asr_auto_reply=body.get("auto_reply"),
-                                      camera_servo_auto_mode=body.get("follow_mode"))
+                                      camera_servo_auto_mode=body.get("follow_mode"), duplex=body.get("duplex"))
     except ValueError as exc:
         return jsonify({"ok": False, "error": str(exc)}), 400
     hub = DeviceWsService.instance()
     entry = hub._devices.get(device_id) if hub else None
     if entry and entry.link:
+        entry.link.duplex = settings["duplex"]
         entry.link.follow = bool(settings["camera_servo_auto_mode"])
         entry.link.refresh(restart="auto_reply" in body)
     return jsonify({"ok": True, "behavior": _behavior(settings)})

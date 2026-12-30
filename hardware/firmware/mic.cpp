@@ -179,12 +179,15 @@ void task_loop_mic(void* /*arg*/) {
   MicTracePacket trace{};
   uint32_t active_mic = 0;
   for (;;) {
+    const bool blocked_at_start = ws_transport_mic_blocked();
     size_t bytes_read =
         s_i2s.readBytes(reinterpret_cast<char*>(frame.pcm), kMicFrameSamples * sizeof(int16_t));
     const bool short_rd = bytes_read < kMicFrameSamples * sizeof(int16_t);
 
     const uint32_t now = millis();
-    const uint32_t mic = ws_transport_mic();
+    // Discard the whole frame if it straddles the end of playback.
+    const bool blocked = blocked_at_start || ws_transport_mic_blocked();
+    const uint32_t mic = blocked ? 0 : ws_transport_mic();
     if (mic != active_mic) {
       s_batch_count = 0;
       s_batch_bin_len = 0;
@@ -213,12 +216,13 @@ void task_loop_mic(void* /*arg*/) {
       continue;
     }
 
-    /* ESP-SR AFE（AEC/NS/AGC/VAD）：原始帧持续入 AFE（与上行门控无关，保 AEC 收敛），
-     * 处理帧供后续门控/编码；AFE 未就绪或输出未就绪时退回原始帧（raw fallback）。 */
+    // Keep draining PDM and the AFE queues at their normal cadence. In half
+    // duplex only silence enters the frontend, never buffered speaker echo.
+    if (blocked) memset(frame.pcm, 0, sizeof(frame.pcm));
     int16_t afe_frame[kMicFrameSamples];
     const uint32_t trace_until = s_trace_until_ms.load(std::memory_order_acquire);
     const bool tracing = trace_until && static_cast<int32_t>(trace_until - millis()) > 0;
-    memcpy(trace.raw, frame.pcm, sizeof(trace.raw));
+    if (!blocked) memcpy(trace.raw, frame.pcm, sizeof(trace.raw));
     if (!tracing && trace_until && s_trace_until_ms.exchange(0)) log_set_level(s_trace_previous_log_level);
     int16_t* up_pcm = frame.pcm;
     bool afe_processed = false;
@@ -229,6 +233,8 @@ void task_loop_mic(void* /*arg*/) {
         afe_processed = true;
       }
     }
+
+    if (blocked || ws_transport_mic_blocked()) continue;
 
     /* 5x+HPF 仅 raw 兜底路径保留（v1 时代为 LMD2718T 低电平设的增益）。
      * AFE 输出已含 afe_linear_gain(5x)，若再套 enhance_voice 就是 25x，

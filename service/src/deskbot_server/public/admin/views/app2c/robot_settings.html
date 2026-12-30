@@ -82,6 +82,17 @@
     </div>
 
     <div>
+      <label class="ctl-name" for="duplex-mode">双工模式</label>
+      <div class="ctl-controls">
+        <select id="duplex-mode" :value="behavior.duplex || 'full'" aria-describedby="duplex-hint"
+                :disabled="noDevice || behaviorBusy" @change="changeDuplex">
+          <option value="full">全双工</option>
+          <option value="half">半双工</option>
+        </select>
+      </div>
+      <small id="duplex-hint" class="cap-hint">[[ behavior.duplex === 'half' ? '播放结束后再收音，需新版 ROM' : '播放时也能收音' ]]</small>
+    </div>
+    <div>
       <label class="ctl-name" for="speaker-volume">扬声器音量</label>
       <div class="ctl-controls">
         <div class="volume-level">
@@ -153,7 +164,7 @@
           <option v-else v-for="(name,id) in conversationProfile.voices" :key="id" :value="id">[[ name ]]</option>
         </select>
       </div>
-      <label v-if="isFlecket"><input type="checkbox" v-model="conversationDraft.allow_barge_in" :disabled="noDevice || conversationBusy"> 允许播放时插话</label>
+      <label v-if="isFlecket && behavior.duplex !== 'half'"><input type="checkbox" v-model="conversationDraft.allow_barge_in" :disabled="noDevice || conversationBusy"> 允许播放时插话</label>
       <label><input type="checkbox" v-model="conversationDraft.camera" :disabled="noDevice || conversationBusy"> 将摄像头画面发送给所选服务</label>
       <div class="cap-foot"><button type="button" class="btn" :disabled="noDevice || conversationBusy || keyBusy || !providerConfigured || (isFlecket && !selectedAgent)" @click="saveConversation">[[ conversationBusy ? '保存中…' : '保存模型配置' ]]</button></div>
     </fieldset>
@@ -373,6 +384,11 @@ createApp({
         if(proactive) this.agentDraft.face_greeting_prompt=result.agent.face_greeting_prompt;
         this.msg=(system ? '系统设定' : proactive ? '主动交互' : '工具设置')+'已保存，机器人将自动重连';
       }catch(e){ this.err='保存失败：'+e.message; }
+    },
+    changeDuplex(event){
+      const duplex=event.target.value;
+      event.target.value=this.behavior.duplex || 'full';
+      return this.saveBehavior({duplex}, '双工模式');
     },
     changeFollowMode(event){
       const mode=event.target.value;

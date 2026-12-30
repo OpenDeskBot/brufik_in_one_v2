@@ -14,6 +14,7 @@ struct State {
   uint32_t mic = 0;
   uint32_t camera_ms = 0;
   bool raw = false;
+  bool half_duplex = false;
   bool absent = false;
 };
 // Unsigned subtraction is safe across the 32-bit millis() rollover.
@@ -36,6 +37,11 @@ inline bool decode_state(JsonObjectConst doc, State& out) {
   next.mic = doc["mic"];
   next.camera_ms = doc["camera_ms"];
   next.raw = doc["barge_pcm"];
+  // Servers predating duplex selection omit the field.
+  const char* duplex = doc["duplex"] | "full";
+  if (!doc["duplex"].isNull() && !doc["duplex"].is<const char*>()) return false;
+  if (strcmp(duplex, "full") && strcmp(duplex, "half")) return false;
+  next.half_duplex = !strcmp(duplex, "half");
   if ((next.conversation == Conversation::ready) != (next.mic != 0) ||
       (next.raw && !next.mic) ||
       (next.absent && !next.camera_ms) ||

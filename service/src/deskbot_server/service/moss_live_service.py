@@ -1031,6 +1031,7 @@ class DeviceLink:
         self.reload = True
         self.enabled = False
         self.follow = False
+        self.duplex = "full"
         self.last_state = None
         self.mic = 0
         self.retry_at = 0.0
@@ -1107,7 +1108,7 @@ class DeviceLink:
         state = dict(type="state", idle_mode="off" if self.claim_code else "full",
                      absent=bool(self.camera_ms and recently_empty(self.device_id)),
                      conversation="disabled" if challenge else self.status, mic=self.wire.mic,
-                     barge_pcm=False, camera_ms=self.camera_ms)
+                     duplex=self.duplex, barge_pcm=False, camera_ms=self.camera_ms)
         if challenge:
             state["claim_code"] = challenge.code
             # Send the remaining lifetime once. Repeated state ticks must not
@@ -1157,6 +1158,7 @@ class DeviceLink:
             if self.reload:
                 self.reload = False
                 settings = preferences(self.device_id)
+                self.duplex = settings["duplex"]
                 self.enabled = not self.claim_code and settings["asr_auto_reply"]
                 self.follow = not self.claim_code and bool(settings["camera_servo_auto_mode"])
                 self.status = "connecting" if self.enabled else "disabled"

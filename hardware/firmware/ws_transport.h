@@ -46,6 +46,7 @@ bool ws_transport_ready(void);
 void ws_transport_print_status();
 
 bool ws_transport_barge_pcm();
+bool ws_transport_mic_blocked();
 uint32_t ws_transport_claim_code();
 uint32_t ws_transport_claim_seconds();
 uint32_t ws_transport_mic();

@@ -216,6 +216,44 @@ def test_idle_is_local_and_cannot_be_disabled_by_behavior_api(api_client, monkey
         api_client.portal.call(hub.shutdown)
 
 
+@pytest.mark.parametrize("provider", ["flecket", "moss-live"])
+def test_duplex_switch_keeps_session_and_survives_reconnect(api_client, monkeypatch, provider):
+    monkeypatch.setenv("DESKBOT_FLECKET_PROVISIONING_TOKEN", "test-provision")
+    monkeypatch.setattr("deskbot_server.service.moss_live_service.MossLiveClient", lambda config: FakeClient())
+    key = ec.generate_private_key(ec.SECP256R1())
+    assert enroll(api_client, key)["changed"]
+    _login(api_client, current_device_id=DEVICE)
+    params = {"api_key": "test-key", "flecket": {"allow_barge_in": True}, "camera": False}
+    monkeypatch.setattr("deskbot_server.client.flecket_live.FlecketLiveClient", lambda config: FakeClient())
+    set_conversation(DEVICE, provider, json.dumps(params))
+    device_mapper.set_auto_reply(DEVICE, True)
+    hub = DeviceWsService()
+    path = "/asr_chat?device_id=" + DEVICE
+    try:
+        with api_client.websocket_connect(path) as sock:
+            answer(sock, key, "main")
+            assert sock.receive_json()["duplex"] == "full"
+            ready = sock.receive_json()
+            assert ready["mic"] and ready["conversation"] == "ready"
+            link = hub._devices[DEVICE].link
+            bridge = link.bridge
+            for mode in ("half", "full", "half"):
+                resp = api_client.post("/api/robot-settings/behavior", json={"duplex": mode})
+                assert resp.status_code == 200 and resp.json()["behavior"]["duplex"] == mode
+                api_client.portal.call(until, lambda: link.last_state["duplex"] == mode)
+                assert sock.receive_json() == {**ready, "duplex": mode}
+                assert link.bridge is bridge
+            assert json.loads(device_mapper.get_by_device_id(DEVICE).conversation_param) == {**params, "duplex": "half"}
+            sock.close()
+            api_client.portal.call(until, lambda: not hub.is_device_online(DEVICE))
+        with api_client.websocket_connect(path) as sock:
+            answer(sock, key, "main")
+            assert sock.receive_json()["duplex"] == "half"
+            assert sock.receive_json()["duplex"] == "half"
+    finally:
+        api_client.portal.call(hub.shutdown)
+
+
 def test_guest_interacts_until_account_requests_screen_code(api_client, monkeypatch):
     from deskbot_server.auth import device_key
     did = "brfk_0123456789ab"
